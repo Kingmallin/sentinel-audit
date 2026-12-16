@@ -66,12 +66,12 @@ final class PhpDynamicDbQueryRule extends AbstractRule
 
     public function category(): Category
     {
-        return Category::PhpLaravel;
+        return Category::phpLaravel();
     }
 
     public function defaultSeverity(): Severity
     {
-        return Severity::Critical;
+        return Severity::critical();
     }
 
     public function cwe(): ?string
@@ -118,12 +118,12 @@ final class PhpDynamicDbQueryRule extends AbstractRule
                     if ($args !== [] && !$args[0]->value instanceof String_ && $context->taintAnalyzer->taintSource($args[0]->value, $tainted) !== null) {
                         $line = $call->getStartLine();
                         $findings[] = $this->finding(
-                            target: $target,
-                            description: sprintf('Rule::%s() receives a dynamic/tainted table name (SQL injection risk).', $call->name->toString()),
-                            remediation: 'Pass a hardcoded table name literal to Rule::unique()/Rule::exists().',
-                            line: $line,
-                            snippet: $target->lineAt($line),
-                            severity: Severity::High,
+                            $target,
+                            sprintf('Rule::%s() receives a dynamic/tainted table name (SQL injection risk).', $call->name->toString()),
+                            'Pass a hardcoded table name literal to Rule::unique()/Rule::exists().',
+                            $line,
+                            $target->lineAt($line),
+                            Severity::high(),
                         );
                     }
                     continue;
@@ -135,12 +135,12 @@ final class PhpDynamicDbQueryRule extends AbstractRule
                     if ($args !== [] && $this->isDynamicSqlExpr($args[0]->value)) {
                         $line = $call->getStartLine();
                         $findings[] = $this->finding(
-                            target: $target,
-                            description: sprintf('Doctrine %s::%s() executes dynamically constructed DQL/SQL without bound parameters (SQL/DQL injection risk, CWE-89).', $call->class->getLast(), $call->name->toString()),
-                            remediation: 'Use named/positional placeholders (:param or ?) with ->setParameter() or a bindings array instead of interpolating or concatenating variables.',
-                            line: $line,
-                            snippet: $target->lineAt($line),
-                            severity: Severity::Critical,
+                            $target,
+                            sprintf('Doctrine %s::%s() executes dynamically constructed DQL/SQL without bound parameters (SQL/DQL injection risk, CWE-89).', $call->class->getLast(), $call->name->toString()),
+                            'Use named/positional placeholders (:param or ?) with ->setParameter() or a bindings array instead of interpolating or concatenating variables.',
+                            $line,
+                            $target->lineAt($line),
+                            Severity::critical(),
                         );
                     }
                     continue;
@@ -160,12 +160,12 @@ final class PhpDynamicDbQueryRule extends AbstractRule
                     $line = $call->getStartLine();
                     $src = $context->taintAnalyzer->taintSource($firstArg, $tainted);
                     $findings[] = $this->finding(
-                        target: $target,
-                        description: 'DB::table() is called with a dynamic expression instead of a hardcoded table name. If client-influenced, attackers can read, modify, or delete arbitrary tables.',
-                        remediation: 'Use hardcoded table names or Eloquent models, or validate the table name against a strict server-side allowlist (in_array($table, [...], true)).',
-                        line: $line,
-                        snippet: $target->lineAt($line),
-                        severity: $src !== null ? Severity::Critical : Severity::High,
+                        $target,
+                        'DB::table() is called with a dynamic expression instead of a hardcoded table name. If client-influenced, attackers can read, modify, or delete arbitrary tables.',
+                        'Use hardcoded table names or Eloquent models, or validate the table name against a strict server-side allowlist (in_array($table, [...], true)).',
+                        $line,
+                        $target->lineAt($line),
+                        $src !== null ? Severity::critical() : Severity::high(),
                     );
                     continue;
                 }
@@ -173,12 +173,12 @@ final class PhpDynamicDbQueryRule extends AbstractRule
                 if (in_array($method, self::RAW_DB_STATIC_METHODS, true) && $this->isDynamicSqlExpr($firstArg)) {
                     $line = $call->getStartLine();
                     $findings[] = $this->finding(
-                        target: $target,
-                        description: sprintf('DB::%s() executes a raw SQL query built dynamically with interpolated or concatenated expressions (SQL injection risk).', $call->name->toString()),
-                        remediation: 'Use parameterized bindings (e.g. DB::select("SELECT * FROM users WHERE id = ?", [$id])) or the query builder instead of interpolating variables into SQL.',
-                        line: $line,
-                        snippet: $target->lineAt($line),
-                        severity: Severity::Critical,
+                        $target,
+                        sprintf('DB::%s() executes a raw SQL query built dynamically with interpolated or concatenated expressions (SQL injection risk).', $call->name->toString()),
+                        'Use parameterized bindings (e.g. DB::select("SELECT * FROM users WHERE id = ?", [$id])) or the query builder instead of interpolating variables into SQL.',
+                        $line,
+                        $target->lineAt($line),
+                        Severity::critical(),
                     );
                 }
             }
@@ -200,12 +200,12 @@ final class PhpDynamicDbQueryRule extends AbstractRule
                     // Use the actual line of the raw method call (not the root of a multiline chain)
                     $line = $call->name->getStartLine();
                     $findings[] = $this->finding(
-                        target: $target,
-                        description: sprintf('Query builder method ->%s() receives a dynamically constructed SQL string instead of bound parameters.', $call->name->toString()),
-                        remediation: 'Pass placeholders (?) and an explicit bindings array as the second argument, or validate identifiers/directions against strict allowlists.',
-                        line: $line,
-                        snippet: $target->lineAt($line),
-                        severity: Severity::Critical,
+                        $target,
+                        sprintf('Query builder method ->%s() receives a dynamically constructed SQL string instead of bound parameters.', $call->name->toString()),
+                        'Pass placeholders (?) and an explicit bindings array as the second argument, or validate identifiers/directions against strict allowlists.',
+                        $line,
+                        $target->lineAt($line),
+                        Severity::critical(),
                     );
                     continue;
                 }
@@ -218,12 +218,12 @@ final class PhpDynamicDbQueryRule extends AbstractRule
                     }
                     $line = $call->name->getStartLine();
                     $findings[] = $this->finding(
-                        target: $target,
-                        description: sprintf('Database ->%s() executes dynamically constructed SQL (SQL injection risk).', $call->name->toString()),
-                        remediation: 'Use prepared statements ($pdo->prepare(...) and ->execute([...])) with bound parameters and strict allowlists for ORDER BY / table names.',
-                        line: $line,
-                        snippet: $target->lineAt($line),
-                        severity: Severity::Critical,
+                        $target,
+                        sprintf('Database ->%s() executes dynamically constructed SQL (SQL injection risk).', $call->name->toString()),
+                        'Use prepared statements ($pdo->prepare(...) and ->execute([...])) with bound parameters and strict allowlists for ORDER BY / table names.',
+                        $line,
+                        $target->lineAt($line),
+                        Severity::critical(),
                     );
                     continue;
                 }
@@ -237,12 +237,12 @@ final class PhpDynamicDbQueryRule extends AbstractRule
                     if ($isSqlOrTainted) {
                         $line = $call->name->getStartLine();
                         $findings[] = $this->finding(
-                            target: $target,
-                            description: sprintf('Doctrine ->%s() executes dynamically constructed DQL/SQL instead of a static query with bound parameters (SQL/DQL injection risk, CWE-89).', $call->name->toString()),
-                            remediation: 'Use static DQL/SQL with parameter placeholders (:name or ?) and pass user input via ->setParameter() or DBAL parameter arrays.',
-                            line: $line,
-                            snippet: $target->lineAt($line),
-                            severity: Severity::Critical,
+                            $target,
+                            sprintf('Doctrine ->%s() executes dynamically constructed DQL/SQL instead of a static query with bound parameters (SQL/DQL injection risk, CWE-89).', $call->name->toString()),
+                            'Use static DQL/SQL with parameter placeholders (:name or ?) and pass user input via ->setParameter() or DBAL parameter arrays.',
+                            $line,
+                            $target->lineAt($line),
+                            Severity::critical(),
                         );
                     }
                     continue;
@@ -255,12 +255,12 @@ final class PhpDynamicDbQueryRule extends AbstractRule
                     if ($isConcatOrInterp || ($taintSrc !== null && $firstArg instanceof Node\Expr\Variable)) {
                         $line = $call->name->getStartLine();
                         $findings[] = $this->finding(
-                            target: $target,
-                            description: sprintf('QueryBuilder ->%s() receives a dynamically interpolated/concatenated predicate string instead of bound parameters (DQL/SQL injection risk, CWE-89).', $call->name->toString()),
-                            remediation: 'Pass a static expression with placeholders (e.g. ->where("u.email = :email")->setParameter("email", $email)) or use $qb->expr()->eq().',
-                            line: $line,
-                            snippet: $target->lineAt($line),
-                            severity: Severity::Critical,
+                            $target,
+                            sprintf('QueryBuilder ->%s() receives a dynamically interpolated/concatenated predicate string instead of bound parameters (DQL/SQL injection risk, CWE-89).', $call->name->toString()),
+                            'Pass a static expression with placeholders (e.g. ->where("u.email = :email")->setParameter("email", $email)) or use $qb->expr()->eq().',
+                            $line,
+                            $target->lineAt($line),
+                            Severity::critical(),
                         );
                         continue;
                     }
@@ -277,12 +277,12 @@ final class PhpDynamicDbQueryRule extends AbstractRule
                         if (!$hasAllowlist) {
                             $line = $call->name->getStartLine();
                             $findings[] = $this->finding(
-                                target: $target,
-                                description: sprintf('QueryBuilder ->%s() receives untrusted input for sort column or direction without a strict allowlist (SQL/DQL injection risk, CWE-89).', $call->name->toString()),
-                                remediation: 'Map user-provided sort columns and directions through an explicit allowlist (e.g. match($sort) { "name" => "u.name", default => "u.id" } and $dir === "DESC" ? "DESC" : "ASC").',
-                                line: $line,
-                                snippet: $target->lineAt($line),
-                                severity: Severity::High,
+                                $target,
+                                sprintf('QueryBuilder ->%s() receives untrusted input for sort column or direction without a strict allowlist (SQL/DQL injection risk, CWE-89).', $call->name->toString()),
+                                'Map user-provided sort columns and directions through an explicit allowlist (e.g. match($sort) { "name" => "u.name", default => "u.id" } and $dir === "DESC" ? "DESC" : "ASC").',
+                                $line,
+                                $target->lineAt($line),
+                                Severity::high(),
                             );
                         }
                     }
@@ -298,14 +298,14 @@ final class PhpDynamicDbQueryRule extends AbstractRule
                     if ($usesDynamicArrayKeys || $taintSrc !== null) {
                         $line = $call->name->getStartLine();
                         $findings[] = $this->finding(
-                            target: $target,
-                            description: $usesDynamicArrayKeys
+                            $target,
+                            $usesDynamicArrayKeys
                                 ? 'PDO/DB prepare() interpolates untrusted array keys (column names) into the SQL statement; binding only the values does NOT prevent SQL injection via column identifiers (CWE-89).'
                                 : sprintf('prepare() builds its SQL string dynamically from untrusted input (%s) instead of using static SQL with placeholders (CWE-89).', (string) $taintSrc),
-                            remediation: 'Validate all dynamic column names against a strict hardcoded allowlist (e.g. array_intersect_key($data, array_flip(ALLOWED_COLUMNS))) before building SQL.',
-                            line: $line,
-                            snippet: $target->lineAt($line),
-                            severity: Severity::High,
+                            'Validate all dynamic column names against a strict hardcoded allowlist (e.g. array_intersect_key($data, array_flip(ALLOWED_COLUMNS))) before building SQL.',
+                            $line,
+                            $target->lineAt($line),
+                            Severity::high(),
                         );
                     }
                     continue;
@@ -321,14 +321,14 @@ final class PhpDynamicDbQueryRule extends AbstractRule
                         $badIdArg = isset($args[0]) && $context->taintAnalyzer->taintSource($args[0]->value, $tainted) !== null;
                         if ($badColArg || $badIdArg) {
                             $findings[] = $this->finding(
-                                target: $target,
-                                description: $badColArg
+                                $target,
+                                $badColArg
                                     ? 'Rule::unique()->ignore() passes a dynamic/tainted column name as its 2nd argument, enabling SQL injection in Laravel validation queries (CWE-89).'
                                     : 'Rule::unique()->ignore() passes unvalidated user-controlled input directly into the ignore clause (cast/validate as an integer or pass a trusted model instance to prevent SQL/column injection, CWE-89).',
-                                remediation: 'Pass a trusted Eloquent model instance ($user) or strictly validated integer ID and a hardcoded column literal to Rule::unique()->ignore().',
-                                line: $line,
-                                snippet: $lineText,
-                                severity: Severity::High,
+                                'Pass a trusted Eloquent model instance ($user) or strictly validated integer ID and a hardcoded column literal to Rule::unique()->ignore().',
+                                $line,
+                                $lineText,
+                                Severity::high(),
                             );
                         }
                     }
@@ -350,12 +350,12 @@ final class PhpDynamicDbQueryRule extends AbstractRule
                 if ($sqlArg !== null && $this->isDynamicSqlExpr($sqlArg)) {
                     $line = $call->getStartLine();
                     $findings[] = $this->finding(
-                        target: $target,
-                        description: sprintf('Procedural SQL call %s() receives a dynamically constructed query string (SQL injection risk).', $fn),
-                        remediation: 'Switch to prepared statements (mysqli_prepare / PDO::prepare) with bound parameters and strict allowlists for table/column identifiers.',
-                        line: $line,
-                        snippet: $target->lineAt($line),
-                        severity: Severity::Critical,
+                        $target,
+                        sprintf('Procedural SQL call %s() receives a dynamically constructed query string (SQL injection risk).', $fn),
+                        'Switch to prepared statements (mysqli_prepare / PDO::prepare) with bound parameters and strict allowlists for table/column identifiers.',
+                        $line,
+                        $target->lineAt($line),
+                        Severity::critical(),
                     );
                 }
             }

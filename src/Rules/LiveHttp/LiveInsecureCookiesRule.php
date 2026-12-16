@@ -29,12 +29,12 @@ final class LiveInsecureCookiesRule extends AbstractRule
 
     public function category(): Category
     {
-        return Category::LiveHttp;
+        return Category::liveHttp();
     }
 
     public function defaultSeverity(): Severity
     {
-        return Severity::High;
+        return Severity::high();
     }
 
     public function cwe(): ?string
@@ -102,25 +102,28 @@ final class LiveInsecureCookiesRule extends AbstractRule
             if ($missing !== []) {
                 $isSessionLike = preg_match('/sess|auth|token|jwt|sid|laravel/i', $cookieName) === 1;
                 $findings[] = $this->finding(
-                    target: $target,
-                    description: sprintf(
+                    $target,
+                    sprintf(
                         'Cookie "%s" set by %s is missing security flag(s): %s.',
                         $cookieName,
                         $url,
                         implode(', ', $missing)
                     ),
-                    remediation: 'Enable HttpOnly, Secure, and SameSite=Lax (or Strict) on all session and authentication cookies.',
-                    snippet: sprintf('Set-Cookie: %s=***; %s', $cookieName, implode('; ', array_slice($parts, 1))),
-                    severity: $isSessionLike ? Severity::High : Severity::Medium,
-                    metadata: ['cookie' => $cookieName, 'missing' => $missing],
+                    'Enable HttpOnly, Secure, and SameSite=Lax (or Strict) on all session and authentication cookies.',
+                    null,
+                    sprintf('Set-Cookie: %s=***; %s', $cookieName, implode('; ', array_slice($parts, 1))),
+                    $isSessionLike ? Severity::high() : Severity::medium(),
+                    null,
+                    ['cookie' => $cookieName, 'missing' => $missing],
                 );
             } elseif ($sameSiteNone && !$hasSecure) {
                 $findings[] = $this->finding(
-                    target: $target,
-                    description: sprintf('Cookie "%s" uses SameSite=None without the Secure attribute.', $cookieName),
-                    remediation: 'Add the Secure attribute whenever SameSite=None is used, or change to SameSite=Lax.',
-                    snippet: sprintf('Set-Cookie: %s=***', $cookieName),
-                    severity: Severity::Medium,
+                    $target,
+                    sprintf('Cookie "%s" uses SameSite=None without the Secure attribute.', $cookieName),
+                    'Add the Secure attribute whenever SameSite=None is used, or change to SameSite=Lax.',
+                    null,
+                    sprintf('Set-Cookie: %s=***', $cookieName),
+                    Severity::medium(),
                 );
             }
         }

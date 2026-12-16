@@ -115,11 +115,17 @@ final class LaravelScanCommand extends Command
         }
 
         $format = strtolower((string) $this->option('format'));
-        $reporter = match ($format) {
-            'json' => new JsonReporter(),
-            'sarif' => new SarifReporter($registry),
-            default => new CliReporter($this->output->isDecorated()),
-        };
+        switch ($format) {
+            case 'json':
+                $reporter = new JsonReporter();
+                break;
+            case 'sarif':
+                $reporter = new SarifReporter($registry);
+                break;
+            default:
+                $reporter = new CliReporter($this->output->isDecorated());
+                break;
+        }
 
         $rendered = $reporter->render($result);
         $outputFile = $this->option('output');

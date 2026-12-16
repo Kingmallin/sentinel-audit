@@ -29,12 +29,12 @@ final class AuthVueClientOnlyGuardRule extends AbstractRule
 
     public function category(): Category
     {
-        return Category::AuthAccess;
+        return Category::authAccess();
     }
 
     public function defaultSeverity(): Severity
     {
-        return Severity::Medium;
+        return Severity::medium();
     }
 
     public function cwe(): ?string
@@ -79,11 +79,11 @@ final class AuthVueClientOnlyGuardRule extends AbstractRule
                 foreach ($matches[0] as $match) {
                     $line = substr_count(substr($script, 0, (int) $match[1]), "\n") + 1 + $lineOffset;
                     $findings[] = $this->finding(
-                        target: $target,
-                        description: $message . ' Client-side guards are UI-only and can be bypassed trivially in DevTools.',
-                        remediation: 'Fetch verified user claims from a server-authenticated endpoint (e.g. /api/me backed by HttpOnly session/token) and enforce all authorization on the backend.',
-                        line: $line,
-                        snippet: $target->lineAt($line) ?? $match[0],
+                        $target,
+                        $message . ' Client-side guards are UI-only and can be bypassed trivially in DevTools.',
+                        'Fetch verified user claims from a server-authenticated endpoint (e.g. /api/me backed by HttpOnly session/token) and enforce all authorization on the backend.',
+                        $line,
+                        $target->lineAt($line) ?? $match[0],
                     );
                 }
             }

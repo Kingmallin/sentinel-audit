@@ -31,12 +31,12 @@ final class PhpXxeRule extends AbstractRule
 
     public function category(): Category
     {
-        return Category::PhpLaravel;
+        return Category::phpLaravel();
     }
 
     public function defaultSeverity(): Severity
     {
-        return Severity::High;
+        return Severity::high();
     }
 
     public function cwe(): ?string
@@ -78,11 +78,11 @@ final class PhpXxeRule extends AbstractRule
             $flaggedLines[$line] = true;
 
             $findings[] = $this->finding(
-                target: $target,
-                description: sprintf('XML parser enables %s, permitting XML External Entity (XXE) expansion and local file read / SSRF.', $name),
-                remediation: 'Remove LIBXML_NOENT and LIBXML_DTDLOAD flags and pass LIBXML_NONET (or reject DOCTYPE declarations before parsing).',
-                line: $line,
-                snippet: $target->lineAt($line),
+                $target,
+                sprintf('XML parser enables %s, permitting XML External Entity (XXE) expansion and local file read / SSRF.', $name),
+                'Remove LIBXML_NOENT and LIBXML_DTDLOAD flags and pass LIBXML_NONET (or reject DOCTYPE declarations before parsing).',
+                $line,
+                $target->lineAt($line),
             );
         }
 

@@ -27,7 +27,7 @@ final class FormMissingCsrfRule extends AbstractFormRule
 
     public function defaultSeverity(): Severity
     {
-        return Severity::High;
+        return Severity::high();
     }
 
     public function cwe(): ?string
@@ -61,15 +61,15 @@ final class FormMissingCsrfRule extends AbstractFormRule
             }
 
             $findings[] = $this->finding(
-                target: $target,
-                description: sprintf(
+                $target,
+                sprintf(
                     'Form using HTTP method %s (action="%s") has no visible CSRF token (@csrf / _token input).',
                     $form->normalizedMethod(),
                     $form->action !== '' ? $form->action : '(self)'
                 ),
-                remediation: 'Add @csrf inside Blade forms or include a server-verified anti-CSRF token field (and verify it via CSRF middleware) on all state-changing forms.',
-                line: $form->line,
-                snippet: $form->rawSnippet,
+                'Add @csrf inside Blade forms or include a server-verified anti-CSRF token field (and verify it via CSRF middleware) on all state-changing forms.',
+                $form->line,
+                $form->rawSnippet,
             );
         }
 

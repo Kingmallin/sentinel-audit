@@ -76,12 +76,12 @@ final class PhpDangerousCodeExecRule extends AbstractRule
 
     public function category(): Category
     {
-        return Category::PhpLaravel;
+        return Category::phpLaravel();
     }
 
     public function defaultSeverity(): Severity
     {
-        return Severity::Critical;
+        return Severity::critical();
     }
 
     public function cwe(): ?string
@@ -118,12 +118,12 @@ final class PhpDangerousCodeExecRule extends AbstractRule
             foreach ($finder->findInstanceOf($stmts, Eval_::class) as $evalNode) {
                 $line = $evalNode->getStartLine();
                 $findings[] = $this->finding(
-                    target: $target,
-                    description: 'Use of eval() executes arbitrary PHP code and creates severe remote code execution risk.',
-                    remediation: 'Eliminate eval() entirely and use safe structured logic, parsers, or expression evaluators.',
-                    line: $line,
-                    snippet: $target->lineAt($line),
-                    severity: Severity::Critical,
+                    $target,
+                    'Use of eval() executes arbitrary PHP code and creates severe remote code execution risk.',
+                    'Eliminate eval() entirely and use safe structured logic, parsers, or expression evaluators.',
+                    $line,
+                    $target->lineAt($line),
+                    Severity::critical(),
                 );
             }
 
@@ -138,14 +138,14 @@ final class PhpDangerousCodeExecRule extends AbstractRule
                     }
                 }
                 $findings[] = $this->finding(
-                    target: $target,
-                    description: $hasDynamicPart
+                    $target,
+                    $hasDynamicPart
                         ? 'Backtick execution operator (`...`) executes a shell command with dynamic interpolation (OS command injection, CWE-78).'
                         : 'Backtick execution operator (`...`) executes an OS shell command.',
-                    remediation: 'Replace backticks with Symfony/Laravel Process using an explicit argument array (Process::run(["cmd", $arg])).',
-                    line: $line,
-                    snippet: $target->lineAt($line),
-                    severity: $hasDynamicPart ? Severity::Critical : Severity::Medium,
+                    'Replace backticks with Symfony/Laravel Process using an explicit argument array (Process::run(["cmd", $arg])).',
+                    $line,
+                    $target->lineAt($line),
+                    $hasDynamicPart ? Severity::critical() : Severity::medium(),
                 );
             }
 
@@ -162,12 +162,12 @@ final class PhpDangerousCodeExecRule extends AbstractRule
                 if ($src !== null || $isParam) {
                     $line = $newNode->getStartLine();
                     $findings[] = $this->finding(
-                        target: $target,
-                        description: sprintf('Dynamic class instantiation "new $class()" uses untrusted or unallowlisted input%s, allowing arbitrary class instantiation/gadget execution (CWE-470).', $src !== null ? ' (' . $src . ')' : ''),
-                        remediation: 'Resolve class names through a fixed associative map (e.g. match ($type) { "pdf" => PdfExporter::class }) instead of instantiating arbitrary class names.',
-                        line: $line,
-                        snippet: $target->lineAt($line),
-                        severity: Severity::Critical,
+                        $target,
+                        sprintf('Dynamic class instantiation "new $class()" uses untrusted or unallowlisted input%s, allowing arbitrary class instantiation/gadget execution (CWE-470).', $src !== null ? ' (' . $src . ')' : ''),
+                        'Resolve class names through a fixed associative map (e.g. match ($type) { "pdf" => PdfExporter::class }) instead of instantiating arbitrary class names.',
+                        $line,
+                        $target->lineAt($line),
+                        Severity::critical(),
                     );
                 }
             }
@@ -185,12 +185,12 @@ final class PhpDangerousCodeExecRule extends AbstractRule
                 if ($src !== null || $isParam) {
                     $line = $methodCall->getStartLine();
                     $findings[] = $this->finding(
-                        target: $target,
-                        description: sprintf('Dynamic method call "$obj->{$method}()" dispatches to a method name from untrusted/unallowlisted input%s (CWE-470).', $src !== null ? ' (' . $src . ')' : ''),
-                        remediation: 'Dispatch explicitly with a match/switch statement or verify the method name against a strict allowlist (in_array($method, [...], true)).',
-                        line: $line,
-                        snippet: $target->lineAt($line),
-                        severity: Severity::Critical,
+                        $target,
+                        sprintf('Dynamic method call "$obj->{$method}()" dispatches to a method name from untrusted/unallowlisted input%s (CWE-470).', $src !== null ? ' (' . $src . ')' : ''),
+                        'Dispatch explicitly with a match/switch statement or verify the method name against a strict allowlist (in_array($method, [...], true)).',
+                        $line,
+                        $target->lineAt($line),
+                        Severity::critical(),
                     );
                 }
             }
@@ -200,12 +200,12 @@ final class PhpDangerousCodeExecRule extends AbstractRule
                 if ($call->name instanceof Variable && is_string($call->name->name) && isset($tainted[$call->name->name])) {
                     $line = $call->getStartLine();
                     $findings[] = $this->finding(
-                        target: $target,
-                        description: sprintf('Variable function call "$%s()" uses untrusted input (%s), enabling arbitrary PHP function execution.', $call->name->name, $tainted[$call->name->name]),
-                        remediation: 'Map user selections to an explicit allowlist of safe callables rather than invoking user-supplied function names.',
-                        line: $line,
-                        snippet: $target->lineAt($line),
-                        severity: Severity::Critical,
+                        $target,
+                        sprintf('Variable function call "$%s()" uses untrusted input (%s), enabling arbitrary PHP function execution.', $call->name->name, $tainted[$call->name->name]),
+                        'Map user selections to an explicit allowlist of safe callables rather than invoking user-supplied function names.',
+                        $line,
+                        $target->lineAt($line),
+                        Severity::critical(),
                     );
                     continue;
                 }
@@ -228,12 +228,12 @@ final class PhpDangerousCodeExecRule extends AbstractRule
                             if ($src !== null || ($isParam && in_array($fn, ['call_user_func', 'call_user_func_array'], true))) {
                                 $line = $call->getStartLine();
                                 $findings[] = $this->finding(
-                                    target: $target,
-                                    description: sprintf('%s() invokes a callback derived from untrusted input (%s), allowing arbitrary PHP function/code execution (CWE-95).', $fn, $src ?? 'parameter'),
-                                    remediation: 'Pass a static closure or map user options through a strict allowlist (match/switch) instead of accepting arbitrary callback names.',
-                                    line: $line,
-                                    snippet: $target->lineAt($line),
-                                    severity: Severity::Critical,
+                                    $target,
+                                    sprintf('%s() invokes a callback derived from untrusted input (%s), allowing arbitrary PHP function/code execution (CWE-95).', $fn, $src ?? 'parameter'),
+                                    'Pass a static closure or map user options through a strict allowlist (match/switch) instead of accepting arbitrary callback names.',
+                                    $line,
+                                    $target->lineAt($line),
+                                    Severity::critical(),
                                 );
                             }
                         }
@@ -244,12 +244,12 @@ final class PhpDangerousCodeExecRule extends AbstractRule
                 if ($fn === 'escapeshellcmd' && $args !== []) {
                     $line = $call->getStartLine();
                     $findings[] = $this->finding(
-                        target: $target,
-                        description: 'escapeshellcmd() does not prevent OS argument injection (spaces and extra flags remain unquoted).',
-                        remediation: 'Pass arguments as an array to Symfony/Laravel Process::run(["cmd", $arg]) or escape individual values with escapeshellarg().',
-                        line: $line,
-                        snippet: $target->lineAt($line),
-                        severity: Severity::High,
+                        $target,
+                        'escapeshellcmd() does not prevent OS argument injection (spaces and extra flags remain unquoted).',
+                        'Pass arguments as an array to Symfony/Laravel Process::run(["cmd", $arg]) or escape individual values with escapeshellarg().',
+                        $line,
+                        $target->lineAt($line),
+                        Severity::high(),
                     );
                     continue;
                 }
@@ -264,12 +264,12 @@ final class PhpDangerousCodeExecRule extends AbstractRule
 
                 $line = $call->getStartLine();
                 $findings[] = $this->finding(
-                    target: $target,
-                    description: sprintf('OS command execution function %s() is called with a dynamic argument (command injection risk).', $fn),
-                    remediation: 'Use Symfony Process / Laravel Process with an argument array (no shell interpolation), or strictly validate and escapeshellarg() every argument.',
-                    line: $line,
-                    snippet: $target->lineAt($line),
-                    severity: Severity::Critical,
+                    $target,
+                    sprintf('OS command execution function %s() is called with a dynamic argument (command injection risk).', $fn),
+                    'Use Symfony Process / Laravel Process with an argument array (no shell interpolation), or strictly validate and escapeshellarg() every argument.',
+                    $line,
+                    $target->lineAt($line),
+                    Severity::critical(),
                 );
             }
 
@@ -280,12 +280,12 @@ final class PhpDangerousCodeExecRule extends AbstractRule
                     if ($src !== null && !$this->isAllowlistedExpression($call->name, $scopeText, $scope['varExprs'])) {
                         $line = $call->getStartLine();
                         $findings[] = $this->finding(
-                            target: $target,
-                            description: sprintf('Dynamic static method call uses untrusted input (%s) (CWE-470).', $src),
-                            remediation: 'Dispatch via an explicit match/switch allowlist instead of variable static method names.',
-                            line: $line,
-                            snippet: $target->lineAt($line),
-                            severity: Severity::Critical,
+                            $target,
+                            sprintf('Dynamic static method call uses untrusted input (%s) (CWE-470).', $src),
+                            'Dispatch via an explicit match/switch allowlist instead of variable static method names.',
+                            $line,
+                            $target->lineAt($line),
+                            Severity::critical(),
                         );
                     }
                     continue;
@@ -314,16 +314,16 @@ final class PhpDangerousCodeExecRule extends AbstractRule
                     if ($src !== null || $isShellCmdLine || $firstArg instanceof Node\Scalar\InterpolatedString || $firstArg instanceof Node\Expr\BinaryOp\Concat) {
                         $line = $call->getStartLine();
                         $findings[] = $this->finding(
-                            target: $target,
-                            description: sprintf(
+                            $target,
+                            sprintf(
                                 'Process::%s() executes a dynamic shell command string%s, risking OS command or argument injection (CWE-78).',
                                 $call->name->toString(),
                                 $src !== null ? ' containing untrusted input (' . $src . ')' : ''
                             ),
-                            remediation: 'Pass the executable and arguments as an array (e.g. new Process(["convert", $in, $out]) or Process::run(["convert", $in, $out])) instead of a shell command string.',
-                            line: $line,
-                            snippet: $target->lineAt($line),
-                            severity: $isShellCmdLine ? Severity::Critical : Severity::High,
+                            'Pass the executable and arguments as an array (e.g. new Process(["convert", $in, $out]) or Process::run(["convert", $in, $out])) instead of a shell command string.',
+                            $line,
+                            $target->lineAt($line),
+                            $isShellCmdLine ? Severity::critical() : Severity::high(),
                         );
                     }
                 }

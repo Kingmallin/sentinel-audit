@@ -22,7 +22,7 @@ final class BaselineManager
 
         try {
             $data = json_decode($raw, true, 512, JSON_THROW_ON_ERROR);
-        } catch (\JsonException) {
+        } catch (\JsonException $e) {
             return [];
         }
 

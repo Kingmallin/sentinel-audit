@@ -42,13 +42,13 @@ final class VueSfcParser
         }
 
         return new VueSfcDocument(
-            template: $template,
-            templateStartLine: $templateStartLine,
-            script: $script,
-            scriptStartLine: $scriptStartLine,
-            scriptLang: $scriptLang,
-            style: $style,
-            styleStartLine: $styleStartLine,
+            $template,
+            $templateStartLine,
+            $script,
+            $scriptStartLine,
+            $scriptLang,
+            $style,
+            $styleStartLine,
         );
     }
 }

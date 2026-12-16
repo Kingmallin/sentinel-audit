@@ -171,12 +171,19 @@ final class ScanCommand extends Command
         }
 
         $format = strtolower((string) $input->getOption('format'));
-        $reporter = match ($format) {
-            'json' => new JsonReporter(),
-            'sarif' => new SarifReporter($registry),
-            'cli' => new CliReporter($output->isDecorated()),
-            default => throw new \InvalidArgumentException(sprintf('Unknown format "%s". Use cli, json, or sarif.', $format)),
-        };
+        switch ($format) {
+            case 'json':
+                $reporter = new JsonReporter();
+                break;
+            case 'sarif':
+                $reporter = new SarifReporter($registry);
+                break;
+            case 'cli':
+                $reporter = new CliReporter($output->isDecorated());
+                break;
+            default:
+                throw new \InvalidArgumentException(sprintf('Unknown format "%s". Use cli, json, or sarif.', $format));
+        }
 
         $rendered = $reporter->render($result);
         $outputPath = $input->getOption('output');

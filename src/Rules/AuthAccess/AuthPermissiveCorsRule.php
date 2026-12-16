@@ -29,12 +29,12 @@ final class AuthPermissiveCorsRule extends AbstractRule
 
     public function category(): Category
     {
-        return Category::AuthAccess;
+        return Category::authAccess();
     }
 
     public function defaultSeverity(): Severity
     {
-        return Severity::High;
+        return Severity::high();
     }
 
     public function cwe(): ?string
@@ -96,21 +96,23 @@ final class AuthPermissiveCorsRule extends AbstractRule
 
         if ($acao === '*' && $acac === 'true') {
             return [$this->finding(
-                target: $target,
-                description: 'Live response sends Access-Control-Allow-Origin: * together with Access-Control-Allow-Credentials: true.',
-                remediation: 'Restrict Access-Control-Allow-Origin to an explicit allowlist of trusted origins when credentials are enabled.',
-                severity: Severity::Critical,
-                snippet: 'Access-Control-Allow-Origin: * / Access-Control-Allow-Credentials: true',
+                $target,
+                'Live response sends Access-Control-Allow-Origin: * together with Access-Control-Allow-Credentials: true.',
+                'Restrict Access-Control-Allow-Origin to an explicit allowlist of trusted origins when credentials are enabled.',
+                null,
+                'Access-Control-Allow-Origin: * / Access-Control-Allow-Credentials: true',
+                Severity::critical(),
             )];
         }
 
         if ($acao === '*') {
             return [$this->finding(
-                target: $target,
-                description: 'Live response allows cross-origin requests from any origin (Access-Control-Allow-Origin: *).',
-                remediation: 'Restrict Access-Control-Allow-Origin to trusted frontend origins unless this endpoint is intentionally a public read-only API.',
-                severity: Severity::Low,
-                snippet: 'Access-Control-Allow-Origin: *',
+                $target,
+                'Live response allows cross-origin requests from any origin (Access-Control-Allow-Origin: *).',
+                'Restrict Access-Control-Allow-Origin to trusted frontend origins unless this endpoint is intentionally a public read-only API.',
+                null,
+                'Access-Control-Allow-Origin: *',
+                Severity::low(),
             )];
         }
 
@@ -132,12 +134,14 @@ final class AuthPermissiveCorsRule extends AbstractRule
 
         if (in_array('*', $origins, true)) {
             return [$this->finding(
-                target: $target,
-                description: $creds
+                $target,
+                $creds
                     ? 'Runtime CORS configuration allows wildcard "*" origins with supports_credentials=true.'
                     : 'Runtime CORS configuration allows wildcard "*" origins.',
-                remediation: 'Specify explicit allowed frontend origins in config/cors.php instead of ["*"].',
-                severity: $creds ? Severity::Critical : Severity::Medium,
+                'Specify explicit allowed frontend origins in config/cors.php instead of ["*"].',
+                null,
+                null,
+                $creds ? Severity::critical() : Severity::medium(),
             )];
         }
 
@@ -155,14 +159,14 @@ final class AuthPermissiveCorsRule extends AbstractRule
         if (preg_match('/[\'"]allowed_origins[\'"]\s*=>\s*\[[^\]]*[\'"]\*[\'"][^\]]*\]/s', $target->content, $originMatch, PREG_OFFSET_CAPTURE) === 1) {
             $line = $target->lineFromOffset((int) $originMatch[0][1]);
             $findings[] = $this->finding(
-                target: $target,
-                description: $supportsCredentials
+                $target,
+                $supportsCredentials
                     ? 'config/cors.php allows wildcard origin ("*") together with supports_credentials => true.'
                     : 'config/cors.php uses wildcard allowed_origins => ["*"], permitting any domain to issue cross-origin API calls.',
-                remediation: 'Replace ["*"] with an explicit allowlist of trusted frontend origins via env("FRONTEND_URL").',
-                line: $line,
-                snippet: $target->lineAt($line),
-                severity: $supportsCredentials ? Severity::Critical : Severity::Medium,
+                'Replace ["*"] with an explicit allowlist of trusted frontend origins via env("FRONTEND_URL").',
+                $line,
+                $target->lineAt($line),
+                $supportsCredentials ? Severity::critical() : Severity::medium(),
             );
         }
 
@@ -184,16 +188,16 @@ final class AuthPermissiveCorsRule extends AbstractRule
                     if (!str_starts_with($inner, '^') || !str_ends_with($inner, '$')) {
                         $line = $target->lineFromOffset($blockOffset + (int) $m[1]);
                         $findings[] = $this->finding(
-                            target: $target,
-                            description: sprintf(
+                            $target,
+                            sprintf(
                                 'CORS allowed_origins_patterns entry "%s" is not anchored with both ^ and $%s, allowing attacker domains to match as a substring.',
                                 $regex,
                                 $supportsCredentials ? ' while supports_credentials => true' : ''
                             ),
-                            remediation: 'Anchor origin regex patterns strictly with ^https://...$ (and escape dots) or prefer exact strings in allowed_origins.',
-                            line: $line,
-                            snippet: $target->lineAt($line),
-                            severity: $supportsCredentials ? Severity::High : Severity::Medium,
+                            'Anchor origin regex patterns strictly with ^https://...$ (and escape dots) or prefer exact strings in allowed_origins.',
+                            $line,
+                            $target->lineAt($line),
+                            $supportsCredentials ? Severity::high() : Severity::medium(),
                         );
                     }
                 }
@@ -223,15 +227,15 @@ final class AuthPermissiveCorsRule extends AbstractRule
                 foreach ($matches[0] as $match) {
                     $line = $target->lineFromOffset((int) $match[1]);
                     $findings[] = $this->finding(
-                        target: $target,
-                        description: sprintf(
+                        $target,
+                        sprintf(
                             'Response reflects the client-supplied Origin header directly into Access-Control-Allow-Origin%s, allowing any website to make credentialed cross-origin requests.',
                             $hasCreds ? ' with Access-Control-Allow-Credentials: true' : ''
                         ),
-                        remediation: 'Validate the Origin header against an exact allowlist of trusted origins before setting Access-Control-Allow-Origin.',
-                        line: $line,
-                        snippet: $target->lineAt($line),
-                        severity: $hasCreds ? Severity::Critical : Severity::High,
+                        'Validate the Origin header against an exact allowlist of trusted origins before setting Access-Control-Allow-Origin.',
+                        $line,
+                        $target->lineAt($line),
+                        $hasCreds ? Severity::critical() : Severity::high(),
                     );
                 }
             }

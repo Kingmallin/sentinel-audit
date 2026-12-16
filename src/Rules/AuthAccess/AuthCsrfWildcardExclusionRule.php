@@ -35,12 +35,12 @@ final class AuthCsrfWildcardExclusionRule extends AbstractRule
 
     public function category(): Category
     {
-        return Category::AuthAccess;
+        return Category::authAccess();
     }
 
     public function defaultSeverity(): Severity
     {
-        return Severity::Critical;
+        return Severity::critical();
     }
 
     public function cwe(): ?string
@@ -81,11 +81,11 @@ final class AuthCsrfWildcardExclusionRule extends AbstractRule
                     if ($this->arrayContainsWildcard($propItem->default)) {
                         $line = $prop->getStartLine();
                         $findings[] = $this->finding(
-                            target: $target,
-                            description: 'CSRF middleware disables verification globally via a wildcard entry ("*" or "/*") in $except.',
-                            remediation: 'Restrict CSRF exclusions strictly to signed webhook endpoints that authenticate requests via HMAC signatures.',
-                            line: $line,
-                            snippet: $target->lineAt($line),
+                            $target,
+                            'CSRF middleware disables verification globally via a wildcard entry ("*" or "/*") in $except.',
+                            'Restrict CSRF exclusions strictly to signed webhook endpoints that authenticate requests via HMAC signatures.',
+                            $line,
+                            $target->lineAt($line),
                         );
                     }
                 }
@@ -101,11 +101,11 @@ final class AuthCsrfWildcardExclusionRule extends AbstractRule
                 if ($arg->value instanceof Array_ && $this->arrayContainsWildcard($arg->value)) {
                     $line = $call->getStartLine();
                     $findings[] = $this->finding(
-                        target: $target,
-                        description: 'validateCsrfTokens() excludes wildcard routes ("*" or "/*"), effectively disabling CSRF protection.',
-                        remediation: 'Only exclude explicitly verified stateless endpoints (e.g. signed third-party webhooks).',
-                        line: $line,
-                        snippet: $target->lineAt($line),
+                        $target,
+                        'validateCsrfTokens() excludes wildcard routes ("*" or "/*"), effectively disabling CSRF protection.',
+                        'Only exclude explicitly verified stateless endpoints (e.g. signed third-party webhooks).',
+                        $line,
+                        $target->lineAt($line),
                     );
                 }
             }

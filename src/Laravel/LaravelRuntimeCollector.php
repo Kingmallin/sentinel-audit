@@ -35,7 +35,7 @@ final class LaravelRuntimeCollector
                         ];
                     }
                 }
-            } catch (\Throwable) {
+            } catch (\Throwable $e) {
                 // Gracefully skip router introspection if unavailable
             }
         }
@@ -78,18 +78,18 @@ final class LaravelRuntimeCollector
                         }
                     }
                 }
-            } catch (\Throwable) {
+            } catch (\Throwable $e) {
                 // Gracefully skip config introspection if unavailable
             }
         }
 
         return new ScanTarget(
-            identifier: 'laravel://runtime',
-            relativePath: 'laravel://runtime',
-            type: TargetType::LaravelRuntime,
-            language: 'laravel-runtime',
-            content: '',
-            metadata: [
+            'laravel://runtime',
+            'laravel://runtime',
+            TargetType::laravelRuntime(),
+            'laravel-runtime',
+            '',
+            [
                 'routes' => $routes,
                 'config' => $configSnapshot,
                 'secrets' => $secretsSnapshot,

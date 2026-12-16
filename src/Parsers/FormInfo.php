@@ -4,23 +4,44 @@ declare(strict_types=1);
 
 namespace SentinelAudit\Parsers;
 
-final readonly class FormInfo
+final class FormInfo
 {
+    public string $method;
+    public string $action;
+    /** @var list<InputInfo> */
+    public array $inputs;
+    public bool $hasCsrfToken;
+    public ?int $line;
+    public string $rawSnippet;
+    public bool $isImplicit;
+    public bool $explicitMethod;
+    /** @var array<string, string> */
+    public array $attributes;
+
     /**
      * @param list<InputInfo> $inputs
      * @param array<string, string> $attributes
      */
     public function __construct(
-        public string $method,
-        public string $action,
-        public array $inputs,
-        public bool $hasCsrfToken,
-        public ?int $line,
-        public string $rawSnippet,
-        public bool $isImplicit = false,
-        public bool $explicitMethod = true,
-        public array $attributes = [],
+        string $method,
+        string $action,
+        array $inputs,
+        bool $hasCsrfToken,
+        ?int $line,
+        string $rawSnippet,
+        bool $isImplicit = false,
+        bool $explicitMethod = true,
+        array $attributes = []
     ) {
+        $this->method = $method;
+        $this->action = $action;
+        $this->inputs = $inputs;
+        $this->hasCsrfToken = $hasCsrfToken;
+        $this->line = $line;
+        $this->rawSnippet = $rawSnippet;
+        $this->isImplicit = $isImplicit;
+        $this->explicitMethod = $explicitMethod;
+        $this->attributes = $attributes;
     }
 
     public function normalizedMethod(): string

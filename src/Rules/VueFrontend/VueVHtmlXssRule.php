@@ -39,12 +39,12 @@ final class VueVHtmlXssRule extends AbstractRule
 
     public function category(): Category
     {
-        return Category::VueFrontend;
+        return Category::vueFrontend();
     }
 
     public function defaultSeverity(): Severity
     {
-        return Severity::High;
+        return Severity::high();
     }
 
     public function cwe(): ?string
@@ -94,11 +94,11 @@ final class VueVHtmlXssRule extends AbstractRule
                     }
                     $line = substr_count(substr($template, 0, (int) $match[0][1]), "\n") + 1 + $tplOffset;
                     $findings[] = $this->finding(
-                        target: $target,
-                        description: sprintf('Vue directive v-html="%s" injects raw or partially unsanitized HTML into the DOM (XSS risk).', $expr),
-                        remediation: 'Use mustache interpolation {{ ... }} instead of v-html, or pass the entire rendered string through DOMPurify.sanitize(...) with default safe configuration.',
-                        line: $line,
-                        snippet: $target->lineAt($line) ?? $match[0][0],
+                        $target,
+                        sprintf('Vue directive v-html="%s" injects raw or partially unsanitized HTML into the DOM (XSS risk).', $expr),
+                        'Use mustache interpolation {{ ... }} instead of v-html, or pass the entire rendered string through DOMPurify.sanitize(...) with default safe configuration.',
+                        $line,
+                        $target->lineAt($line) ?? $match[0][0],
                     );
                 }
             }
@@ -113,11 +113,11 @@ final class VueVHtmlXssRule extends AbstractRule
                     }
                     $line = substr_count(substr($template, 0, (int) $match[0][1]), "\n") + 1 + $tplOffset;
                     $findings[] = $this->finding(
-                        target: $target,
-                        description: sprintf('Vue property binding :%s="%s" writes raw HTML directly to the DOM element (equivalent to v-html XSS).', $prop, $expr),
-                        remediation: 'Bind plain text via {{ ... }} or :textContent, or wrap the entire value in DOMPurify.sanitize(...).',
-                        line: $line,
-                        snippet: $target->lineAt($line) ?? $match[0][0],
+                        $target,
+                        sprintf('Vue property binding :%s="%s" writes raw HTML directly to the DOM element (equivalent to v-html XSS).', $prop, $expr),
+                        'Bind plain text via {{ ... }} or :textContent, or wrap the entire value in DOMPurify.sanitize(...).',
+                        $line,
+                        $target->lineAt($line) ?? $match[0][0],
                     );
                 }
             }
@@ -131,11 +131,11 @@ final class VueVHtmlXssRule extends AbstractRule
                     }
                     $line = substr_count(substr($template, 0, (int) $match[0][1]), "\n") + 1 + $tplOffset;
                     $findings[] = $this->finding(
-                        target: $target,
-                        description: sprintf('Dynamic iframe :srcdoc="%s" renders untrusted HTML inside an iframe (XSS risk unless strictly sandboxed without allow-same-origin).', $expr),
-                        remediation: 'Avoid dynamic srcdoc with user data, or sanitize with DOMPurify and enforce sandbox="" (without allow-scripts or allow-same-origin).',
-                        line: $line,
-                        snippet: $target->lineAt($line) ?? $match[0][0],
+                        $target,
+                        sprintf('Dynamic iframe :srcdoc="%s" renders untrusted HTML inside an iframe (XSS risk unless strictly sandboxed without allow-same-origin).', $expr),
+                        'Avoid dynamic srcdoc with user data, or sanitize with DOMPurify and enforce sandbox="" (without allow-scripts or allow-same-origin).',
+                        $line,
+                        $target->lineAt($line) ?? $match[0][0],
                     );
                 }
             }
@@ -152,12 +152,12 @@ final class VueVHtmlXssRule extends AbstractRule
                     if ($this->isDynamicOrUntrustedSpread($expr, $script ?? '')) {
                         $line = substr_count(substr($template, 0, (int) $match[0][1]), "\n") + 1 + $tplOffset;
                         $findings[] = $this->finding(
-                            target: $target,
-                            description: sprintf('Dynamic v-bind="%s" spreads arbitrary object keys as DOM attributes/properties, allowing attackers to inject innerHTML, href="javascript:", or event handlers.', $expr),
-                            remediation: 'Bind only explicitly allowlisted attributes individually (e.g. :title="attrs.title" :class="attrs.class") instead of spreading untrusted objects with v-bind.',
-                            line: $line,
-                            snippet: $target->lineAt($line) ?? $match[0][0],
-                            severity: Severity::High,
+                            $target,
+                            sprintf('Dynamic v-bind="%s" spreads arbitrary object keys as DOM attributes/properties, allowing attackers to inject innerHTML, href="javascript:", or event handlers.', $expr),
+                            'Bind only explicitly allowlisted attributes individually (e.g. :title="attrs.title" :class="attrs.class") instead of spreading untrusted objects with v-bind.',
+                            $line,
+                            $target->lineAt($line) ?? $match[0][0],
+                            Severity::high(),
                         );
                     }
                 }
@@ -176,12 +176,12 @@ final class VueVHtmlXssRule extends AbstractRule
                     }
                     $line = substr_count(substr($script, 0, (int) $match[0][1]), "\n") + 1 + $scriptOffset;
                     $findings[] = $this->finding(
-                        target: $target,
-                        description: sprintf('Vue render function h()/createVNode() sets raw DOM property "%s" to "%s" without sanitization (XSS risk).', $propName, $valExpr),
-                        remediation: 'Pass text children to h("div", text) (auto-escaped by Vue) or wrap HTML in DOMPurify.sanitize(...).',
-                        line: $line,
-                        snippet: $target->lineAt($line) ?? $match[0][0],
-                        severity: Severity::High,
+                        $target,
+                        sprintf('Vue render function h()/createVNode() sets raw DOM property "%s" to "%s" without sanitization (XSS risk).', $propName, $valExpr),
+                        'Pass text children to h("div", text) (auto-escaped by Vue) or wrap HTML in DOMPurify.sanitize(...).',
+                        $line,
+                        $target->lineAt($line) ?? $match[0][0],
+                        Severity::high(),
                     );
                 }
             }

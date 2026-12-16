@@ -29,12 +29,12 @@ final class AuthWeakSessionConfigRule extends AbstractRule
 
     public function category(): Category
     {
-        return Category::AuthAccess;
+        return Category::authAccess();
     }
 
     public function defaultSeverity(): Severity
     {
-        return Severity::High;
+        return Severity::high();
     }
 
     public function cwe(): ?string
@@ -99,26 +99,32 @@ final class AuthWeakSessionConfigRule extends AbstractRule
         $findings = [];
         if (($session['http_only'] ?? true) === false) {
             $findings[] = $this->finding(
-                target: $target,
-                description: 'Laravel runtime config session.http_only is false, allowing JavaScript (XSS) to steal session cookies.',
-                remediation: 'Set "http_only" => true in config/session.php.',
-                severity: Severity::High,
+                $target,
+                'Laravel runtime config session.http_only is false, allowing JavaScript (XSS) to steal session cookies.',
+                'Set "http_only" => true in config/session.php.',
+                null,
+                null,
+                Severity::high(),
             );
         }
         if (($session['secure'] ?? null) === false) {
             $findings[] = $this->finding(
-                target: $target,
-                description: 'Laravel runtime config session.secure is explicitly false, allowing session cookies over unencrypted HTTP.',
-                remediation: 'Set SESSION_SECURE_COOKIE=true in production and "secure" => env("SESSION_SECURE_COOKIE", true).',
-                severity: Severity::High,
+                $target,
+                'Laravel runtime config session.secure is explicitly false, allowing session cookies over unencrypted HTTP.',
+                'Set SESSION_SECURE_COOKIE=true in production and "secure" => env("SESSION_SECURE_COOKIE", true).',
+                null,
+                null,
+                Severity::high(),
             );
         }
         if (strtolower((string) ($session['same_site'] ?? 'lax')) === 'none' && ($session['secure'] ?? false) !== true) {
             $findings[] = $this->finding(
-                target: $target,
-                description: 'Laravel runtime config sets session.same_site to "none" without secure=true, exposing sessions to CSRF and interception.',
-                remediation: 'Use same_site => "lax" or "strict", or enable secure=true if cross-site cookies are strictly required.',
-                severity: Severity::Medium,
+                $target,
+                'Laravel runtime config sets session.same_site to "none" without secure=true, exposing sessions to CSRF and interception.',
+                'Use same_site => "lax" or "strict", or enable secure=true if cross-site cookies are strictly required.',
+                null,
+                null,
+                Severity::medium(),
             );
         }
 
@@ -137,34 +143,34 @@ final class AuthWeakSessionConfigRule extends AbstractRule
 
             if ($key === 'SESSION_SECURE_COOKIE' && in_array($val, ['false', '0', 'off'], true)) {
                 $findings[] = $this->finding(
-                    target: $target,
-                    description: 'SESSION_SECURE_COOKIE is disabled in environment config, allowing session cookies over plaintext HTTP.',
-                    remediation: 'Set SESSION_SECURE_COOKIE=true for all HTTPS deployments.',
-                    line: $entry->line,
-                    snippet: $entry->rawLine,
-                    severity: Severity::High,
+                    $target,
+                    'SESSION_SECURE_COOKIE is disabled in environment config, allowing session cookies over plaintext HTTP.',
+                    'Set SESSION_SECURE_COOKIE=true for all HTTPS deployments.',
+                    $entry->line,
+                    $entry->rawLine,
+                    Severity::high(),
                 );
             }
 
             if ($key === 'SESSION_HTTP_ONLY' && in_array($val, ['false', '0', 'off'], true)) {
                 $findings[] = $this->finding(
-                    target: $target,
-                    description: 'SESSION_HTTP_ONLY is disabled, allowing client-side scripts to read session cookies.',
-                    remediation: 'Set SESSION_HTTP_ONLY=true.',
-                    line: $entry->line,
-                    snippet: $entry->rawLine,
-                    severity: Severity::High,
+                    $target,
+                    'SESSION_HTTP_ONLY is disabled, allowing client-side scripts to read session cookies.',
+                    'Set SESSION_HTTP_ONLY=true.',
+                    $entry->line,
+                    $entry->rawLine,
+                    Severity::high(),
                 );
             }
 
             if ($key === 'SESSION_ENCRYPT' && in_array($val, ['false', '0', 'off'], true)) {
                 $findings[] = $this->finding(
-                    target: $target,
-                    description: 'SESSION_ENCRYPT is disabled, storing session payloads unencrypted on the session backend.',
-                    remediation: 'Set SESSION_ENCRYPT=true to protect sensitive session data at rest.',
-                    line: $entry->line,
-                    snippet: $entry->rawLine,
-                    severity: Severity::Low,
+                    $target,
+                    'SESSION_ENCRYPT is disabled, storing session payloads unencrypted on the session backend.',
+                    'Set SESSION_ENCRYPT=true to protect sensitive session data at rest.',
+                    $entry->line,
+                    $entry->rawLine,
+                    Severity::low(),
                 );
             }
         }
@@ -183,19 +189,19 @@ final class AuthWeakSessionConfigRule extends AbstractRule
                 'pattern' => '/[\'"]http_only[\'"]\s*=>\s*(?:env\([^,]+,\s*)?false\b/i',
                 'desc' => 'config/session.php sets "http_only" to false, exposing session cookies to XSS theft.',
                 'fix' => 'Set "http_only" => true in config/session.php.',
-                'severity' => Severity::High,
+                'severity' => Severity::high(),
             ],
             'secure' => [
                 'pattern' => '/[\'"]secure[\'"]\s*=>\s*(?:env\([^,]+,\s*)?false\b/i',
                 'desc' => 'config/session.php defaults "secure" cookie flag to false, permitting cookies over HTTP.',
                 'fix' => 'Set "secure" => env("SESSION_SECURE_COOKIE", true) in production.',
-                'severity' => Severity::Medium,
+                'severity' => Severity::medium(),
             ],
             'same_site' => [
                 'pattern' => '/[\'"]same_site[\'"]\s*=>\s*[\'"]none[\'"]/i',
                 'desc' => 'config/session.php sets "same_site" to "none", weakening CSRF protection.',
                 'fix' => 'Use "same_site" => "lax" or "strict" unless cross-site embedding is required.',
-                'severity' => Severity::Medium,
+                'severity' => Severity::medium(),
             ],
         ];
 
@@ -203,12 +209,12 @@ final class AuthWeakSessionConfigRule extends AbstractRule
             if (preg_match($check['pattern'], $target->content, $match, PREG_OFFSET_CAPTURE)) {
                 $line = $target->lineFromOffset((int) $match[0][1]);
                 $findings[] = $this->finding(
-                    target: $target,
-                    description: $check['desc'],
-                    remediation: $check['fix'],
-                    line: $line,
-                    snippet: $target->lineAt($line),
-                    severity: $check['severity'],
+                    $target,
+                    $check['desc'],
+                    $check['fix'],
+                    $line,
+                    $target->lineAt($line),
+                    $check['severity'],
                 );
             }
         }
@@ -255,12 +261,12 @@ final class AuthWeakSessionConfigRule extends AbstractRule
             if ($missing !== []) {
                 $isSessionLike = preg_match('/sess|auth|token|jwt|sid|laravel/i', $lineText) === 1;
                 $findings[] = $this->finding(
-                    target: $target,
-                    description: sprintf('Raw PHP header("Set-Cookie: ...") omits cookie security flag(s): %s.', implode(', ', $missing)),
-                    remediation: 'Add HttpOnly, Secure, and SameSite=Lax (or Strict) attributes to Set-Cookie headers.',
-                    line: $line,
-                    snippet: $lineText,
-                    severity: $isSessionLike ? Severity::High : Severity::Low,
+                    $target,
+                    sprintf('Raw PHP header("Set-Cookie: ...") omits cookie security flag(s): %s.', implode(', ', $missing)),
+                    'Add HttpOnly, Secure, and SameSite=Lax (or Strict) attributes to Set-Cookie headers.',
+                    $line,
+                    $lineText,
+                    $isSessionLike ? Severity::high() : Severity::low(),
                 );
             }
         }

@@ -4,45 +4,62 @@ declare(strict_types=1);
 
 namespace SentinelAudit\Core;
 
-final readonly class ScanTarget
+final class ScanTarget
 {
+    public string $identifier;
+    public string $relativePath;
+    public TargetType $type;
+    public string $language;
+    public string $content;
+    /** @var array<string, mixed> */
+    public array $metadata;
+
     /**
      * @param array<string, mixed> $metadata
      */
     public function __construct(
-        public string $identifier,
-        public string $relativePath,
-        public TargetType $type,
-        public string $language,
-        public string $content,
-        public array $metadata = [],
+        string $identifier,
+        string $relativePath,
+        TargetType $type,
+        string $language,
+        string $content,
+        array $metadata = []
     ) {
+        $this->identifier = $identifier;
+        $this->relativePath = $relativePath;
+        $this->type = $type;
+        $this->language = $language;
+        $this->content = $content;
+        $this->metadata = $metadata;
     }
 
     public function isFile(): bool
     {
         return in_array($this->type, [
-            TargetType::SourceFile,
-            TargetType::CompiledAsset,
-            TargetType::ConfigFile,
+            TargetType::sourceFile(),
+            TargetType::compiledAsset(),
+            TargetType::configFile(),
         ], true);
     }
 
     public function isLive(): bool
     {
-        return $this->type === TargetType::LivePage;
+        return $this->type === TargetType::livePage();
     }
 
     public function isLaravelRuntime(): bool
     {
-        return $this->type === TargetType::LaravelRuntime;
+        return $this->type === TargetType::laravelRuntime();
     }
 
     public function isPhpRuntime(): bool
     {
-        return $this->type === TargetType::PhpRuntime;
+        return $this->type === TargetType::phpRuntime();
     }
 
+    /**
+     * @param array<string, string>|null $ini
+     */
     public static function phpRuntime(?string $version = null, ?string $sapi = null, ?array $ini = null): self
     {
         $resolvedIni = $ini ?? [
@@ -52,18 +69,18 @@ final readonly class ScanTarget
         ];
 
         return new self(
-            identifier: 'runtime://php',
-            relativePath: 'runtime://php',
-            type: TargetType::PhpRuntime,
-            language: 'php-runtime',
-            content: '',
-            metadata: [
+            'runtime://php',
+            'runtime://php',
+            TargetType::phpRuntime(),
+            'php-runtime',
+            '',
+            [
                 'php' => [
                     'version' => $version ?? PHP_VERSION,
                     'sapi' => $sapi ?? PHP_SAPI,
                     'ini' => $resolvedIni,
                 ],
-            ],
+            ]
         );
     }
 

@@ -41,12 +41,12 @@ final class PhpPathTraversalAndLfiRule extends AbstractRule
 
     public function category(): Category
     {
-        return Category::PhpLaravel;
+        return Category::phpLaravel();
     }
 
     public function defaultSeverity(): Severity
     {
-        return Severity::High;
+        return Severity::high();
     }
 
     public function cwe(): ?string
@@ -84,12 +84,12 @@ final class PhpPathTraversalAndLfiRule extends AbstractRule
                 if ($src !== null) {
                     $line = $inc->getStartLine();
                     $findings[] = $this->finding(
-                        target: $target,
-                        description: sprintf('Dynamic include/require loads a path derived from untrusted input (%s), enabling Local File Inclusion (LFI) and remote code execution (CWE-98).', $src),
-                        remediation: 'Map page/template identifiers through a strict server-side allowlist rather than concatenating user input into include/require paths.',
-                        line: $line,
-                        snippet: $target->lineAt($line),
-                        severity: Severity::Critical,
+                        $target,
+                        sprintf('Dynamic include/require loads a path derived from untrusted input (%s), enabling Local File Inclusion (LFI) and remote code execution (CWE-98).', $src),
+                        'Map page/template identifiers through a strict server-side allowlist rather than concatenating user input into include/require paths.',
+                        $line,
+                        $target->lineAt($line),
+                        Severity::critical(),
                     );
                 }
             }
@@ -114,12 +114,12 @@ final class PhpPathTraversalAndLfiRule extends AbstractRule
                     ) {
                         $line = $call->getStartLine();
                         $findings[] = $this->finding(
-                            target: $target,
-                            description: 'Single-pass str_replace("../", "") path traversal filter is trivially bypassed using nested sequences like "....//".',
-                            remediation: 'Use basename() or validate realpath($path) starts with realpath($baseDir) . DIRECTORY_SEPARATOR.',
-                            line: $line,
-                            snippet: $target->lineAt($line),
-                            severity: Severity::High,
+                            $target,
+                            'Single-pass str_replace("../", "") path traversal filter is trivially bypassed using nested sequences like "....//".',
+                            'Use basename() or validate realpath($path) starts with realpath($baseDir) . DIRECTORY_SEPARATOR.',
+                            $line,
+                            $target->lineAt($line),
+                            Severity::high(),
                         );
                     }
                     continue;
@@ -133,30 +133,30 @@ final class PhpPathTraversalAndLfiRule extends AbstractRule
                 $line = $call->getStartLine();
                 if ($fn === 'file_put_contents') {
                     $findings[] = $this->finding(
-                        target: $target,
-                        description: sprintf('file_put_contents() writes to a path derived from untrusted input (%s), enabling arbitrary file write and potential RCE (CWE-94).', $src),
-                        remediation: 'Generate server-controlled filenames (e.g. UUIDs) in a non-executable directory outside webroot and verify realpath() containment.',
-                        line: $line,
-                        snippet: $target->lineAt($line),
-                        severity: Severity::Critical,
+                        $target,
+                        sprintf('file_put_contents() writes to a path derived from untrusted input (%s), enabling arbitrary file write and potential RCE (CWE-94).', $src),
+                        'Generate server-controlled filenames (e.g. UUIDs) in a non-executable directory outside webroot and verify realpath() containment.',
+                        $line,
+                        $target->lineAt($line),
+                        Severity::critical(),
                     );
                 } elseif ($fn === 'unlink') {
                     $findings[] = $this->finding(
-                        target: $target,
-                        description: sprintf('unlink() deletes a filesystem path derived from untrusted input (%s), enabling arbitrary file deletion via path traversal.', $src),
-                        remediation: 'Validate filenames against a strict allowlist/ID lookup and confirm realpath() remains inside the intended directory.',
-                        line: $line,
-                        snippet: $target->lineAt($line),
-                        severity: Severity::High,
+                        $target,
+                        sprintf('unlink() deletes a filesystem path derived from untrusted input (%s), enabling arbitrary file deletion via path traversal.', $src),
+                        'Validate filenames against a strict allowlist/ID lookup and confirm realpath() remains inside the intended directory.',
+                        $line,
+                        $target->lineAt($line),
+                        Severity::high(),
                     );
                 } elseif (in_array($fn, ['readfile', 'fopen'], true)) {
                     $findings[] = $this->finding(
-                        target: $target,
-                        description: sprintf('%s() reads a file path derived from untrusted input (%s), exposing arbitrary server files via path traversal.', $fn, $src),
-                        remediation: 'Use basename() plus realpath() prefix verification against the allowed storage directory, or look up files by opaque database ID.',
-                        line: $line,
-                        snippet: $target->lineAt($line),
-                        severity: Severity::High,
+                        $target,
+                        sprintf('%s() reads a file path derived from untrusted input (%s), exposing arbitrary server files via path traversal.', $fn, $src),
+                        'Use basename() plus realpath() prefix verification against the allowed storage directory, or look up files by opaque database ID.',
+                        $line,
+                        $target->lineAt($line),
+                        Severity::high(),
                     );
                 }
             }
@@ -183,12 +183,12 @@ final class PhpPathTraversalAndLfiRule extends AbstractRule
                 $src = $context->taintAnalyzer->taintSource($args[0]->value, $tainted);
                 if ($src !== null) {
                     $findings[] = $this->finding(
-                        target: $target,
-                        description: sprintf('response()->%s() serves a path built from untrusted input (%s) without verified realpath containment (path traversal).', $call->name->toString(), $src),
-                        remediation: 'Look up files by database ID or validate with basename() and verify realpath($fullPath) starts with realpath($baseDir) . DIRECTORY_SEPARATOR.',
-                        line: $line,
-                        snippet: $lineText,
-                        severity: Severity::High,
+                        $target,
+                        sprintf('response()->%s() serves a path built from untrusted input (%s) without verified realpath containment (path traversal).', $call->name->toString(), $src),
+                        'Look up files by database ID or validate with basename() and verify realpath($fullPath) starts with realpath($baseDir) . DIRECTORY_SEPARATOR.',
+                        $line,
+                        $lineText,
+                        Severity::high(),
                     );
                 }
             }

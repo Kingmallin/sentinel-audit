@@ -33,12 +33,12 @@ final class JsPrototypePollutionRule extends AbstractRule
 
     public function category(): Category
     {
-        return Category::VueFrontend;
+        return Category::vueFrontend();
     }
 
     public function defaultSeverity(): Severity
     {
-        return Severity::High;
+        return Severity::high();
     }
 
     public function cwe(): ?string
@@ -58,7 +58,7 @@ final class JsPrototypePollutionRule extends AbstractRule
 
     public function analyze(ScanTarget $target, ScanContext $context): array
     {
-        if ($target->type === \SentinelAudit\Core\TargetType::CompiledAsset && $this->looksMinified($target)) {
+        if ($target->type === \SentinelAudit\Core\TargetType::compiledAsset() && $this->looksMinified($target)) {
             return [];
         }
 
@@ -106,12 +106,12 @@ final class JsPrototypePollutionRule extends AbstractRule
 
                 $line = substr_count(substr($code, 0, $offset), "\n") + 1 + $lineOffset;
                 $findings[] = $this->finding(
-                    target: $target,
-                    description: sprintf('Object merge loop assigns dynamic property "[%s]" without rejecting "__proto__", "constructor", or "prototype" keys (Prototype Pollution, CWE-1321).', $keyVar),
-                    remediation: 'Skip dangerous keys (`if (key === "__proto__" || key === "constructor" || key === "prototype") continue;`) and prefer Object.create(null) or Map for untrusted dictionaries.',
-                    line: $line,
-                    snippet: $target->lineAt($line) ?? $m[0][0],
-                    severity: Severity::High,
+                    $target,
+                    sprintf('Object merge loop assigns dynamic property "[%s]" without rejecting "__proto__", "constructor", or "prototype" keys (Prototype Pollution, CWE-1321).', $keyVar),
+                    'Skip dangerous keys (`if (key === "__proto__" || key === "constructor" || key === "prototype") continue;`) and prefer Object.create(null) or Map for untrusted dictionaries.',
+                    $line,
+                    $target->lineAt($line) ?? $m[0][0],
+                    Severity::high(),
                 );
             }
         }
@@ -128,12 +128,12 @@ final class JsPrototypePollutionRule extends AbstractRule
                 if ($hasDynamicBracketWrite && !$hasProtoGuard) {
                     $line = substr_count(substr($code, 0, $offset), "\n") + 1 + $lineOffset;
                     $findings[] = $this->finding(
-                        target: $target,
-                        description: 'Dotted-path property traversal splits on "." and writes via dynamic bracket notation without blocking "__proto__", "constructor", or "prototype" segments (Prototype Pollution, CWE-1321).',
-                        remediation: 'Reject any path segment equal to "__proto__", "constructor", or "prototype" before traversing or assigning nested object properties.',
-                        line: $line,
-                        snippet: $target->lineAt($line) ?? $sm[0],
-                        severity: Severity::High,
+                        $target,
+                        'Dotted-path property traversal splits on "." and writes via dynamic bracket notation without blocking "__proto__", "constructor", or "prototype" segments (Prototype Pollution, CWE-1321).',
+                        'Reject any path segment equal to "__proto__", "constructor", or "prototype" before traversing or assigning nested object properties.',
+                        $line,
+                        $target->lineAt($line) ?? $sm[0],
+                        Severity::high(),
                     );
                 }
             }

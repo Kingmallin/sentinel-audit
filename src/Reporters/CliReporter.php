@@ -9,9 +9,11 @@ use SentinelAudit\Core\Severity;
 
 final class CliReporter implements ReporterInterface
 {
-    public function __construct(
-        private readonly bool $useColor = true,
-    ) {
+    private bool $useColor;
+
+    public function __construct(bool $useColor = true)
+    {
+        $this->useColor = $useColor;
     }
 
     public function render(ScanResult $result): string
@@ -20,6 +22,12 @@ final class CliReporter implements ReporterInterface
         $out[] = '';
         $out[] = $this->style('Sentinel Audit — Security Scan Report', '1;36');
         $out[] = str_repeat('─', 72);
+
+        $eolBanner = $this->legacyPhpBanner($result);
+        if ($eolBanner !== null) {
+            $out[] = $this->style($eolBanner, '1;37;41');
+            $out[] = str_repeat('─', 72);
+        }
 
         if ($result->findings === []) {
             $out[] = $this->style('PASS: No vulnerabilities matched your active rules and severity threshold.', '1;32');
@@ -89,17 +97,44 @@ final class CliReporter implements ReporterInterface
         return implode("\n", $out);
     }
 
+    private function legacyPhpBanner(ScanResult $result): ?string
+    {
+        foreach ($result->findings as $finding) {
+            if ($finding->ruleId !== 'PHP_RUNTIME_CVE') {
+                continue;
+            }
+            $ver = $finding->metadata['php_version'] ?? null;
+            if (is_string($ver) && preg_match('/^(\d+)\.(\d+)/', $ver, $m) === 1) {
+                $major = (int) $m[1];
+                $minor = (int) $m[2];
+                if ($major < 8 || ($major === 8 && $minor < 2)) {
+                    return sprintf(
+                        'WARNING: Legacy PHP %s detected — upgrade to PHP 8.2+ (>= 8.2.36 / 8.3.37 / 8.4.28 / 8.5.13). Full scan results follow:',
+                        $ver
+                    );
+                }
+            }
+        }
+
+        return null;
+    }
+
     private function severityBadge(Severity $severity): string
     {
         $label = '[' . strtoupper($severity->value) . ']';
 
-        return match ($severity) {
-            Severity::Critical => $this->style($label, '1;37;41'),
-            Severity::High => $this->style($label, '1;31'),
-            Severity::Medium => $this->style($label, '1;33'),
-            Severity::Low => $this->style($label, '1;34'),
-            Severity::Info => $this->style($label, '0;37'),
-        };
+        switch ($severity->value) {
+            case Severity::CRITICAL:
+                return $this->style($label, '1;37;41');
+            case Severity::HIGH:
+                return $this->style($label, '1;31');
+            case Severity::MEDIUM:
+                return $this->style($label, '1;33');
+            case Severity::LOW:
+                return $this->style($label, '1;34');
+            default:
+                return $this->style($label, '0;37');
+        }
     }
 
     private function style(string $text, string $ansiCode): string

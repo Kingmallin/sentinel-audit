@@ -12,57 +12,57 @@ use SentinelAudit\Core\Severity;
 
 final class SecretHardcodedCredentialRule extends AbstractRule
 {
-    /** @var array<string, array{label: string, regex: string, severity: Severity}> */
+    /** @var array<string, array{label: string, regex: string, severity: string}> */
     private const PATTERNS = [
         'private_key' => [
             'label' => 'Private cryptographic key block',
             'regex' => '/-----BEGIN (?:RSA |EC |DSA |OPENSSH |PGP )?PRIVATE KEY-----/',
-            'severity' => Severity::Critical,
+            'severity' => Severity::CRITICAL,
         ],
         'aws_access_key' => [
             'label' => 'AWS Access Key ID',
             'regex' => '/\b(AKIA|ASIA)[0-9A-Z]{16}\b/',
-            'severity' => Severity::Critical,
+            'severity' => Severity::CRITICAL,
         ],
         'github_token' => [
             'label' => 'GitHub personal/OAuth access token',
             'regex' => '/\b(?:ghp|gho|ghu|ghs|ghr)_[A-Za-z0-9]{36,}\b|\bgithub_pat_[A-Za-z0-9_]{30,}\b/',
-            'severity' => Severity::Critical,
+            'severity' => Severity::CRITICAL,
         ],
         'stripe_live_key' => [
             'label' => 'Stripe live secret/restricted key',
             'regex' => '/\b(?:sk|rk)_live_[0-9a-zA-Z]{20,}\b/',
-            'severity' => Severity::Critical,
+            'severity' => Severity::CRITICAL,
         ],
         'webhook_secret' => [
             'label' => 'Hardcoded webhook signing secret (whsec_)',
             'regex' => '/\bwhsec_[0-9a-zA-Z]{16,}\b/',
-            'severity' => Severity::High,
+            'severity' => Severity::HIGH,
         ],
         'slack_token' => [
             'label' => 'Slack API token',
             'regex' => '/\bxox[baprs]-[0-9A-Za-z-]{18,}\b/',
-            'severity' => Severity::Critical,
+            'severity' => Severity::CRITICAL,
         ],
         'google_api_key' => [
             'label' => 'Google API key',
             'regex' => '/\bAIza[0-9A-Za-z\-_]{35}\b/',
-            'severity' => Severity::High,
+            'severity' => Severity::HIGH,
         ],
         'jwt_token' => [
             'label' => 'Hardcoded JWT bearer token',
             'regex' => '/\beyJ[A-Za-z0-9_-]{10,}\.eyJ[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}\b/',
-            'severity' => Severity::High,
+            'severity' => Severity::HIGH,
         ],
         'hardcoded_backdoor_comparison' => [
             'label' => 'Hardcoded backdoor password or secret comparison',
             'regex' => '/(?:\$(?:password|passwd|pwd|pass|secret|api_?key|admin_?pass)\s*===?\s*[\'"]([^\'"]{4,120})[\'"]|[\'"]([^\'"]{4,120})[\'"]\s*===?\s*\$(?:password|passwd|pwd|pass|secret))/i',
-            'severity' => Severity::Critical,
+            'severity' => Severity::CRITICAL,
         ],
         'hardcoded_assignment' => [
             'label' => 'Hardcoded secret or password literal',
             'regex' => '/(?:[\'"]?(?:api_?key|api_?secret|secret_?key|jwt_?secret|jwt_?signing_?secret|signing_?secret|webhook_?secret|access_?token|auth_?token|private_?key|db_?password|admin_?password|root_?password|master_?password|client_?secret|stripe_?secret|encryption_?key)[\'"]?\s*(?:=>|=|:)\s*[\'"]([^\'"]{8,120})[\'"])/i',
-            'severity' => Severity::High,
+            'severity' => Severity::HIGH,
         ],
     ];
 
@@ -83,12 +83,12 @@ final class SecretHardcodedCredentialRule extends AbstractRule
 
     public function category(): Category
     {
-        return Category::SecretsConfig;
+        return Category::secretsConfig();
     }
 
     public function defaultSeverity(): Severity
     {
-        return Severity::Critical;
+        return Severity::critical();
     }
 
     public function cwe(): ?string
@@ -146,13 +146,14 @@ final class SecretHardcodedCredentialRule extends AbstractRule
                     : ($target->type->value === 'compiled-asset' ? 'compiled static bundle' : 'source file');
 
                 $findings[] = $this->finding(
-                    target: $target,
-                    description: sprintf('Detected %s embedded in %s.', $spec['label'], $contextLabel),
-                    remediation: 'Revoke and rotate the exposed credential immediately. Move secrets to server-side environment variables or a secret manager and never bundle them into client-side assets.',
-                    line: $line,
-                    snippet: $this->redact($rawMatch),
-                    severity: $spec['severity'],
-                    metadata: [
+                    $target,
+                    sprintf('Detected %s embedded in %s.', $spec['label'], $contextLabel),
+                    'Revoke and rotate the exposed credential immediately. Move secrets to server-side environment variables or a secret manager and never bundle them into client-side assets.',
+                    $line,
+                    $this->redact($rawMatch),
+                    Severity::from($spec['severity']),
+                    null,
+                    [
                         'secret_type' => $type,
                     ],
                 );
@@ -178,13 +179,14 @@ final class SecretHardcodedCredentialRule extends AbstractRule
                         }
                         if (preg_match($spec['regex'], $decoded) === 1) {
                             $findings[] = $this->finding(
-                                target: $target,
-                                description: sprintf('Detected obfuscated/encoded %s assembled via string concatenation or atob() in frontend code.', $spec['label']),
-                                remediation: 'Revoke and rotate the exposed credential immediately. Obfuscation (splitting or base64 encoding) does not protect secrets shipped to the browser.',
-                                line: $entry['line'],
-                                snippet: $this->redact($decoded),
-                                severity: $spec['severity'],
-                                metadata: ['secret_type' => $type, 'obfuscated' => true],
+                                $target,
+                                sprintf('Detected obfuscated/encoded %s assembled via string concatenation or atob() in frontend code.', $spec['label']),
+                                'Revoke and rotate the exposed credential immediately. Obfuscation (splitting or base64 encoding) does not protect secrets shipped to the browser.',
+                                $entry['line'],
+                                $this->redact($decoded),
+                                Severity::from($spec['severity']),
+                                null,
+                                ['secret_type' => $type, 'obfuscated' => true],
                             );
                             break;
                         }

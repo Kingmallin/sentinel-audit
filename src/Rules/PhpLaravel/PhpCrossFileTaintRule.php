@@ -46,12 +46,12 @@ final class PhpCrossFileTaintRule extends AbstractRule
 
     public function category(): Category
     {
-        return Category::PhpLaravel;
+        return Category::phpLaravel();
     }
 
     public function defaultSeverity(): Severity
     {
-        return Severity::Critical;
+        return Severity::critical();
     }
 
     public function cwe(): ?string
@@ -187,7 +187,7 @@ final class PhpCrossFileTaintRule extends AbstractRule
         ScanTarget $target,
         array $tainted,
         ScanContext $context,
-        array &$findings,
+        array &$findings
     ): void {
         foreach ($sinks as $paramIdx => $sink) {
             if (!isset($args[$paramIdx])) {
@@ -203,11 +203,11 @@ final class PhpCrossFileTaintRule extends AbstractRule
                 continue;
             }
 
-            $severity = in_array($sink['kind'], ['sqli', 'cmdi'], true) ? Severity::Critical : Severity::High;
+            $severity = in_array($sink['kind'], ['sqli', 'cmdi'], true) ? Severity::critical() : Severity::high();
 
             $findings[] = $this->finding(
-                target: $target,
-                description: sprintf(
+                $target,
+                sprintf(
                     'Untrusted input (%s) passed to %s (arg #%d) flows across files into %s (%s).',
                     $src,
                     $calleeLabel,
@@ -215,11 +215,12 @@ final class PhpCrossFileTaintRule extends AbstractRule
                     $sink['summary'],
                     $sink['cwe']
                 ),
-                remediation: 'Validate and sanitize/allowlist the input before passing it across service, scope, or Job boundaries, and parameterize the underlying sink.',
-                line: $line,
-                snippet: $target->lineAt($line),
-                severity: $severity,
-                metadata: [
+                'Validate and sanitize/allowlist the input before passing it across service, scope, or Job boundaries, and parameterize the underlying sink.',
+                $line,
+                $target->lineAt($line),
+                $severity,
+                null,
+                [
                     'sink_file' => $sink['sinkFile'],
                     'sink_line' => $sink['sinkLine'],
                     'sink_kind' => $sink['kind'],

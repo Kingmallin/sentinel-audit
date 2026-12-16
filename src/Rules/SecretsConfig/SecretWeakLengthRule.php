@@ -38,12 +38,12 @@ final class SecretWeakLengthRule extends AbstractRule
 
     public function category(): Category
     {
-        return Category::SecretsConfig;
+        return Category::secretsConfig();
     }
 
     public function defaultSeverity(): Severity
     {
-        return Severity::High;
+        return Severity::high();
     }
 
     public function cwe(): ?string
@@ -139,12 +139,12 @@ final class SecretWeakLengthRule extends AbstractRule
             if ($entry->value === '' || $valLower === 'null') {
                 if (in_array(strtoupper($entry->key), ['APP_KEY', 'JWT_SECRET', 'AUTH_SECRET', 'ENCRYPTION_KEY', 'SESSION_SECRET'], true)) {
                     $findings[] = $this->finding(
-                        target: $target,
-                        description: sprintf('Critical security key "%s" is empty or null.', $entry->key),
-                        remediation: sprintf('Generate a cryptographically random secret of at least %d bytes (e.g. php artisan key:generate or openssl rand -base64 32).', $minSecretLen),
-                        line: $entry->line,
-                        snippet: $entry->key . '=(empty)',
-                        severity: Severity::Critical,
+                        $target,
+                        sprintf('Critical security key "%s" is empty or null.', $entry->key),
+                        sprintf('Generate a cryptographically random secret of at least %d bytes (e.g. php artisan key:generate or openssl rand -base64 32).', $minSecretLen),
+                        $entry->line,
+                        $entry->key . '=(empty)',
+                        Severity::critical(),
                     );
                 }
                 continue;
@@ -204,15 +204,15 @@ final class SecretWeakLengthRule extends AbstractRule
                     continue;
                 }
                 $findings[] = $this->finding(
-                    target: $target,
-                    description: sprintf(
+                    $target,
+                    sprintf(
                         'Configuration defaults security secret "%s" to an empty string "". If the environment variable is unset, HMAC signatures or encryption can be trivially forged with an empty key.',
                         $key
                     ),
-                    remediation: sprintf('Remove the empty-string fallback for env("%s") and fail closed if the secret is missing or shorter than %d bytes.', $key, $required),
-                    line: $line,
-                    snippet: sprintf("env('%s', '')", $key),
-                    severity: Severity::Critical,
+                    sprintf('Remove the empty-string fallback for env("%s") and fail closed if the secret is missing or shorter than %d bytes.', $key, $required),
+                    $line,
+                    sprintf("env('%s', '')", $key),
+                    Severity::critical(),
                 );
                 continue;
             }
@@ -220,17 +220,17 @@ final class SecretWeakLengthRule extends AbstractRule
             $effectiveLen = $this->effectiveByteLength($fallback);
 
             $findings[] = $this->finding(
-                target: $target,
-                description: sprintf(
+                $target,
+                sprintf(
                     'Configuration provides a hardcoded fallback value for "%s" (length %d, required >= %d). Hardcoded secret defaults weaken deployments when env vars are missing.',
                     $key,
                     $effectiveLen,
                     $required
                 ),
-                remediation: sprintf('Remove the hardcoded fallback for env("%s") and fail fast if the environment variable is unset.', $key),
-                line: $line,
-                snippet: sprintf("env('%s', '%s')", $key, $this->mask($fallback)),
-                severity: $effectiveLen < $required ? Severity::High : Severity::Medium,
+                sprintf('Remove the hardcoded fallback for env("%s") and fail fast if the environment variable is unset.', $key),
+                $line,
+                sprintf("env('%s', '%s')", $key, $this->mask($fallback)),
+                $effectiveLen < $required ? Severity::high() : Severity::medium(),
             );
         }
 
@@ -243,7 +243,7 @@ final class SecretWeakLengthRule extends AbstractRule
         string $value,
         int $requiredLength,
         ?int $line,
-        string $maskedSnippet,
+        string $maskedSnippet
     ): ?\SentinelAudit\Core\Finding {
         // Ignore env variable interpolation references like ${OTHER_KEY}
         if (preg_match('/^\$\{[A-Za-z0-9_]+\}$/', trim($value)) === 1) {
@@ -254,13 +254,14 @@ final class SecretWeakLengthRule extends AbstractRule
         foreach (self::WEAK_DEFAULTS as $weak) {
             if ($lower === $weak || str_contains($lower, 'your-secret') || str_contains($lower, 'changeme')) {
                 return $this->finding(
-                    target: $target,
-                    description: sprintf('Security secret "%s" uses a weak or default placeholder value.', $key),
-                    remediation: sprintf('Replace "%s" with a unique cryptographically random value of at least %d bytes.', $key, $requiredLength),
-                    line: $line,
-                    snippet: $maskedSnippet,
-                    severity: Severity::Critical,
-                    metadata: ['key' => $key, 'reason' => 'weak_default'],
+                    $target,
+                    sprintf('Security secret "%s" uses a weak or default placeholder value.', $key),
+                    sprintf('Replace "%s" with a unique cryptographically random value of at least %d bytes.', $key, $requiredLength),
+                    $line,
+                    $maskedSnippet,
+                    Severity::critical(),
+                    null,
+                    ['key' => $key, 'reason' => 'weak_default'],
                 );
             }
         }
@@ -268,18 +269,19 @@ final class SecretWeakLengthRule extends AbstractRule
         $effectiveLen = $this->effectiveByteLength($value);
         if ($effectiveLen < $requiredLength) {
             return $this->finding(
-                target: $target,
-                description: sprintf(
+                $target,
+                sprintf(
                     'Security secret "%s" is too short (%d bytes/chars; minimum required is %d). Short secrets are vulnerable to brute-force and offline cracking.',
                     $key,
                     $effectiveLen,
                     $requiredLength
                 ),
-                remediation: sprintf('Rotate "%s" to a cryptographically strong value of at least %d bytes (e.g. openssl rand -base64 32).', $key, $requiredLength),
-                line: $line,
-                snippet: $maskedSnippet,
-                severity: $effectiveLen < (int) ($requiredLength / 2) ? Severity::Critical : Severity::High,
-                metadata: [
+                sprintf('Rotate "%s" to a cryptographically strong value of at least %d bytes (e.g. openssl rand -base64 32).', $key, $requiredLength),
+                $line,
+                $maskedSnippet,
+                $effectiveLen < (int) ($requiredLength / 2) ? Severity::critical() : Severity::high(),
+                null,
+                [
                     'key' => $key,
                     'actual_length' => $effectiveLen,
                     'required_length' => $requiredLength,

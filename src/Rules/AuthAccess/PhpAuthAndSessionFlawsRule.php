@@ -59,12 +59,12 @@ final class PhpAuthAndSessionFlawsRule extends AbstractRule
 
     public function category(): Category
     {
-        return Category::AuthAccess;
+        return Category::authAccess();
     }
 
     public function defaultSeverity(): Severity
     {
-        return Severity::High;
+        return Severity::high();
     }
 
     public function cwe(): ?string
@@ -105,12 +105,12 @@ final class PhpAuthAndSessionFlawsRule extends AbstractRule
                         if (preg_match('#/(?:delete|destroy|remove|revoke|ban|disable|approve)(?:/|$)#', $uri) === 1) {
                             $line = $call->getStartLine();
                             $findings[] = $this->finding(
-                                target: $target,
-                                description: sprintf('Destructive or state-changing action "%s" is registered on HTTP GET, making it trivially exploitable via CSRF image/link tags (CWE-352).', $args[0]->value->value),
-                                remediation: 'Use Route::delete() or Route::post() with CSRF middleware protection for all state-changing actions.',
-                                line: $line,
-                                snippet: $target->lineAt($line),
-                                severity: Severity::Medium,
+                                $target,
+                                sprintf('Destructive or state-changing action "%s" is registered on HTTP GET, making it trivially exploitable via CSRF image/link tags (CWE-352).', $args[0]->value->value),
+                                'Use Route::delete() or Route::post() with CSRF middleware protection for all state-changing actions.',
+                                $line,
+                                $target->lineAt($line),
+                                Severity::medium(),
                             );
                         }
                     }
@@ -129,12 +129,12 @@ final class PhpAuthAndSessionFlawsRule extends AbstractRule
                     || $this->isPasswordProperty($cmp->right) && $context->taintAnalyzer->taintSource($cmp->left, $tainted) !== null) {
                     $line = $cmp->getStartLine();
                     $findings[] = $this->finding(
-                        target: $target,
-                        description: 'Plaintext password comparison detected against stored user password instead of a salted password hash verification (CWE-256).',
-                        remediation: 'Store passwords with Hash::make() / password_hash() and verify them with Hash::check() / password_verify().',
-                        line: $line,
-                        snippet: $target->lineAt($line),
-                        severity: Severity::Critical,
+                        $target,
+                        'Plaintext password comparison detected against stored user password instead of a salted password hash verification (CWE-256).',
+                        'Store passwords with Hash::make() / password_hash() and verify them with Hash::check() / password_verify().',
+                        $line,
+                        $target->lineAt($line),
+                        Severity::critical(),
                     );
                 }
             }
@@ -161,12 +161,12 @@ final class PhpAuthAndSessionFlawsRule extends AbstractRule
                 }
                 if ($loginLine !== null) {
                     $findings[] = $this->finding(
-                        target: $target,
-                        description: sprintf('Login handler "%s()" establishes an authenticated session without regenerating the session ID (session fixation, CWE-384).', $scope['name']),
-                        remediation: 'Call $request->session()->regenerate() (Laravel) or session_regenerate_id(true) (vanilla PHP) immediately after authentication.',
-                        line: $loginLine,
-                        snippet: $target->lineAt($loginLine),
-                        severity: Severity::Medium,
+                        $target,
+                        sprintf('Login handler "%s()" establishes an authenticated session without regenerating the session ID (session fixation, CWE-384).', $scope['name']),
+                        'Call $request->session()->regenerate() (Laravel) or session_regenerate_id(true) (vanilla PHP) immediately after authentication.',
+                        $loginLine,
+                        $target->lineAt($loginLine),
+                        Severity::medium(),
                     );
                 }
             }
@@ -182,35 +182,35 @@ final class PhpAuthAndSessionFlawsRule extends AbstractRule
 
                 if ($fn === 'session_id' && $args !== [] && $context->taintAnalyzer->taintSource($args[0]->value, $tainted) !== null) {
                     $findings[] = $this->finding(
-                        target: $target,
-                        description: 'session_id() accepts a session identifier from user input, allowing trivial session fixation attacks (CWE-384).',
-                        remediation: 'Never pass user-supplied parameters to session_id(). Let PHP generate cryptographically random session IDs with session.use_only_cookies = 1.',
-                        line: $line,
-                        snippet: $target->lineAt($line),
-                        severity: Severity::High,
+                        $target,
+                        'session_id() accepts a session identifier from user input, allowing trivial session fixation attacks (CWE-384).',
+                        'Never pass user-supplied parameters to session_id(). Let PHP generate cryptographically random session IDs with session.use_only_cookies = 1.',
+                        $line,
+                        $target->lineAt($line),
+                        Severity::high(),
                     );
                 } elseif ($fn === 'setcookie' && count($args) >= 2) {
                     $lineText = (string) $target->lineAt($line);
                     if (preg_match('/password_hash|password|secret/i', $lineText) === 1) {
                         $findings[] = $this->finding(
-                            target: $target,
-                            description: 'setcookie() stores a password hash or secret in an unsigned client cookie (CWE-522).',
-                            remediation: 'Use an opaque, server-stored cryptographically random remember-me token (hashed in the DB) with HttpOnly, Secure, and SameSite flags.',
-                            line: $line,
-                            snippet: $lineText,
-                            severity: Severity::High,
+                            $target,
+                            'setcookie() stores a password hash or secret in an unsigned client cookie (CWE-522).',
+                            'Use an opaque, server-stored cryptographically random remember-me token (hashed in the DB) with HttpOnly, Secure, and SameSite flags.',
+                            $line,
+                            $lineText,
+                            Severity::high(),
                         );
                     }
                 } elseif ($fn === 'password_hash' && $args !== []) {
                     $src = $context->taintAnalyzer->taintSource($args[0]->value, $tainted);
                     if ($src === '$_GET') {
                         $findings[] = $this->finding(
-                            target: $target,
-                            description: 'Password change reads the new password from $_GET, exposing credentials in URLs/logs and allowing GET CSRF password resets (CWE-352).',
-                            remediation: 'Require POST over HTTPS with a valid CSRF token and current-password re-authentication.',
-                            line: $line,
-                            snippet: $target->lineAt($line),
-                            severity: Severity::High,
+                            $target,
+                            'Password change reads the new password from $_GET, exposing credentials in URLs/logs and allowing GET CSRF password resets (CWE-352).',
+                            'Require POST over HTTPS with a valid CSRF token and current-password re-authentication.',
+                            $line,
+                            $target->lineAt($line),
+                            Severity::high(),
                         );
                     }
                 }
@@ -224,24 +224,24 @@ final class PhpAuthAndSessionFlawsRule extends AbstractRule
                 // $_COOKIE['is_admin'] / $_COOKIE['role']
                 if (preg_match('/\$_COOKIE\s*\[\s*[\'"](?:is_?admin|admin|role|privilege|auth)[\'"]\s*\]/i', $condText) === 1) {
                     $findings[] = $this->finding(
-                        target: $target,
-                        description: 'Authorization check trusts a client-modifiable $_COOKIE value (CWE-565). Attackers can forge cookies in DevTools to gain admin privileges.',
-                        remediation: 'Verify roles and privileges from server-side session state or the database using the authenticated user ID.',
-                        line: $condLine,
-                        snippet: $condText,
-                        severity: Severity::Critical,
+                        $target,
+                        'Authorization check trusts a client-modifiable $_COOKIE value (CWE-565). Attackers can forge cookies in DevTools to gain admin privileges.',
+                        'Verify roles and privileges from server-side session state or the database using the authenticated user ID.',
+                        $condLine,
+                        $condText,
+                        Severity::critical(),
                     );
                 }
 
                 // $request->header('X-Tenant-Role') === 'admin' / X-Admin / X-Role
                 if (preg_match('/->header\s*\(\s*[\'"](?:X-[A-Za-z-]*Role|X-[A-Za-z-]*Admin|X-User-Role|X-Privilege|X-Auth-Role)[\'"]\s*\)/i', $condText) === 1) {
                     $findings[] = $this->finding(
-                        target: $target,
-                        description: 'Authorization middleware trusts a client-spoofable HTTP request header for admin/role privileges (CWE-290).',
-                        remediation: 'Remove header-based privilege bypasses and authorize strictly via the authenticated server-side user/policy.',
-                        line: $condLine,
-                        snippet: $condText,
-                        severity: Severity::Critical,
+                        $target,
+                        'Authorization middleware trusts a client-spoofable HTTP request header for admin/role privileges (CWE-290).',
+                        'Remove header-based privilege bypasses and authorize strictly via the authenticated server-side user/policy.',
+                        $condLine,
+                        $condText,
+                        Severity::critical(),
                     );
                 }
 
@@ -252,12 +252,12 @@ final class PhpAuthAndSessionFlawsRule extends AbstractRule
                     && preg_match('/->(?:has|boolean|filled|input|query)\s*\(\s*[\'"](?:test|debug|bypass|skip|dev)[\'"]\s*\)/i', $condText) === 1
                 ) {
                     $findings[] = $this->finding(
-                        target: $target,
-                        description: 'Cryptographic signature verification can be bypassed via a client-controlled query/body flag (e.g. "test"/"debug"/"bypass") (CWE-347).',
-                        remediation: 'Remove all test/debug bypass conditions from production signature and authentication verification logic.',
-                        line: $condLine,
-                        snippet: $condText,
-                        severity: Severity::Critical,
+                        $target,
+                        'Cryptographic signature verification can be bypassed via a client-controlled query/body flag (e.g. "test"/"debug"/"bypass") (CWE-347).',
+                        'Remove all test/debug bypass conditions from production signature and authentication verification logic.',
+                        $condLine,
+                        $condText,
+                        Severity::critical(),
                     );
                 }
 
@@ -286,12 +286,12 @@ final class PhpAuthAndSessionFlawsRule extends AbstractRule
                     }
                     if ($hasLocationRedirect && !$hasTerminator) {
                         $findings[] = $this->finding(
-                            target: $target,
-                            description: 'Redirect via header("Location: ...") is not followed by exit/die/return, allowing subsequent protected code to execute anyway (CWE-698).',
-                            remediation: 'Call exit; (or return;) immediately after sending a Location redirect header.',
-                            line: $redirectLine,
-                            snippet: $target->lineAt($redirectLine),
-                            severity: Severity::High,
+                            $target,
+                            'Redirect via header("Location: ...") is not followed by exit/die/return, allowing subsequent protected code to execute anyway (CWE-698).',
+                            'Call exit; (or return;) immediately after sending a Location redirect header.',
+                            $redirectLine,
+                            $target->lineAt($redirectLine),
+                            Severity::high(),
                         );
                     }
                 }
@@ -304,12 +304,12 @@ final class PhpAuthAndSessionFlawsRule extends AbstractRule
                         if ($call->name instanceof Name && strtolower($call->name->toString()) === 'json_decode') {
                             $line = $call->getStartLine();
                             $findings[] = $this->finding(
-                                target: $target,
-                                description: 'JWT payload is base64-decoded and trusted without verifying the cryptographic signature (CWE-347). Attackers can forge arbitrary JWT claims.',
-                                remediation: 'Verify JWT signatures and algorithms (exp, iss, aud) using a vetted library (e.g. firebase/php-jwt or lcobucci/jwt) with an explicit pinned algorithm.',
-                                line: $line,
-                                snippet: $target->lineAt($line),
-                                severity: Severity::Critical,
+                                $target,
+                                'JWT payload is base64-decoded and trusted without verifying the cryptographic signature (CWE-347). Attackers can forge arbitrary JWT claims.',
+                                'Verify JWT signatures and algorithms (exp, iss, aud) using a vetted library (e.g. firebase/php-jwt or lcobucci/jwt) with an explicit pinned algorithm.',
+                                $line,
+                                $target->lineAt($line),
+                                Severity::critical(),
                             );
                             break;
                         }
@@ -321,12 +321,12 @@ final class PhpAuthAndSessionFlawsRule extends AbstractRule
                         $lineText = (string) $target->lineAt($line);
                         if (preg_match('/(?:JWT::decode|new\s+Key|hash_hmac)\s*\([^)]*(?:\$header\s*\[\s*[\'"]alg[\'"]\s*\]|\$header->alg|\$alg\b)/i', $lineText) === 1) {
                             $findings[] = $this->finding(
-                                target: $target,
-                                description: 'JWT verification trusts the algorithm ("alg") specified inside the untrusted JWT header, enabling alg=none or RS256-to-HS256 key confusion attacks (CWE-347).',
-                                remediation: 'Hardcode the single expected algorithm server-side (e.g. `new Key($publicKey, "RS256")`) and ignore the incoming header "alg" claim.',
-                                line: $line,
-                                snippet: $lineText,
-                                severity: Severity::Critical,
+                                $target,
+                                'JWT verification trusts the algorithm ("alg") specified inside the untrusted JWT header, enabling alg=none or RS256-to-HS256 key confusion attacks (CWE-347).',
+                                'Hardcode the single expected algorithm server-side (e.g. `new Key($publicKey, "RS256")`) and ignore the incoming header "alg" claim.',
+                                $line,
+                                $lineText,
+                                Severity::critical(),
                             );
                             break;
                         }
@@ -362,12 +362,12 @@ final class PhpAuthAndSessionFlawsRule extends AbstractRule
                     if (preg_match('/two_?factor|2fa|totp|mfa|otp/i', $afterLogin) === 1
                         && preg_match('/redirect|challenge|verify|enabled|confirmed/i', $afterLogin) === 1) {
                         $findings[] = $this->finding(
-                            target: $target,
-                            description: 'Auth::login() establishes a full authenticated session BEFORE completing two-factor authentication (2FA), allowing attackers who know the password to skip the 2FA screen and access protected routes directly (CWE-287).',
-                            remediation: 'Store only a pending user ID in session (e.g. `session(["2fa:user_id" => $user->id])`) and call Auth::login() only AFTER the second factor is verified.',
-                            line: $loginLine,
-                            snippet: $target->lineAt($loginLine),
-                            severity: Severity::High,
+                            $target,
+                            'Auth::login() establishes a full authenticated session BEFORE completing two-factor authentication (2FA), allowing attackers who know the password to skip the 2FA screen and access protected routes directly (CWE-287).',
+                            'Store only a pending user ID in session (e.g. `session(["2fa:user_id" => $user->id])`) and call Auth::login() only AFTER the second factor is verified.',
+                            $loginLine,
+                            $target->lineAt($loginLine),
+                            Severity::high(),
                         );
                     }
                 }

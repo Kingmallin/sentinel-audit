@@ -38,10 +38,10 @@ final class EnvParser
             $value = $this->unquoteValue($rawValue);
 
             $entries[] = new EnvEntry(
-                key: $key,
-                value: $value,
-                line: $idx + 1,
-                rawLine: $rawLine,
+                $key,
+                $value,
+                $idx + 1,
+                $rawLine,
             );
         }
 

@@ -22,7 +22,7 @@ final class SecurityRulesPrecisionTest extends TestCase
         $routes = new ScanTarget(
             'routes/web.php',
             'routes/web.php',
-            TargetType::SourceFile,
+            TargetType::sourceFile(),
             'php',
             <<<'PHP'
 <?php
@@ -45,7 +45,7 @@ PHP
         $controller = new ScanTarget(
             'app/Http/Controllers/PartnerController.php',
             'app/Http/Controllers/PartnerController.php',
-            TargetType::SourceFile,
+            TargetType::sourceFile(),
             'php',
             <<<'PHP'
 <?php
@@ -79,14 +79,14 @@ PHP
         $vuln = new ScanTarget(
             'config/services.php',
             'config/services.php',
-            TargetType::ConfigFile,
+            TargetType::configFile(),
             'php',
             "<?php return ['partner' => ['secret' => env('PARTNER_SECRET', '')]];\n"
         );
         $safe = new ScanTarget(
             'config/services.php',
             'config/services.php',
-            TargetType::ConfigFile,
+            TargetType::configFile(),
             'php',
             "<?php return ['partner' => ['secret' => env('PARTNER_SECRET')]];\n"
         );
@@ -100,7 +100,7 @@ PHP
         $vulnVue = new ScanTarget(
             'src/Vuln.vue',
             'src/Vuln.vue',
-            TargetType::SourceFile,
+            TargetType::sourceFile(),
             'vue',
             <<<'VUE'
 <template>
@@ -126,7 +126,7 @@ VUE
         $safeVue = new ScanTarget(
             'src/Safe.vue',
             'src/Safe.vue',
-            TargetType::SourceFile,
+            TargetType::sourceFile(),
             'vue',
             <<<'VUE'
 <template>
@@ -161,7 +161,7 @@ VUE
         $vuln = new ScanTarget(
             'app/ExecVuln.php',
             'app/ExecVuln.php',
-            TargetType::SourceFile,
+            TargetType::sourceFile(),
             'php',
             <<<'PHP'
 <?php
@@ -184,7 +184,7 @@ PHP
         $safe = new ScanTarget(
             'app/ExecSafe.php',
             'app/ExecSafe.php',
-            TargetType::SourceFile,
+            TargetType::sourceFile(),
             'php',
             <<<'PHP'
 <?php
@@ -220,7 +220,7 @@ PHP
         $vuln = new ScanTarget(
             'app/Policies/PostPolicy.php',
             'app/Policies/PostPolicy.php',
-            TargetType::SourceFile,
+            TargetType::sourceFile(),
             'php',
             <<<'PHP'
 <?php
@@ -246,7 +246,7 @@ PHP
         $safe = new ScanTarget(
             'app/Policies/SafePostPolicy.php',
             'app/Policies/SafePostPolicy.php',
-            TargetType::SourceFile,
+            TargetType::sourceFile(),
             'php',
             <<<'PHP'
 <?php
@@ -293,7 +293,7 @@ PHP
         $vuln = new ScanTarget(
             'app/RenderVuln.php',
             'app/RenderVuln.php',
-            TargetType::SourceFile,
+            TargetType::sourceFile(),
             'php',
             <<<'PHP'
 <?php
@@ -312,7 +312,7 @@ PHP
         $safe = new ScanTarget(
             'app/RenderSafe.php',
             'app/RenderSafe.php',
-            TargetType::SourceFile,
+            TargetType::sourceFile(),
             'php',
             <<<'PHP'
 <?php
@@ -337,7 +337,7 @@ PHP
         $vuln = new ScanTarget(
             'app/ValidatorsVuln.php',
             'app/ValidatorsVuln.php',
-            TargetType::SourceFile,
+            TargetType::sourceFile(),
             'php',
             <<<'PHP'
 <?php
@@ -354,7 +354,7 @@ PHP
         $safe = new ScanTarget(
             'app/ValidatorsSafe.php',
             'app/ValidatorsSafe.php',
-            TargetType::SourceFile,
+            TargetType::sourceFile(),
             'php',
             <<<'PHP'
 <?php
@@ -376,7 +376,7 @@ PHP
         $vuln = new ScanTarget(
             'app/LaravelLogicVuln.php',
             'app/LaravelLogicVuln.php',
-            TargetType::SourceFile,
+            TargetType::sourceFile(),
             'php',
             <<<'PHP'
 <?php
@@ -402,7 +402,7 @@ PHP
         $safe = new ScanTarget(
             'app/LaravelLogicSafe.php',
             'app/LaravelLogicSafe.php',
-            TargetType::SourceFile,
+            TargetType::sourceFile(),
             'php',
             <<<'PHP'
 <?php
@@ -437,7 +437,7 @@ PHP
         $vuln = new ScanTarget(
             'app/UploadVuln.php',
             'app/UploadVuln.php',
-            TargetType::SourceFile,
+            TargetType::sourceFile(),
             'php',
             <<<'PHP'
 <?php
@@ -454,7 +454,7 @@ PHP
         $safe = new ScanTarget(
             'app/UploadSafe.php',
             'app/UploadSafe.php',
-            TargetType::SourceFile,
+            TargetType::sourceFile(),
             'php',
             <<<'PHP'
 <?php
@@ -483,7 +483,7 @@ PHP
         $vuln = new ScanTarget(
             'src/utils/tricky.js',
             'src/utils/tricky.js',
-            TargetType::SourceFile,
+            TargetType::sourceFile(),
             'javascript',
             <<<'JS'
 const loc = window.location;
@@ -518,7 +518,7 @@ JS
         $safe = new ScanTarget(
             'src/utils/safe.js',
             'src/utils/safe.js',
-            TargetType::SourceFile,
+            TargetType::sourceFile(),
             'javascript',
             <<<'JS'
 export function runSafe(el, text) {
@@ -567,7 +567,7 @@ JS
         $vuln = new ScanTarget(
             'app/Http/Controllers/Tier1VulnController.php',
             'app/Http/Controllers/Tier1VulnController.php',
-            TargetType::SourceFile,
+            TargetType::sourceFile(),
             'php',
             <<<'PHP'
 <?php
@@ -612,7 +612,7 @@ PHP
         $safe = new ScanTarget(
             'app/Http/Controllers/Tier1SafeController.php',
             'app/Http/Controllers/Tier1SafeController.php',
-            TargetType::SourceFile,
+            TargetType::sourceFile(),
             'php',
             <<<'PHP'
 <?php
@@ -670,7 +670,7 @@ PHP
         $vuln = new ScanTarget(
             'app/Http/Controllers/Tier1AuthVuln.php',
             'app/Http/Controllers/Tier1AuthVuln.php',
-            TargetType::SourceFile,
+            TargetType::sourceFile(),
             'php',
             <<<'PHP'
 <?php
@@ -727,7 +727,7 @@ PHP
         $safe = new ScanTarget(
             'app/Http/Controllers/Tier1AuthSafe.php',
             'app/Http/Controllers/Tier1AuthSafe.php',
-            TargetType::SourceFile,
+            TargetType::sourceFile(),
             'php',
             <<<'PHP'
 <?php
@@ -782,7 +782,7 @@ PHP
         $repo = new ScanTarget(
             'app/Services/DataRepo.php',
             'app/Services/DataRepo.php',
-            TargetType::SourceFile,
+            TargetType::sourceFile(),
             'php',
             <<<'PHP'
 <?php
@@ -798,7 +798,7 @@ PHP
         $model = new ScanTarget(
             'app/Models/Listing.php',
             'app/Models/Listing.php',
-            TargetType::SourceFile,
+            TargetType::sourceFile(),
             'php',
             <<<'PHP'
 <?php
@@ -813,7 +813,7 @@ PHP
         $job = new ScanTarget(
             'app/Jobs/RunExportJob.php',
             'app/Jobs/RunExportJob.php',
-            TargetType::SourceFile,
+            TargetType::sourceFile(),
             'php',
             <<<'PHP'
 <?php
@@ -829,7 +829,7 @@ PHP
         $vulnCaller = new ScanTarget(
             'app/Http/Controllers/CallerVulnController.php',
             'app/Http/Controllers/CallerVulnController.php',
-            TargetType::SourceFile,
+            TargetType::sourceFile(),
             'php',
             <<<'PHP'
 <?php
@@ -849,7 +849,7 @@ PHP
         $safeCaller = new ScanTarget(
             'app/Http/Controllers/CallerSafeController.php',
             'app/Http/Controllers/CallerSafeController.php',
-            TargetType::SourceFile,
+            TargetType::sourceFile(),
             'php',
             <<<'PHP'
 <?php
@@ -876,7 +876,7 @@ PHP
         $bootstrap = new ScanTarget(
             'bootstrap/app.php',
             'bootstrap/app.php',
-            TargetType::SourceFile,
+            TargetType::sourceFile(),
             'php',
             <<<'PHP'
 <?php
@@ -893,7 +893,7 @@ PHP
         $guardMw = new ScanTarget(
             'app/Http/Middleware/TenantSessionGuard.php',
             'app/Http/Middleware/TenantSessionGuard.php',
-            TargetType::SourceFile,
+            TargetType::sourceFile(),
             'php',
             <<<'PHP'
 <?php
@@ -912,7 +912,7 @@ PHP
         $logMw = new ScanTarget(
             'app/Http/Middleware/AuditLogOnly.php',
             'app/Http/Middleware/AuditLogOnly.php',
-            TargetType::SourceFile,
+            TargetType::sourceFile(),
             'php',
             <<<'PHP'
 <?php
@@ -929,7 +929,7 @@ PHP
         $billingController = new ScanTarget(
             'app/Http/Controllers/BillingController.php',
             'app/Http/Controllers/BillingController.php',
-            TargetType::SourceFile,
+            TargetType::sourceFile(),
             'php',
             <<<'PHP'
 <?php
@@ -947,7 +947,7 @@ PHP
         $routes = new ScanTarget(
             'routes/web.php',
             'routes/web.php',
-            TargetType::SourceFile,
+            TargetType::sourceFile(),
             'php',
             <<<'PHP'
 <?php
@@ -978,7 +978,7 @@ PHP
         $attrController = new ScanTarget(
             'app/Http/Controllers/AttributeAdminController.php',
             'app/Http/Controllers/AttributeAdminController.php',
-            TargetType::SourceFile,
+            TargetType::sourceFile(),
             'php',
             <<<'PHP'
 <?php
@@ -1017,7 +1017,7 @@ PHP
         $vuln = new ScanTarget(
             'app/Http/Controllers/DoctrineVulnController.php',
             'app/Http/Controllers/DoctrineVulnController.php',
-            TargetType::SourceFile,
+            TargetType::sourceFile(),
             'php',
             <<<'PHP'
 <?php
@@ -1043,7 +1043,7 @@ PHP
         $safe = new ScanTarget(
             'app/Http/Controllers/DoctrineSafeController.php',
             'app/Http/Controllers/DoctrineSafeController.php',
-            TargetType::SourceFile,
+            TargetType::sourceFile(),
             'php',
             <<<'PHP'
 <?php
@@ -1076,7 +1076,7 @@ PHP
         $customRepo = new ScanTarget(
             'app/Repositories/CustomOrderRepository.php',
             'app/Repositories/CustomOrderRepository.php',
-            TargetType::SourceFile,
+            TargetType::sourceFile(),
             'php',
             <<<'PHP'
 <?php
@@ -1095,7 +1095,7 @@ PHP
         $repoCallerVuln = new ScanTarget(
             'app/Http/Controllers/OrderListVulnController.php',
             'app/Http/Controllers/OrderListVulnController.php',
-            TargetType::SourceFile,
+            TargetType::sourceFile(),
             'php',
             <<<'PHP'
 <?php
@@ -1110,7 +1110,7 @@ PHP
         $repoCallerSafe = new ScanTarget(
             'app/Http/Controllers/OrderListSafeController.php',
             'app/Http/Controllers/OrderListSafeController.php',
-            TargetType::SourceFile,
+            TargetType::sourceFile(),
             'php',
             <<<'PHP'
 <?php
@@ -1131,7 +1131,7 @@ PHP
         $vuln = new ScanTarget(
             'app/Http/Controllers/DoctrineOrderVulnController.php',
             'app/Http/Controllers/DoctrineOrderVulnController.php',
-            TargetType::SourceFile,
+            TargetType::sourceFile(),
             'php',
             <<<'PHP'
 <?php
@@ -1152,7 +1152,7 @@ PHP
         $safe = new ScanTarget(
             'app/Http/Controllers/DoctrineOrderSafeController.php',
             'app/Http/Controllers/DoctrineOrderSafeController.php',
-            TargetType::SourceFile,
+            TargetType::sourceFile(),
             'php',
             <<<'PHP'
 <?php
@@ -1181,7 +1181,7 @@ PHP
         $entity = new ScanTarget(
             'app/Domain/Entities/Order.php',
             'app/Domain/Entities/Order.php',
-            TargetType::SourceFile,
+            TargetType::sourceFile(),
             'php',
             <<<'PHP'
 <?php
@@ -1202,7 +1202,7 @@ PHP
         $migration = new ScanTarget(
             'database/migrations/Version20260401.php',
             'database/migrations/Version20260401.php',
-            TargetType::SourceFile,
+            TargetType::sourceFile(),
             'php',
             <<<'PHP'
 <?php
@@ -1230,7 +1230,7 @@ PHP
         $form = new ScanTarget(
             'resources/views/legacy.html',
             'resources/views/legacy.html',
-            TargetType::SourceFile,
+            TargetType::sourceFile(),
             'html',
             '<form method="POST" action="/save"><input type="hidden" name="update" value="orders"><input name="total_pence"><input name="customer_email"></form>'
         );
@@ -1246,7 +1246,7 @@ PHP
         $safeTsx = new ScanTarget(
             'resources/js/Pages/ShopSettings.tsx',
             'resources/js/Pages/ShopSettings.tsx',
-            TargetType::SourceFile,
+            TargetType::sourceFile(),
             'typescript',
             <<<'TS'
 function applyCutoff(mins: number) {
@@ -1264,7 +1264,7 @@ TS
         $vulnJs = new ScanTarget(
             'resources/js/merge.js',
             'resources/js/merge.js',
-            TargetType::SourceFile,
+            TargetType::sourceFile(),
             'javascript',
             <<<'JS'
 function applyPatch(target, payload) {
@@ -1338,14 +1338,14 @@ JS
 
         // 2. Dockerfiles, Compose, composer.json, live headers, Nginx conf, php.ini, and php://input partial read
         $vulnInfra = [
-            new ScanTarget('Dockerfile', 'Dockerfile', TargetType::ConfigFile, 'dockerfile', "FROM php:8.3.20-fpm\nFROM php:8.1-cli\n"),
-            new ScanTarget('composer.json', 'composer.json', TargetType::ConfigFile, 'json', '{"require":{"php":"^8.1"},"config":{"platform":{"php":"8.2.34"}}}'),
-            new ScanTarget('https://app.example/', 'https://app.example/', TargetType::LivePage, 'html', '<html></html>', [
+            new ScanTarget('Dockerfile', 'Dockerfile', TargetType::configFile(), 'dockerfile', "FROM php:8.3.20-fpm\nFROM php:8.1-cli\n"),
+            new ScanTarget('composer.json', 'composer.json', TargetType::configFile(), 'json', '{"require":{"php":"^8.1"},"config":{"platform":{"php":"8.2.34"}}}'),
+            new ScanTarget('https://app.example/', 'https://app.example/', TargetType::livePage(), 'html', '<html></html>', [
                 'headers' => ['x-powered-by' => ['PHP/8.4.26']],
             ]),
-            new ScanTarget('docker/nginx.conf', 'docker/nginx.conf', TargetType::ConfigFile, 'conf', "upstream php { keepalive 16; }\nfastcgi_keep_conn on;\n"),
-            new ScanTarget('docker/php.ini', 'docker/php.ini', TargetType::ConfigFile, 'ini', "cgi.fix_pathinfo = 1\nsession.upload_progress.enabled = On\n"),
-            new ScanTarget('app/WebhookStream.php', 'app/WebhookStream.php', TargetType::SourceFile, 'php', <<<'PHP'
+            new ScanTarget('docker/nginx.conf', 'docker/nginx.conf', TargetType::configFile(), 'conf', "upstream php { keepalive 16; }\nfastcgi_keep_conn on;\n"),
+            new ScanTarget('docker/php.ini', 'docker/php.ini', TargetType::configFile(), 'ini', "cgi.fix_pathinfo = 1\nsession.upload_progress.enabled = On\n"),
+            new ScanTarget('app/WebhookStream.php', 'app/WebhookStream.php', TargetType::sourceFile(), 'php', <<<'PHP'
 <?php
 function readPrefix(): string {
     $fh = fopen('php://input', 'rb');
@@ -1358,14 +1358,14 @@ PHP
         ];
 
         $safeInfra = [
-            new ScanTarget('Dockerfile', 'Dockerfile', TargetType::ConfigFile, 'dockerfile', "FROM php:8.3.37-fpm\nFROM php:8.4-fpm\n"),
-            new ScanTarget('composer.json', 'composer.json', TargetType::ConfigFile, 'json', '{"require":{"php":"^8.2"},"config":{"platform":{"php":"8.4.28"}}}'),
-            new ScanTarget('https://app.example/', 'https://app.example/', TargetType::LivePage, 'html', '<html></html>', [
+            new ScanTarget('Dockerfile', 'Dockerfile', TargetType::configFile(), 'dockerfile', "FROM php:8.3.37-fpm\nFROM php:8.4-fpm\n"),
+            new ScanTarget('composer.json', 'composer.json', TargetType::configFile(), 'json', '{"require":{"php":"^8.2"},"config":{"platform":{"php":"8.4.28"}}}'),
+            new ScanTarget('https://app.example/', 'https://app.example/', TargetType::livePage(), 'html', '<html></html>', [
                 'headers' => ['x-powered-by' => ['PHP/8.4.28']],
             ]),
-            new ScanTarget('docker/nginx.conf', 'docker/nginx.conf', TargetType::ConfigFile, 'conf', "fastcgi_keep_conn off;\n"),
-            new ScanTarget('docker/php.ini', 'docker/php.ini', TargetType::ConfigFile, 'ini', "cgi.fix_pathinfo = 0\nsession.upload_progress.enabled = 0\n"),
-            new ScanTarget('app/WebhookStreamSafe.php', 'app/WebhookStreamSafe.php', TargetType::SourceFile, 'php', <<<'PHP'
+            new ScanTarget('docker/nginx.conf', 'docker/nginx.conf', TargetType::configFile(), 'conf', "fastcgi_keep_conn off;\n"),
+            new ScanTarget('docker/php.ini', 'docker/php.ini', TargetType::configFile(), 'ini', "cgi.fix_pathinfo = 0\nsession.upload_progress.enabled = 0\n"),
+            new ScanTarget('app/WebhookStreamSafe.php', 'app/WebhookStreamSafe.php', TargetType::sourceFile(), 'php', <<<'PHP'
 <?php
 function readAll(): string {
     $fh = fopen('php://input', 'rb');
@@ -1384,6 +1384,81 @@ PHP
         $this->assertSame([], $this->scanTargets($safeInfra, ['PHP_RUNTIME_CVE']));
     }
 
+    public function testLegacyPhp74WarningBannerAstFallbackAndHtmlIndexScanning(): void
+    {
+        $tmpDir = sys_get_temp_dir() . '/sentinel-legacy74-' . bin2hex(random_bytes(4));
+        mkdir($tmpDir, 0775, true);
+
+        try {
+            // 1. Legacy PHP 7.4 page using `match` as method name (syntax error in PHP 8 parser without 7.4 fallback!) + SQLi
+            file_put_contents($tmpDir . '/legacy.php5', <<<'PHP'
+<?php
+class LegacyMatcher {
+    public function match($pdo) {
+        $id = $_GET['id'];
+        return $pdo->query("SELECT * FROM users WHERE id = " . $id);
+    }
+}
+PHP
+            );
+
+            // 2. Pure .index page with dangerous DB form input + inline script DOM XSS & token storage
+            file_put_contents($tmpDir . '/admin.index', <<<'HTML'
+<!doctype html>
+<html><body>
+<form method="POST" action="/handler.php">
+    <input type="hidden" name="delete" value="users">
+    <input name="email">
+</form>
+<script>
+document.getElementById('out').innerHTML = location.hash;
+localStorage.setItem('auth_token', 'abc');
+</script>
+</body></html>
+HTML
+            );
+
+            // 3. .html page containing embedded PHP with reflected XSS
+            file_put_contents($tmpDir . '/search.html', <<<'HTML'
+<!doctype html>
+<html><body>
+<h1>Results for <?= $_GET['q'] ?></h1>
+</body></html>
+HTML
+            );
+
+            $config = new Config();
+            $collected = (new \SentinelAudit\Collectors\FileTargetCollector())->collect([$tmpDir], $config);
+            $targets = $collected['targets'];
+            // Simulate running on legacy PHP 7.4.33
+            $targets[] = ScanTarget::phpRuntime('7.4.33', 'fpm-fcgi', [
+                'cgi.fix_pathinfo' => '0',
+                'session.upload_progress.enabled' => '0',
+                'session.save_handler' => 'files',
+            ]);
+
+            $registry = DefaultRuleSet::createRegistry($config);
+            $result = (new ScannerEngine($registry))->scan($targets, $config, $tmpDir);
+
+            $ruleIds = array_values(array_unique(array_map(static fn ($f): string => $f->ruleId, $result->findings)));
+            $this->assertContains('PHP_RUNTIME_CVE', $ruleIds);
+            $this->assertContains('PHP_DYNAMIC_DB_QUERY', $ruleIds);
+            $this->assertContains('FORM_DB_ACTION_INPUT', $ruleIds);
+            $this->assertContains('JS_DANGEROUS_DOM_SINK', $ruleIds);
+            $this->assertContains('FRONTEND_TOKEN_IN_STORAGE', $ruleIds);
+            $this->assertContains('PHP_XSS_OUTPUT', $ruleIds);
+
+            // Verify prominent upgrade-to-8.2+ warning banner appears FIRST in CLI report
+            $cli = (new \SentinelAudit\Reporters\CliReporter(false))->render($result);
+            $this->assertStringContainsString('WARNING: Legacy PHP 7.4.33 detected — upgrade to PHP 8.2+', $cli);
+        } finally {
+            @unlink($tmpDir . '/legacy.php5');
+            @unlink($tmpDir . '/admin.index');
+            @unlink($tmpDir . '/search.html');
+            @rmdir($tmpDir);
+        }
+    }
+
     /**
      * @param list<ScanTarget> $targets
      * @param list<string> $onlyRules
@@ -1391,7 +1466,7 @@ PHP
      */
     private function scanTargets(array $targets, array $onlyRules): array
     {
-        $config = new Config(onlyRules: $onlyRules);
+        $config = new Config(null, null, ["."], true, 2097152, ["vendor/**", "node_modules/**", ".git/**", "tests/**", "test/**", "storage/framework/**", "storage/logs/**", "bootstrap/cache/**", ".phpunit.cache/**"], ["forms-db" => true, "auth-access" => true, "secrets-config" => true, "php-laravel" => true, "vue-frontend" => true, "live-http" => true, "custom" => true], [], [], [], null, true, [], [], [], [], [], $onlyRules);
         $registry = DefaultRuleSet::createRegistry($config);
 
         return (new ScannerEngine($registry))->scan($targets, $config)->findings;

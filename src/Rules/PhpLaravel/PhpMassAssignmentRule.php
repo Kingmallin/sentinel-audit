@@ -46,12 +46,12 @@ final class PhpMassAssignmentRule extends AbstractRule
 
     public function category(): Category
     {
-        return Category::PhpLaravel;
+        return Category::phpLaravel();
     }
 
     public function defaultSeverity(): Severity
     {
-        return Severity::High;
+        return Severity::high();
     }
 
     public function cwe(): ?string
@@ -79,10 +79,11 @@ final class PhpMassAssignmentRule extends AbstractRule
                 }
                 if (($model['guarded'] ?? null) === [] && ($model['fillable'] ?? []) === []) {
                     $findings[] = $this->finding(
-                        target: $target,
-                        description: sprintf('Eloquent model "%s" sets $guarded = [] with no $fillable allowlist, disabling mass-assignment protection.', (string) ($model['class'] ?? 'Unknown')),
-                        remediation: 'Define an explicit protected $fillable = [...] allowlist on the model.',
-                        snippet: sprintf('%s::$guarded = []', (string) ($model['class'] ?? 'Model')),
+                        $target,
+                        sprintf('Eloquent model "%s" sets $guarded = [] with no $fillable allowlist, disabling mass-assignment protection.', (string) ($model['class'] ?? 'Unknown')),
+                        'Define an explicit protected $fillable = [...] allowlist on the model.',
+                        null,
+                        sprintf('%s::$guarded = []', (string) ($model['class'] ?? 'Model')),
                     );
                 }
             }
@@ -105,12 +106,12 @@ final class PhpMassAssignmentRule extends AbstractRule
                 if ($propName === 'guarded' && $propItem->default instanceof Array_ && $propItem->default->items === []) {
                     $line = $prop->getStartLine();
                     $findings[] = $this->finding(
-                        target: $target,
-                        description: 'Model defines "$guarded = []", allowing any database column (such as is_admin or role_id) to be mass-assigned from request arrays.',
-                        remediation: 'Replace $guarded = [] with an explicit protected $fillable = [...] allowlist of client-editable columns.',
-                        line: $line,
-                        snippet: $target->lineAt($line),
-                        severity: Severity::High,
+                        $target,
+                        'Model defines "$guarded = []", allowing any database column (such as is_admin or role_id) to be mass-assigned from request arrays.',
+                        'Replace $guarded = [] with an explicit protected $fillable = [...] allowlist of client-editable columns.',
+                        $line,
+                        $target->lineAt($line),
+                        Severity::high(),
                     );
                 } elseif ($propName === 'fillable' && $propItem->default instanceof Array_) {
                     $risky = [];
@@ -125,16 +126,17 @@ final class PhpMassAssignmentRule extends AbstractRule
                     if ($risky !== []) {
                         $line = $prop->getStartLine();
                         $findings[] = $this->finding(
-                            target: $target,
-                            description: sprintf(
+                            $target,
+                            sprintf(
                                 'Model $fillable allowlist exposes security-sensitive column(s): %s. Attackers can escalate privileges or jump tenants via mass assignment.',
                                 implode(', ', $risky)
                             ),
-                            remediation: 'Remove privileged/ownership columns (is_admin, role, tenant_id, balance) from $fillable and set them explicitly in server-side business logic.',
-                            line: $line,
-                            snippet: $target->lineAt($line),
-                            severity: Severity::High,
-                            metadata: ['risky_fillable' => $risky],
+                            'Remove privileged/ownership columns (is_admin, role, tenant_id, balance) from $fillable and set them explicitly in server-side business logic.',
+                            $line,
+                            $target->lineAt($line),
+                            Severity::high(),
+                            null,
+                            ['risky_fillable' => $risky],
                         );
                     }
                 }
@@ -151,11 +153,11 @@ final class PhpMassAssignmentRule extends AbstractRule
             if ($method === 'unguard') {
                 $line = $call->getStartLine();
                 $findings[] = $this->finding(
-                    target: $target,
-                    description: 'Model::unguard() globally disables Eloquent mass-assignment protection.',
-                    remediation: 'Avoid Model::unguard() in application code (keep it strictly in seeders if needed) and use $fillable + $request->validated().',
-                    line: $line,
-                    snippet: $target->lineAt($line),
+                    $target,
+                    'Model::unguard() globally disables Eloquent mass-assignment protection.',
+                    'Avoid Model::unguard() in application code (keep it strictly in seeders if needed) and use $fillable + $request->validated().',
+                    $line,
+                    $target->lineAt($line),
                 );
                 continue;
             }
@@ -202,12 +204,12 @@ final class PhpMassAssignmentRule extends AbstractRule
                     if ($isTaintedKey) {
                         $line = $assign->getStartLine();
                         $findings[] = $this->finding(
-                            target: $target,
-                            description: 'User-controlled key is written directly into $_SESSION[$key], allowing attackers to overwrite privileged session keys such as user_id or is_admin (CWE-915).',
-                            remediation: 'Restrict writable session keys to an explicit hardcoded allowlist (e.g. in_array($key, ["theme", "locale"], true)).',
-                            line: $line,
-                            snippet: $target->lineAt($line),
-                            severity: Severity::Critical,
+                            $target,
+                            'User-controlled key is written directly into $_SESSION[$key], allowing attackers to overwrite privileged session keys such as user_id or is_admin (CWE-915).',
+                            'Restrict writable session keys to an explicit hardcoded allowlist (e.g. in_array($key, ["theme", "locale"], true)).',
+                            $line,
+                            $target->lineAt($line),
+                            Severity::critical(),
                         );
                     }
                 }
@@ -239,12 +241,12 @@ final class PhpMassAssignmentRule extends AbstractRule
                 $src = $context->taintAnalyzer->taintSource($arg0, $tainted);
                 if ($src !== null && !str_contains($src, 'validated') && !str_contains($src, 'only')) {
                     $findings[] = $this->finding(
-                        target: $target,
-                        description: sprintf('Query Builder DB::table()->%s() passes unvalidated/unallowlisted input (%s). Query Builder bypasses Eloquent $fillable/$guarded completely, allowing arbitrary column overwrites like is_admin (CWE-915).', $call->name->toString(), $src),
-                        remediation: 'Pass an explicit associative array of validated columns (or use $request->only([...]) / $request->validated()) when calling DB::table()->update().',
-                        line: $line,
-                        snippet: $target->lineAt($line),
-                        severity: Severity::Critical,
+                        $target,
+                        sprintf('Query Builder DB::table()->%s() passes unvalidated/unallowlisted input (%s). Query Builder bypasses Eloquent $fillable/$guarded completely, allowing arbitrary column overwrites like is_admin (CWE-915).', $call->name->toString(), $src),
+                        'Pass an explicit associative array of validated columns (or use $request->only([...]) / $request->validated()) when calling DB::table()->update().',
+                        $line,
+                        $target->lineAt($line),
+                        Severity::critical(),
                     );
                 }
             }
@@ -291,23 +293,23 @@ final class PhpMassAssignmentRule extends AbstractRule
                     }
                     if (!$hasChildRule) {
                         $findings[] = $this->finding(
-                            target: $target,
-                            description: sprintf('Validation rule for "%s" only checks that it is an "array" without validating child keys ("%s.*"), allowing arbitrary unvalidated nested keys to pass through $request->validated() into mass assignment (CWE-915).', $entry['key'], $entry['key']),
-                            remediation: sprintf('Define explicit rules for allowed nested keys (e.g. "%s.theme" => ["string"]) and extract only those keys instead of persisting the whole "%s" array.', $entry['key'], $entry['key']),
-                            line: $entry['line'],
-                            snippet: $target->lineAt($entry['line']),
-                            severity: Severity::High,
+                            $target,
+                            sprintf('Validation rule for "%s" only checks that it is an "array" without validating child keys ("%s.*"), allowing arbitrary unvalidated nested keys to pass through $request->validated() into mass assignment (CWE-915).', $entry['key'], $entry['key']),
+                            sprintf('Define explicit rules for allowed nested keys (e.g. "%s.theme" => ["string"]) and extract only those keys instead of persisting the whole "%s" array.', $entry['key'], $entry['key']),
+                            $entry['line'],
+                            $target->lineAt($entry['line']),
+                            Severity::high(),
                         );
                     } else {
                         $extractsWholeParent = preg_match('/\$validated\s*\[\s*[\'"]' . preg_quote($entry['key'], '/') . '[\'"]\s*\]|->update\s*\(\s*\$validated\s*\)|::create\s*\(\s*\$validated\s*\)/', $scopeLines) === 1;
                         if ($extractsWholeParent) {
                             $findings[] = $this->finding(
-                                target: $target,
-                                description: sprintf('Parent rule "%s" => "array" causes Laravel\'s $request->validated() to include ALL nested keys under "%s", even extra unvalidated keys beyond the declared child rules (CWE-915).', $entry['key'], $entry['key']),
-                                remediation: sprintf('Use "array:allowed_key1,allowed_key2" (Laravel array key allowlist) or Arr::only($validated["%s"], [...]) so extra nested keys are stripped.', $entry['key']),
-                                line: $entry['line'],
-                                snippet: $target->lineAt($entry['line']),
-                                severity: Severity::High,
+                                $target,
+                                sprintf('Parent rule "%s" => "array" causes Laravel\'s $request->validated() to include ALL nested keys under "%s", even extra unvalidated keys beyond the declared child rules (CWE-915).', $entry['key'], $entry['key']),
+                                sprintf('Use "array:allowed_key1,allowed_key2" (Laravel array key allowlist) or Arr::only($validated["%s"], [...]) so extra nested keys are stripped.', $entry['key']),
+                                $entry['line'],
+                                $target->lineAt($entry['line']),
+                                Severity::high(),
                             );
                         }
                     }
@@ -347,28 +349,28 @@ final class PhpMassAssignmentRule extends AbstractRule
 
                 if ($isAllOrUnfiltered || $isExceptBlocklist) {
                     $findings[] = $this->finding(
-                        target: $target,
-                        description: sprintf(
+                        $target,
+                        sprintf(
                             'Unvalidated request payload ($request->%s()) is passed directly into %s(), risking mass-assignment of unintended columns.',
                             $val->name->toString(),
                             $methodName
                         ),
-                        remediation: 'Validate input using a FormRequest or $request->validate(...) and pass $request->validated() or $request->only([...]) instead of $request->all() / $request->except().',
-                        line: $line,
-                        snippet: $target->lineAt($line),
-                        severity: strtolower($methodName) === 'forcefill' ? Severity::Critical : Severity::High,
+                        'Validate input using a FormRequest or $request->validate(...) and pass $request->validated() or $request->only([...]) instead of $request->all() / $request->except().',
+                        $line,
+                        $target->lineAt($line),
+                        strtolower($methodName) === 'forcefill' ? Severity::critical() : Severity::high(),
                     );
                 }
             }
 
             if ($val instanceof Variable && is_string($val->name) && in_array($val->name, ['_POST', '_GET', '_REQUEST'], true)) {
                 $findings[] = $this->finding(
-                    target: $target,
-                    description: sprintf('Raw superglobal $%s is passed directly into %s() without field allowlisting.', $val->name, $methodName),
-                    remediation: 'Extract and validate only explicitly allowed fields before persisting to the database.',
-                    line: $line,
-                    snippet: $target->lineAt($line),
-                    severity: Severity::Critical,
+                    $target,
+                    sprintf('Raw superglobal $%s is passed directly into %s() without field allowlisting.', $val->name, $methodName),
+                    'Extract and validate only explicitly allowed fields before persisting to the database.',
+                    $line,
+                    $target->lineAt($line),
+                    Severity::critical(),
                 );
             }
         }

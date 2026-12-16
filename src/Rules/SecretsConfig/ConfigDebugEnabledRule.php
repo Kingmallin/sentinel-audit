@@ -29,12 +29,12 @@ final class ConfigDebugEnabledRule extends AbstractRule
 
     public function category(): Category
     {
-        return Category::SecretsConfig;
+        return Category::secretsConfig();
     }
 
     public function defaultSeverity(): Severity
     {
-        return Severity::High;
+        return Severity::high();
     }
 
     public function cwe(): ?string
@@ -68,10 +68,12 @@ final class ConfigDebugEnabledRule extends AbstractRule
                 $env = strtolower((string) ($app['env'] ?? 'production'));
 
                 return [$this->finding(
-                    target: $target,
-                    description: sprintf('Laravel runtime has app.debug=true (APP_ENV="%s"), which can expose stack traces and environment secrets on errors.', $env),
-                    remediation: 'Set APP_DEBUG=false in production environments.',
-                    severity: $env === 'production' ? Severity::Critical : Severity::Medium,
+                    $target,
+                    sprintf('Laravel runtime has app.debug=true (APP_ENV="%s"), which can expose stack traces and environment secrets on errors.', $env),
+                    'Set APP_DEBUG=false in production environments.',
+                    null,
+                    null,
+                    $env === 'production' ? Severity::critical() : Severity::medium(),
                 )];
             }
 
@@ -97,15 +99,15 @@ final class ConfigDebugEnabledRule extends AbstractRule
                 if (strtoupper($entry->key) === 'APP_DEBUG' && in_array(strtolower($entry->value), ['true', '1', 'on'], true)) {
                     $isProd = $appEnv === 'production' || str_contains($basename, 'prod');
                     $findings[] = $this->finding(
-                        target: $target,
-                        description: sprintf(
+                        $target,
+                        sprintf(
                             'APP_DEBUG is enabled%s. Stack traces in debug mode frequently leak environment variables, DB credentials, and internal paths.',
                             $isProd ? ' in a production environment file' : ''
                         ),
-                        remediation: 'Set APP_DEBUG=false before deploying to staging or production.',
-                        line: $entry->line,
-                        snippet: $entry->rawLine,
-                        severity: $isProd ? Severity::Critical : Severity::Medium,
+                        'Set APP_DEBUG=false before deploying to staging or production.',
+                        $entry->line,
+                        $entry->rawLine,
+                        $isProd ? Severity::critical() : Severity::medium(),
                     );
                 }
             }
@@ -118,12 +120,12 @@ final class ConfigDebugEnabledRule extends AbstractRule
                 $line = $target->lineFromOffset((int) $match[0][1]);
 
                 return [$this->finding(
-                    target: $target,
-                    description: 'config/app.php defaults "debug" to true when APP_DEBUG is unset.',
-                    remediation: 'Change the fallback default to false: "debug" => (bool) env("APP_DEBUG", false).',
-                    line: $line,
-                    snippet: $target->lineAt($line),
-                    severity: Severity::High,
+                    $target,
+                    'config/app.php defaults "debug" to true when APP_DEBUG is unset.',
+                    'Change the fallback default to false: "debug" => (bool) env("APP_DEBUG", false).',
+                    $line,
+                    $target->lineAt($line),
+                    Severity::high(),
                 )];
             }
 
@@ -135,12 +137,12 @@ final class ConfigDebugEnabledRule extends AbstractRule
             $line = $target->lineFromOffset((int) $match[0][1]);
 
             return [$this->finding(
-                target: $target,
-                description: 'PHP configuration enables display_errors=On, leaking internal file paths and stack traces to clients.',
-                remediation: 'Set display_errors = Off and log_errors = On in production PHP configurations.',
-                line: $line,
-                snippet: $target->lineAt($line),
-                severity: Severity::High,
+                $target,
+                'PHP configuration enables display_errors=On, leaking internal file paths and stack traces to clients.',
+                'Set display_errors = Off and log_errors = On in production PHP configurations.',
+                $line,
+                $target->lineAt($line),
+                Severity::high(),
             )];
         }
 

@@ -63,12 +63,12 @@ final class PhpXssRule extends AbstractRule
 
     public function category(): Category
     {
-        return Category::PhpLaravel;
+        return Category::phpLaravel();
     }
 
     public function defaultSeverity(): Severity
     {
-        return Severity::High;
+        return Severity::high();
     }
 
     public function cwe(): ?string
@@ -136,12 +136,12 @@ final class PhpXssRule extends AbstractRule
                     $unsafe = $this->findUnsafeOutputPart($expr, $tainted, $context);
                     if ($unsafe !== null) {
                         $findings[] = $this->finding(
-                            target: $target,
-                            description: sprintf('Unescaped output via echo/print renders %s directly into HTML (%s XSS).', $unsafe['label'], $unsafe['kind']),
-                            remediation: 'Escape all dynamic HTML output with htmlspecialchars($value, ENT_QUOTES | ENT_SUBSTITUTE, "UTF-8") or Blade {{ ... }} escaping. Never rely on strip_tags() for XSS defense.',
-                            line: $line,
-                            snippet: $lineText,
-                            severity: Severity::High,
+                            $target,
+                            sprintf('Unescaped output via echo/print renders %s directly into HTML (%s XSS).', $unsafe['label'], $unsafe['kind']),
+                            'Escape all dynamic HTML output with htmlspecialchars($value, ENT_QUOTES | ENT_SUBSTITUTE, "UTF-8") or Blade {{ ... }} escaping. Never rely on strip_tags() for XSS defense.',
+                            $line,
+                            $lineText,
+                            Severity::high(),
                         );
                         $flagged = true;
                         break;
@@ -155,12 +155,12 @@ final class PhpXssRule extends AbstractRule
                     && preg_match('/\b(?:href|src|formaction)\s*=\s*["\']\s*[\'"]\s*\.\s*(?:htmlspecialchars|htmlentities|e)\s*\(/i', $lineText) === 1
                 ) {
                     $findings[] = $this->finding(
-                        target: $target,
-                        description: 'htmlspecialchars()/htmlentities() inside an href/src attribute does NOT block "javascript:" URI XSS.',
-                        remediation: 'Validate the URL scheme strictly with parse_url($url, PHP_URL_SCHEME) allowing only "http" or "https" before rendering it inside href/src.',
-                        line: $line,
-                        snippet: $lineText,
-                        severity: Severity::Medium,
+                        $target,
+                        'htmlspecialchars()/htmlentities() inside an href/src attribute does NOT block "javascript:" URI XSS.',
+                        'Validate the URL scheme strictly with parse_url($url, PHP_URL_SCHEME) allowing only "http" or "https" before rendering it inside href/src.',
+                        $line,
+                        $lineText,
+                        Severity::medium(),
                     );
                 }
             }
@@ -183,12 +183,12 @@ final class PhpXssRule extends AbstractRule
                 }
                 $line = $newNode->getStartLine();
                 $findings[] = $this->finding(
-                    target: $target,
-                    description: 'new HtmlString() wraps a dynamic/unsanitized expression as raw HTML, bypassing Blade {{ ... }} escaping (XSS risk).',
-                    remediation: 'Pass plain strings to Blade {{ ... }} instead of HtmlString, or sanitize with HTMLPurifier (Purifier::clean) before wrapping in HtmlString.',
-                    line: $line,
-                    snippet: $target->lineAt($line),
-                    severity: Severity::High,
+                    $target,
+                    'new HtmlString() wraps a dynamic/unsanitized expression as raw HTML, bypassing Blade {{ ... }} escaping (XSS risk).',
+                    'Pass plain strings to Blade {{ ... }} instead of HtmlString, or sanitize with HTMLPurifier (Purifier::clean) before wrapping in HtmlString.',
+                    $line,
+                    $target->lineAt($line),
+                    Severity::high(),
                 );
             }
 
@@ -207,12 +207,12 @@ final class PhpXssRule extends AbstractRule
                     $fmtSrc = $context->taintAnalyzer->taintSource($fmtExpr, $tainted);
                     if ($fmtSrc !== null) {
                         $findings[] = $this->finding(
-                            target: $target,
-                            description: sprintf('%s() uses a format string derived from untrusted input (%s) (XSS / format string risk).', $fn, $fmtSrc),
-                            remediation: 'Use a static format string and HTML-escape every string argument with htmlspecialchars($val, ENT_QUOTES, "UTF-8").',
-                            line: $line,
-                            snippet: $target->lineAt($line),
-                            severity: Severity::High,
+                            $target,
+                            sprintf('%s() uses a format string derived from untrusted input (%s) (XSS / format string risk).', $fn, $fmtSrc),
+                            'Use a static format string and HTML-escape every string argument with htmlspecialchars($val, ENT_QUOTES, "UTF-8").',
+                            $line,
+                            $target->lineAt($line),
+                            Severity::high(),
                         );
                         continue;
                     }
@@ -242,12 +242,12 @@ final class PhpXssRule extends AbstractRule
                             $unsafe = $this->findUnsafeOutputPart($valExpr, $tainted, $context);
                             if ($unsafe !== null || ($hasHtml && !$valExpr instanceof String_)) {
                                 $findings[] = $this->finding(
-                                    target: $target,
-                                    description: sprintf('%s() prints unescaped %s directly into HTML output (XSS risk).', $fn, $unsafe !== null ? $unsafe['label'] : 'dynamic value'),
-                                    remediation: 'Escape all string arguments with htmlspecialchars($val, ENT_QUOTES | ENT_SUBSTITUTE, "UTF-8") before passing to printf()/vprintf().',
-                                    line: $line,
-                                    snippet: $target->lineAt($line),
-                                    severity: Severity::High,
+                                    $target,
+                                    sprintf('%s() prints unescaped %s directly into HTML output (XSS risk).', $fn, $unsafe !== null ? $unsafe['label'] : 'dynamic value'),
+                                    'Escape all string arguments with htmlspecialchars($val, ENT_QUOTES | ENT_SUBSTITUTE, "UTF-8") before passing to printf()/vprintf().',
+                                    $line,
+                                    $target->lineAt($line),
+                                    Severity::high(),
                                 );
                                 break;
                             }
@@ -259,12 +259,12 @@ final class PhpXssRule extends AbstractRule
                 // 3b. strip_tags($input, '<a><b><img>')
                 if ($fn === 'strip_tags' && count($args) >= 2) {
                     $findings[] = $this->finding(
-                        target: $target,
-                        description: 'strip_tags() with an allowed-tags list does NOT strip dangerous HTML attributes (such as onerror, onclick, or href="javascript:") and fails to prevent XSS.',
-                        remediation: 'Use a proper HTML sanitizer library such as HTMLPurifier (Purifier::clean) or escape as plain text with htmlspecialchars().',
-                        line: $line,
-                        snippet: $target->lineAt($line),
-                        severity: Severity::Medium,
+                        $target,
+                        'strip_tags() with an allowed-tags list does NOT strip dangerous HTML attributes (such as onerror, onclick, or href="javascript:") and fails to prevent XSS.',
+                        'Use a proper HTML sanitizer library such as HTMLPurifier (Purifier::clean) or escape as plain text with htmlspecialchars().',
+                        $line,
+                        $target->lineAt($line),
+                        Severity::medium(),
                     );
                     continue;
                 }
@@ -286,12 +286,12 @@ final class PhpXssRule extends AbstractRule
                             continue;
                         }
                         $findings[] = $this->finding(
-                            target: $target,
-                            description: sprintf('%s() decodes entities/encoding AFTER escaping or sanitizing, re-introducing executable HTML/XSS payloads.', $fn),
-                            remediation: 'Always decode input BEFORE validating/sanitizing/escaping—never decode after htmlspecialchars(), e(), or HTMLPurifier.',
-                            line: $line,
-                            snippet: $lineText,
-                            severity: Severity::High,
+                            $target,
+                            sprintf('%s() decodes entities/encoding AFTER escaping or sanitizing, re-introducing executable HTML/XSS payloads.', $fn),
+                            'Always decode input BEFORE validating/sanitizing/escaping—never decode after htmlspecialchars(), e(), or HTMLPurifier.',
+                            $line,
+                            $lineText,
+                            Severity::high(),
                         );
                     }
                 }
@@ -383,12 +383,12 @@ final class PhpXssRule extends AbstractRule
                 }
                 $line = $target->lineFromOffset((int) $match[0][1]);
                 $findings[] = $this->finding(
-                    target: $target,
-                    description: sprintf('Blade expression "{{ %s }}" is placed directly in a URL attribute (href/src). HTML escaping does NOT block "javascript:" URI XSS.', $expr),
-                    remediation: 'Validate the URL scheme strictly (allow only https:// or http:// via parse_url()) before rendering it in href or src attributes.',
-                    line: $line,
-                    snippet: $target->lineAt($line) ?? $match[0][0],
-                    severity: Severity::Medium,
+                    $target,
+                    sprintf('Blade expression "{{ %s }}" is placed directly in a URL attribute (href/src). HTML escaping does NOT block "javascript:" URI XSS.', $expr),
+                    'Validate the URL scheme strictly (allow only https:// or http:// via parse_url()) before rendering it in href or src attributes.',
+                    $line,
+                    $target->lineAt($line) ?? $match[0][0],
+                    Severity::medium(),
                 );
             }
         }
@@ -398,12 +398,12 @@ final class PhpXssRule extends AbstractRule
             foreach ($matches as $match) {
                 $line = $target->lineFromOffset((int) $match[0][1]);
                 $findings[] = $this->finding(
-                    target: $target,
-                    description: sprintf('Unquoted HTML attribute contains Blade interpolation "{{ %s }}". Spaces or event handlers break out of unquoted attributes even with HTML escaping.', trim($match[1][0])),
-                    remediation: 'Always enclose dynamic HTML attribute values in double quotes: data-attr="{{ $value }}".',
-                    line: $line,
-                    snippet: $target->lineAt($line) ?? $match[0][0],
-                    severity: Severity::High,
+                    $target,
+                    sprintf('Unquoted HTML attribute contains Blade interpolation "{{ %s }}". Spaces or event handlers break out of unquoted attributes even with HTML escaping.', trim($match[1][0])),
+                    'Always enclose dynamic HTML attribute values in double quotes: data-attr="{{ $value }}".',
+                    $line,
+                    $target->lineAt($line) ?? $match[0][0],
+                    Severity::high(),
                 );
             }
         }
@@ -414,12 +414,12 @@ final class PhpXssRule extends AbstractRule
                 $expr = trim(($match[1][0] ?? '') !== '' ? $match[1][0] : ($match[2][0] ?? ''));
                 $line = $target->lineFromOffset((int) $match[0][1]);
                 $findings[] = $this->finding(
-                    target: $target,
-                    description: sprintf('Blade HTML escaping "{{ %s }}" inside an inline JavaScript event handler does not safely escape JS string delimiters or backslashes (XSS).', $expr),
-                    remediation: 'Pass data via quoted data-* attributes and bind event listeners in JS, or use @js($value) / Js::from($value).',
-                    line: $line,
-                    snippet: $target->lineAt($line) ?? $match[0][0],
-                    severity: Severity::High,
+                    $target,
+                    sprintf('Blade HTML escaping "{{ %s }}" inside an inline JavaScript event handler does not safely escape JS string delimiters or backslashes (XSS).', $expr),
+                    'Pass data via quoted data-* attributes and bind event listeners in JS, or use @js($value) / Js::from($value).',
+                    $line,
+                    $target->lineAt($line) ?? $match[0][0],
+                    Severity::high(),
                 );
             }
         }
@@ -433,12 +433,12 @@ final class PhpXssRule extends AbstractRule
                 }
                 $line = $target->lineFromOffset((int) $match[0][1]);
                 $findings[] = $this->finding(
-                    target: $target,
-                    description: sprintf('Blade "{{ new HtmlString(%s) }}" bypasses Blade HTML auto-escaping (XSS risk).', $inner),
-                    remediation: 'Render plain text with {{ ... }} or sanitize with HTMLPurifier before wrapping in HtmlString.',
-                    line: $line,
-                    snippet: $match[0][0],
-                    severity: Severity::High,
+                    $target,
+                    sprintf('Blade "{{ new HtmlString(%s) }}" bypasses Blade HTML auto-escaping (XSS risk).', $inner),
+                    'Render plain text with {{ ... }} or sanitize with HTMLPurifier before wrapping in HtmlString.',
+                    $line,
+                    $match[0][0],
+                    Severity::high(),
                 );
             }
         }

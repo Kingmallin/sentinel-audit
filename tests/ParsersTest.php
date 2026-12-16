@@ -92,18 +92,18 @@ ENV;
     public function testSchemaExtractorDiscoversTablesAndColumnsFromMigrationsAndSql(): void
     {
         $migration = new ScanTarget(
-            identifier: 'm.php',
-            relativePath: 'database/migrations/create_users.php',
-            type: TargetType::SourceFile,
-            language: 'php',
-            content: "<?php Schema::create('customers', function (\$table) { \$table->string('tax_id'); \$table->boolean('is_vip'); });"
+            'm.php',
+            'database/migrations/create_users.php',
+            TargetType::sourceFile(),
+            'php',
+            "<?php Schema::create('customers', function (\$table) { \$table->string('tax_id'); \$table->boolean('is_vip'); });"
         );
         $sql = new ScanTarget(
-            identifier: 's.sql',
-            relativePath: 'schema.sql',
-            type: TargetType::SourceFile,
-            language: 'sql',
-            content: "CREATE TABLE invoices (id INT PRIMARY KEY, amount DECIMAL(10,2), status VARCHAR(20));"
+            's.sql',
+            'schema.sql',
+            TargetType::sourceFile(),
+            'sql',
+            "CREATE TABLE invoices (id INT PRIMARY KEY, amount DECIMAL(10,2), status VARCHAR(20));"
         );
 
         $schema = (new SchemaExtractor())->extract([$migration, $sql]);
@@ -120,19 +120,19 @@ ENV;
 
         $blade = $detector->detect('resources/views/home.blade.php');
         $this->assertSame('blade', $blade['language'] ?? null);
-        $this->assertSame(TargetType::SourceFile, $blade['targetType'] ?? null);
+        $this->assertSame(TargetType::sourceFile(), $blade['targetType'] ?? null);
 
         $compiledJs = $detector->detect('dist/assets/app.js');
         $this->assertSame('javascript', $compiledJs['language'] ?? null);
-        $this->assertSame(TargetType::CompiledAsset, $compiledJs['targetType'] ?? null);
+        $this->assertSame(TargetType::compiledAsset(), $compiledJs['targetType'] ?? null);
 
         $sourcemap = $detector->detect('public/build/app.js.map');
         $this->assertSame('sourcemap', $sourcemap['language'] ?? null);
-        $this->assertSame(TargetType::CompiledAsset, $sourcemap['targetType'] ?? null);
+        $this->assertSame(TargetType::compiledAsset(), $sourcemap['targetType'] ?? null);
 
         $env = $detector->detect('.env.production');
         $this->assertSame('env', $env['language'] ?? null);
-        $this->assertSame(TargetType::ConfigFile, $env['targetType'] ?? null);
+        $this->assertSame(TargetType::configFile(), $env['targetType'] ?? null);
     }
 
     public function testInlineSuppressionParserHandlesSameLineNextLineAndFileWide(): void

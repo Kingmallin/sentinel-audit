@@ -40,12 +40,12 @@ final class PhpWeakCryptoHashRule extends AbstractRule
 
     public function category(): Category
     {
-        return Category::PhpLaravel;
+        return Category::phpLaravel();
     }
 
     public function defaultSeverity(): Severity
     {
-        return Severity::High;
+        return Severity::high();
     }
 
     public function cwe(): ?string
@@ -85,12 +85,12 @@ final class PhpWeakCryptoHashRule extends AbstractRule
             if (in_array($fn, ['md5', 'sha1'], true)) {
                 if (preg_match(self::SENSITIVE_NAME_REGEX, $lineText) === 1 || preg_match('/microtime|time\s*\(|uniqid|rand\s*\(/i', $lineText) === 1) {
                     $findings[] = $this->finding(
-                        target: $target,
-                        description: sprintf('Weak hash function %s() is used in a password, API key, reset token, or security-sensitive context.', $fn),
-                        remediation: 'Use password_hash() / Hash::make() (bcrypt/Argon2id) for passwords and bin2hex(random_bytes(32)) or hash_hmac("sha256", ...) for keys and tokens.',
-                        line: $line,
-                        snippet: $lineText,
-                        severity: Severity::High,
+                        $target,
+                        sprintf('Weak hash function %s() is used in a password, API key, reset token, or security-sensitive context.', $fn),
+                        'Use password_hash() / Hash::make() (bcrypt/Argon2id) for passwords and bin2hex(random_bytes(32)) or hash_hmac("sha256", ...) for keys and tokens.',
+                        $line,
+                        $lineText,
+                        Severity::high(),
                     );
                 }
                 continue;
@@ -111,12 +111,12 @@ final class PhpWeakCryptoHashRule extends AbstractRule
                         $reasons[] = 'a hardcoded encryption key literal';
                     }
                     $findings[] = $this->finding(
-                        target: $target,
-                        description: sprintf('%s() uses %s (CWE-327).', $fn, implode(' and ', $reasons)),
-                        remediation: 'Use authenticated encryption (e.g. Laravel Crypt::encryptString() or AES-256-GCM with a random IV) and load keys from secure environment configuration.',
-                        line: $line,
-                        snippet: $lineText,
-                        severity: Severity::High,
+                        $target,
+                        sprintf('%s() uses %s (CWE-327).', $fn, implode(' and ', $reasons)),
+                        'Use authenticated encryption (e.g. Laravel Crypt::encryptString() or AES-256-GCM with a random IV) and load keys from secure environment configuration.',
+                        $line,
+                        $lineText,
+                        Severity::high(),
                     );
                 }
             }
@@ -140,12 +140,12 @@ final class PhpWeakCryptoHashRule extends AbstractRule
             if ($weakRandCalls !== []) {
                 $line = $assign->getStartLine();
                 $findings[] = $this->finding(
-                    target: $target,
-                    description: sprintf('Security-sensitive variable "$%s" is generated using predictable non-cryptographic randomness (rand/mt_rand/uniqid).', $assign->var->name),
-                    remediation: 'Use random_int() for numeric OTP/reset codes or bin2hex(random_bytes(32)) / Str::random(40) for tokens.',
-                    line: $line,
-                    snippet: $target->lineAt($line),
-                    severity: Severity::High,
+                    $target,
+                    sprintf('Security-sensitive variable "$%s" is generated using predictable non-cryptographic randomness (rand/mt_rand/uniqid).', $assign->var->name),
+                    'Use random_int() for numeric OTP/reset codes or bin2hex(random_bytes(32)) / Str::random(40) for tokens.',
+                    $line,
+                    $target->lineAt($line),
+                    Severity::high(),
                 );
             }
         }
@@ -157,12 +157,12 @@ final class PhpWeakCryptoHashRule extends AbstractRule
             if (preg_match('/signature|hmac|expected|otp|\bcode\b|token|password_hash|hash|md5\s*\(|sha1\s*\(/i', $lineText) === 1) {
                 $isOtpOrAuth = preg_match('/\bcode\b|otp|signature|hmac|password_hash/i', $lineText) === 1;
                 $findings[] = $this->finding(
-                    target: $target,
-                    description: 'Loose equality comparison (== / !=) used on a signature, hash, or verification code. Vulnerable to PHP type juggling (null == null, "0e..." magic hashes) and timing side-channels (CWE-208 / CWE-287).',
-                    remediation: 'Validate both values are non-empty strings and compare cryptographic secrets/MACs/OTPs using constant-time hash_equals($expected, $provided).',
-                    line: $line,
-                    snippet: $lineText,
-                    severity: $isOtpOrAuth ? Severity::High : Severity::Medium,
+                    $target,
+                    'Loose equality comparison (== / !=) used on a signature, hash, or verification code. Vulnerable to PHP type juggling (null == null, "0e..." magic hashes) and timing side-channels (CWE-208 / CWE-287).',
+                    'Validate both values are non-empty strings and compare cryptographic secrets/MACs/OTPs using constant-time hash_equals($expected, $provided).',
+                    $line,
+                    $lineText,
+                    $isOtpOrAuth ? Severity::high() : Severity::medium(),
                 );
             }
         }

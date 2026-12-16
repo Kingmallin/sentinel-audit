@@ -35,12 +35,12 @@ final class PhpUnsafeDeserializationRule extends AbstractRule
 
     public function category(): Category
     {
-        return Category::PhpLaravel;
+        return Category::phpLaravel();
     }
 
     public function defaultSeverity(): Severity
     {
-        return Severity::Critical;
+        return Severity::critical();
     }
 
     public function cwe(): ?string
@@ -84,11 +84,11 @@ final class PhpUnsafeDeserializationRule extends AbstractRule
 
             $line = $call->getStartLine();
             $findings[] = $this->finding(
-                target: $target,
-                description: 'unserialize() is called without ["allowed_classes" => false]. Untrusted serialized input can trigger arbitrary gadget chains and RCE.',
-                remediation: 'Prefer json_decode() for data exchange, or pass ["allowed_classes" => false] as the second argument to unserialize().',
-                line: $line,
-                snippet: $target->lineAt($line),
+                $target,
+                'unserialize() is called without ["allowed_classes" => false]. Untrusted serialized input can trigger arbitrary gadget chains and RCE.',
+                'Prefer json_decode() for data exchange, or pass ["allowed_classes" => false] as the second argument to unserialize().',
+                $line,
+                $target->lineAt($line),
             );
         }
 

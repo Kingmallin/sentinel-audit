@@ -14,7 +14,7 @@ abstract class AbstractFormRule extends AbstractRule
 {
     public function category(): Category
     {
-        return Category::FormsDb;
+        return Category::formsDb();
     }
 
     public function supports(ScanTarget $target): bool

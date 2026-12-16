@@ -30,12 +30,12 @@ final class CompiledExposedSourcemapRule extends AbstractRule
 
     public function category(): Category
     {
-        return Category::VueFrontend;
+        return Category::vueFrontend();
     }
 
     public function defaultSeverity(): Severity
     {
-        return Severity::Medium;
+        return Severity::medium();
     }
 
     public function cwe(): ?string
@@ -54,7 +54,7 @@ final class CompiledExposedSourcemapRule extends AbstractRule
             return true;
         }
 
-        return ($target->type === TargetType::CompiledAsset || $target->isLive())
+        return ($target->type === TargetType::compiledAsset() || $target->isLive())
             && in_array($target->language, ['javascript', 'html'], true);
     }
 
@@ -62,10 +62,11 @@ final class CompiledExposedSourcemapRule extends AbstractRule
     {
         if ($target->language === 'sourcemap') {
             return [$this->finding(
-                target: $target,
-                description: sprintf('Compiled source map "%s" is present in build output, allowing anyone to reconstruct original Vue/JS source code and internal logic.', $target->relativePath),
-                remediation: 'Disable public sourcemaps in production builds (e.g. build.sourcemap: false or "hidden" in vite.config.js) and upload maps privately to your error tracker only.',
-                snippet: $target->relativePath,
+                $target,
+                sprintf('Compiled source map "%s" is present in build output, allowing anyone to reconstruct original Vue/JS source code and internal logic.', $target->relativePath),
+                'Disable public sourcemaps in production builds (e.g. build.sourcemap: false or "hidden" in vite.config.js) and upload maps privately to your error tracker only.',
+                null,
+                $target->relativePath,
             )];
         }
 
@@ -73,11 +74,11 @@ final class CompiledExposedSourcemapRule extends AbstractRule
             $line = $target->lineFromOffset((int) $match[0][1]);
 
             return [$this->finding(
-                target: $target,
-                description: sprintf('Compiled asset references a source map (%s), exposing original application source if publicly served.', $match[1][0]),
-                remediation: 'Strip sourceMappingURL comments from publicly served production bundles (vite build.sourcemap = "hidden" or false).',
-                line: $line,
-                snippet: $match[0][0],
+                $target,
+                sprintf('Compiled asset references a source map (%s), exposing original application source if publicly served.', $match[1][0]),
+                'Strip sourceMappingURL comments from publicly served production bundles (vite build.sourcemap = "hidden" or false).',
+                $line,
+                $match[0][0],
             )];
         }
 

@@ -23,7 +23,11 @@ abstract class AbstractRule implements RuleInterface
         return $context->config->ruleConfig($this->id());
     }
 
-    protected function option(ScanContext $context, string $key, mixed $default = null): mixed
+    /**
+     * @param mixed $default
+     * @return mixed
+     */
+    protected function option(ScanContext $context, string $key, $default = null)
     {
         return $this->ruleConfig($context)->option($key, $default);
     }
@@ -39,21 +43,21 @@ abstract class AbstractRule implements RuleInterface
         ?string $snippet = null,
         ?Severity $severity = null,
         ?string $title = null,
-        array $metadata = [],
+        array $metadata = []
     ): Finding {
         return new Finding(
-            ruleId: $this->id(),
-            title: $title ?? $this->title(),
-            description: $description,
-            severity: $severity ?? $this->defaultSeverity(),
-            category: $this->category(),
-            target: $target->relativePath,
-            line: $line,
-            snippet: $snippet !== null ? $this->truncateSnippet($snippet) : null,
-            remediation: $remediation,
-            cwe: $this->cwe(),
-            owasp: $this->owasp(),
-            metadata: $metadata,
+            $this->id(),
+            $title ?? $this->title(),
+            $description,
+            $severity ?? $this->defaultSeverity(),
+            $this->category(),
+            $target->relativePath,
+            $line,
+            $snippet !== null ? $this->truncateSnippet($snippet) : null,
+            $remediation,
+            $this->cwe(),
+            $this->owasp(),
+            $metadata
         );
     }
 

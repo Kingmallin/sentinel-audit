@@ -11,6 +11,37 @@ use SentinelAudit\Core\Severity;
 
 final class Config
 {
+    public Severity $minSeverity;
+    public Severity $failOn;
+    /** @var list<string> */
+    public array $paths;
+    public bool $includeCompiled;
+    public int $maxFileSizeBytes;
+    /** @var list<string> */
+    public array $exclude;
+    /** @var array<string, bool> */
+    public array $packs;
+    /** @var list<string> */
+    public array $ignoreRules;
+    /** @var array<string, RuleConfig> */
+    public array $rules;
+    /** @var list<array<string, mixed>> */
+    public array $ignoreFindings;
+    public ?string $baseline;
+    public bool $autoDiscoverSchema;
+    /** @var list<string> */
+    public array $knownTables;
+    /** @var list<string> */
+    public array $knownColumns;
+    /** @var array<string, mixed> */
+    public array $live;
+    /** @var list<array<string, mixed>> */
+    public array $customRules;
+    /** @var list<string> */
+    public array $onlyPacks;
+    /** @var list<string> */
+    public array $onlyRules;
+
     /**
      * @param list<string> $paths
      * @param list<string> $exclude
@@ -26,12 +57,12 @@ final class Config
      * @param list<string> $onlyRules
      */
     public function __construct(
-        public Severity $minSeverity = Severity::Info,
-        public Severity $failOn = Severity::High,
-        public array $paths = ['.'],
-        public bool $includeCompiled = true,
-        public int $maxFileSizeBytes = 2097152,
-        public array $exclude = [
+        ?Severity $minSeverity = null,
+        ?Severity $failOn = null,
+        array $paths = ['.'],
+        bool $includeCompiled = true,
+        int $maxFileSizeBytes = 2097152,
+        array $exclude = [
             'vendor/**',
             'node_modules/**',
             '.git/**',
@@ -42,7 +73,7 @@ final class Config
             'bootstrap/cache/**',
             '.phpunit.cache/**',
         ],
-        public array $packs = [
+        array $packs = [
             'forms-db' => true,
             'auth-access' => true,
             'secrets-config' => true,
@@ -51,25 +82,42 @@ final class Config
             'live-http' => true,
             'custom' => true,
         ],
-        public array $ignoreRules = [],
-        public array $rules = [],
-        public array $ignoreFindings = [],
-        public ?string $baseline = null,
-        public bool $autoDiscoverSchema = true,
-        public array $knownTables = [],
-        public array $knownColumns = [],
-        public array $live = [],
-        public array $customRules = [],
-        public array $onlyPacks = [],
-        public array $onlyRules = [],
+        array $ignoreRules = [],
+        array $rules = [],
+        array $ignoreFindings = [],
+        ?string $baseline = null,
+        bool $autoDiscoverSchema = true,
+        array $knownTables = [],
+        array $knownColumns = [],
+        array $live = [],
+        array $customRules = [],
+        array $onlyPacks = [],
+        array $onlyRules = []
     ) {
+        $this->minSeverity = $minSeverity ?? Severity::info();
+        $this->failOn = $failOn ?? Severity::high();
+        $this->paths = $paths;
+        $this->includeCompiled = $includeCompiled;
+        $this->maxFileSizeBytes = $maxFileSizeBytes;
+        $this->exclude = $exclude;
+        $this->packs = $packs;
+        $this->ignoreRules = $ignoreRules;
+        $this->rules = $rules;
+        $this->ignoreFindings = $ignoreFindings;
+        $this->baseline = $baseline;
+        $this->autoDiscoverSchema = $autoDiscoverSchema;
+        $this->knownTables = $knownTables;
+        $this->knownColumns = $knownColumns;
+        $this->customRules = $customRules;
+        $this->onlyPacks = $onlyPacks;
+        $this->onlyRules = $onlyRules;
         $this->live = array_replace([
             'max_pages' => 15,
             'max_depth' => 2,
             'timeout' => 10,
             'verify_tls' => true,
             'follow_redirects' => true,
-            'user_agent' => 'SentinelAudit/1.0 (+security-scanner)',
+            'user_agent' => 'SentinelAudit/1.2 (+security-scanner)',
             'headers' => [],
             'check_sensitive_paths' => true,
             'sensitive_paths' => [
@@ -85,7 +133,7 @@ final class Config
             'max_linked_scripts' => 10,
             'check_reflected_xss' => true,
             'rate_limit_ms' => 100,
-        ], $this->live);
+        ], $live);
     }
 
     /**
@@ -112,46 +160,54 @@ final class Config
         }
 
         $ignoreRules = isset($data['ignore_rules']) && is_array($data['ignore_rules'])
-            ? array_values(array_map(static fn (mixed $r): string => strtoupper((string) $r), $data['ignore_rules']))
+            ? array_values(array_map(static fn ($r): string => strtoupper((string) $r), $data['ignore_rules']))
             : [];
 
         $schema = isset($data['schema']) && is_array($data['schema']) ? $data['schema'] : [];
+        $onlyPacks = isset($data['only_packs']) && is_array($data['only_packs'])
+            ? array_values(array_map(static fn ($v): string => strtolower((string) $v), $data['only_packs']))
+            : [];
+        $onlyRules = isset($data['only_rules']) && is_array($data['only_rules'])
+            ? array_values(array_map(static fn ($v): string => strtoupper((string) $v), $data['only_rules']))
+            : [];
 
         return new self(
-            minSeverity: isset($data['min_severity']) && is_string($data['min_severity'])
+            isset($data['min_severity']) && is_string($data['min_severity'])
                 ? Severity::fromString($data['min_severity'])
                 : $defaults->minSeverity,
-            failOn: isset($data['fail_on']) && is_string($data['fail_on'])
+            isset($data['fail_on']) && is_string($data['fail_on'])
                 ? Severity::fromString($data['fail_on'])
                 : $defaults->failOn,
-            paths: isset($data['paths']) && is_array($data['paths'])
+            isset($data['paths']) && is_array($data['paths'])
                 ? array_values(array_map('strval', $data['paths']))
                 : $defaults->paths,
-            includeCompiled: isset($data['include_compiled']) ? (bool) $data['include_compiled'] : $defaults->includeCompiled,
-            maxFileSizeBytes: isset($data['max_file_size_bytes']) ? (int) $data['max_file_size_bytes'] : $defaults->maxFileSizeBytes,
-            exclude: isset($data['exclude']) && is_array($data['exclude'])
+            isset($data['include_compiled']) ? (bool) $data['include_compiled'] : $defaults->includeCompiled,
+            isset($data['max_file_size_bytes']) ? (int) $data['max_file_size_bytes'] : $defaults->maxFileSizeBytes,
+            isset($data['exclude']) && is_array($data['exclude'])
                 ? array_values(array_map('strval', $data['exclude']))
                 : $defaults->exclude,
-            packs: $packs,
-            ignoreRules: $ignoreRules,
-            rules: $rules,
-            ignoreFindings: isset($data['ignore_findings']) && is_array($data['ignore_findings'])
+            $packs,
+            $ignoreRules,
+            $rules,
+            isset($data['ignore_findings']) && is_array($data['ignore_findings'])
                 ? array_values(array_filter($data['ignore_findings'], 'is_array'))
                 : [],
-            baseline: isset($data['baseline']) && is_string($data['baseline']) && $data['baseline'] !== ''
+            isset($data['baseline']) && is_string($data['baseline']) && $data['baseline'] !== ''
                 ? $data['baseline']
                 : null,
-            autoDiscoverSchema: isset($schema['auto_discover']) ? (bool) $schema['auto_discover'] : true,
-            knownTables: isset($schema['known_tables']) && is_array($schema['known_tables'])
-                ? array_values(array_map(static fn (mixed $v): string => strtolower((string) $v), $schema['known_tables']))
+            isset($schema['auto_discover']) ? (bool) $schema['auto_discover'] : true,
+            isset($schema['known_tables']) && is_array($schema['known_tables'])
+                ? array_values(array_map(static fn ($v): string => strtolower((string) $v), $schema['known_tables']))
                 : [],
-            knownColumns: isset($schema['known_columns']) && is_array($schema['known_columns'])
-                ? array_values(array_map(static fn (mixed $v): string => strtolower((string) $v), $schema['known_columns']))
+            isset($schema['known_columns']) && is_array($schema['known_columns'])
+                ? array_values(array_map(static fn ($v): string => strtolower((string) $v), $schema['known_columns']))
                 : [],
-            live: isset($data['live']) && is_array($data['live']) ? $data['live'] : [],
-            customRules: isset($data['custom_rules']) && is_array($data['custom_rules'])
+            isset($data['live']) && is_array($data['live']) ? $data['live'] : [],
+            isset($data['custom_rules']) && is_array($data['custom_rules'])
                 ? array_values(array_filter($data['custom_rules'], 'is_array'))
                 : [],
+            $onlyPacks,
+            $onlyRules
         );
     }
 

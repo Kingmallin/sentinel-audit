@@ -61,12 +61,12 @@ final class PhpAssignmentInConditionRule extends AbstractRule
 
     public function category(): Category
     {
-        return Category::AuthAccess;
+        return Category::authAccess();
     }
 
     public function defaultSeverity(): Severity
     {
-        return Severity::Critical;
+        return Severity::critical();
     }
 
     public function cwe(): ?string
@@ -107,14 +107,14 @@ final class PhpAssignmentInConditionRule extends AbstractRule
 
                 $isLiteral = $this->isScalarOrBoolLiteral($assign->expr);
                 $findings[] = $this->finding(
-                    target: $target,
-                    description: $isLiteral
+                    $target,
+                    $isLiteral
                         ? 'Condition performs an assignment (=) of a literal value instead of a comparison (===), causing the check to always evaluate to the assigned value and mutating state (CWE-481).'
                         : 'Condition performs a bare assignment (=) instead of a comparison (===), which can silently bypass authentication or authorization checks (CWE-481).',
-                    remediation: 'Replace the single "=" assignment operator with strict comparison "===" (or wrap an intentional lookup assignment in an explicit comparison such as `if (($row = fetch()) !== null)`).',
-                    line: $line,
-                    snippet: $target->lineAt($line),
-                    severity: $isLiteral ? Severity::Critical : Severity::High,
+                    'Replace the single "=" assignment operator with strict comparison "===" (or wrap an intentional lookup assignment in an explicit comparison such as `if (($row = fetch()) !== null)`).',
+                    $line,
+                    $target->lineAt($line),
+                    $isLiteral ? Severity::critical() : Severity::high(),
                 );
             }
         }
@@ -140,12 +140,12 @@ final class PhpAssignmentInConditionRule extends AbstractRule
                 $flaggedLines[$line] = true;
 
                 $findings[] = $this->finding(
-                    target: $target,
-                    description: sprintf('%s() condition performs an assignment (=) instead of an equality comparison (===), silently bypassing the security guard (CWE-481).', $fn),
-                    remediation: 'Use strict equality "===" or "!==" inside guard checks.',
-                    line: $line,
-                    snippet: $target->lineAt($line),
-                    severity: Severity::Critical,
+                    $target,
+                    sprintf('%s() condition performs an assignment (=) instead of an equality comparison (===), silently bypassing the security guard (CWE-481).', $fn),
+                    'Use strict equality "===" or "!==" inside guard checks.',
+                    $line,
+                    $target->lineAt($line),
+                    Severity::critical(),
                 );
             }
         }
@@ -166,12 +166,12 @@ final class PhpAssignmentInConditionRule extends AbstractRule
                 $flaggedLines[$line] = true;
 
                 $findings[] = $this->finding(
-                    target: $target,
-                    description: 'Return statement returns the result of an assignment (=) instead of a comparison (===). In authorization policies or predicates, this silently grants access whenever the assigned value is truthy (CWE-481).',
-                    remediation: 'Replace "=" with strict equality "===" (e.g. `return $user->id === $model->user_id;`).',
-                    line: $line,
-                    snippet: $target->lineAt($line),
-                    severity: Severity::Critical,
+                    $target,
+                    'Return statement returns the result of an assignment (=) instead of a comparison (===). In authorization policies or predicates, this silently grants access whenever the assigned value is truthy (CWE-481).',
+                    'Replace "=" with strict equality "===" (e.g. `return $user->id === $model->user_id;`).',
+                    $line,
+                    $target->lineAt($line),
+                    Severity::critical(),
                 );
             }
         }
@@ -186,12 +186,12 @@ final class PhpAssignmentInConditionRule extends AbstractRule
                 $flaggedLines[$line] = true;
 
                 $findings[] = $this->finding(
-                    target: $target,
-                    description: 'Arrow function returns an assignment (=) instead of a comparison (===), bypassing boolean authorization checks (CWE-481).',
-                    remediation: 'Replace "=" with strict comparison "===" in the arrow function body.',
-                    line: $line,
-                    snippet: $target->lineAt($line),
-                    severity: Severity::Critical,
+                    $target,
+                    'Arrow function returns an assignment (=) instead of a comparison (===), bypassing boolean authorization checks (CWE-481).',
+                    'Replace "=" with strict comparison "===" in the arrow function body.',
+                    $line,
+                    $target->lineAt($line),
+                    Severity::critical(),
                 );
             }
         }

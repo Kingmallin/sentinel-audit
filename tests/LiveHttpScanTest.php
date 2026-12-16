@@ -41,7 +41,21 @@ final class LiveHttpScanTest extends TestCase
             }
             $this->assertTrue($ready, 'Local PHP test server did not become ready.');
 
-            $config = new Config(live: [
+            $config = new Config(null,
+                                 null,
+                                 ["."],
+                                 true,
+                                 2097152,
+                                 ["vendor/**", "node_modules/**", ".git/**", "tests/**", "test/**", "storage/framework/**", "storage/logs/**", "bootstrap/cache/**", ".phpunit.cache/**"],
+                                 ["forms-db" => true, "auth-access" => true, "secrets-config" => true, "php-laravel" => true, "vue-frontend" => true, "live-http" => true, "custom" => true],
+                                 [],
+                                 [],
+                                 [],
+                                 null,
+                                 true,
+                                 [],
+                                 [],
+                                 [
                 'max_pages' => 5,
                 'max_depth' => 1,
                 'timeout' => 5,

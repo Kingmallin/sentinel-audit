@@ -49,12 +49,12 @@ final class WeakValidationCheckRule extends AbstractRule
 
     public function category(): Category
     {
-        return Category::AuthAccess;
+        return Category::authAccess();
     }
 
     public function defaultSeverity(): Severity
     {
-        return Severity::High;
+        return Severity::high();
     }
 
     public function cwe(): ?string
@@ -131,24 +131,24 @@ final class WeakValidationCheckRule extends AbstractRule
                             && ($isValidationTarget || $isDomainRegex || $this->looksLikeValidationPattern($inner))
                         ) {
                             $findings[] = $this->finding(
-                                target: $target,
-                                description: sprintf('Validation regex "%s" uses the /m (multiline) modifier with ^/$, allowing attacker input on another line (e.g. "valid\\nDROP TABLE") to bypass validation (CWE-185).', $pattern),
-                                remediation: 'Remove the /m modifier and use \\A and \\z anchors so the entire string (with no extra lines) must match.',
-                                line: $line,
-                                snippet: $lineText,
-                                severity: Severity::High,
+                                $target,
+                                sprintf('Validation regex "%s" uses the /m (multiline) modifier with ^/$, allowing attacker input on another line (e.g. "valid\\nDROP TABLE") to bypass validation (CWE-185).', $pattern),
+                                'Remove the /m modifier and use \\A and \\z anchors so the entire string (with no extra lines) must match.',
+                                $line,
+                                $lineText,
+                                Severity::high(),
                             );
                         }
 
                         // Flag unescaped dot in domain/URL regex (e.g. /^https:\/\/app.example.com$/)
                         if ($isDomainRegex && $this->hasUnescapedDomainDot($inner)) {
                             $findings[] = $this->finding(
-                                target: $target,
-                                description: sprintf('Domain/URL regex "%s" contains an unescaped dot (".") which matches any single character (e.g. "appXexampleXcom") (CWE-185).', $pattern),
-                                remediation: 'Escape literal dots inside domain regexes as "\\." (e.g. /^https:\\/\\/app\\.example\\.com$/).',
-                                line: $line,
-                                snippet: $lineText,
-                                severity: Severity::Medium,
+                                $target,
+                                sprintf('Domain/URL regex "%s" contains an unescaped dot (".") which matches any single character (e.g. "appXexampleXcom") (CWE-185).', $pattern),
+                                'Escape literal dots inside domain regexes as "\\." (e.g. /^https:\\/\\/app\\.example\\.com$/).',
+                                $line,
+                                $lineText,
+                                Severity::medium(),
                             );
                         }
 
@@ -158,12 +158,12 @@ final class WeakValidationCheckRule extends AbstractRule
                             $isTaintedSubject = $context->taintAnalyzer->taintSource($subjectExpr, $tainted) !== null;
                             if ($isDomainRegex || $isTaintedSubject || ($hasStart xor $hasEnd && $this->looksLikeValidationPattern($inner))) {
                                 $findings[] = $this->finding(
-                                    target: $target,
-                                    description: sprintf('Validation regex "%s" is missing %s anchor(s), allowing attacker payloads before or after the matched substring to bypass validation (CWE-185).', $pattern, !$hasStart && !$hasEnd ? '^ and $' : (!$hasStart ? '^' : '$')),
-                                    remediation: 'Anchor full-string validation regexes with ^ and $ (or \\A and \\z to also block trailing newlines).',
-                                    line: $line,
-                                    snippet: $lineText,
-                                    severity: Severity::High,
+                                    $target,
+                                    sprintf('Validation regex "%s" is missing %s anchor(s), allowing attacker payloads before or after the matched substring to bypass validation (CWE-185).', $pattern, !$hasStart && !$hasEnd ? '^ and $' : (!$hasStart ? '^' : '$')),
+                                    'Anchor full-string validation regexes with ^ and $ (or \\A and \\z to also block trailing newlines).',
+                                    $line,
+                                    $lineText,
+                                    Severity::high(),
                                 );
                             }
                         }
@@ -179,12 +179,12 @@ final class WeakValidationCheckRule extends AbstractRule
                     // Case 2a: URL prefix check without trailing slash: str_starts_with($url, 'https://example.com')
                     if ($needle instanceof String_ && preg_match('/^https?:\/\/[^\/]+$/i', $needle->value) === 1) {
                         $findings[] = $this->finding(
-                            target: $target,
-                            description: sprintf('URL prefix check str_starts_with(..., "%s") lacks a trailing "/", allowing bypasses like "%s.evil.com" (CWE-601).', $needle->value, $needle->value),
-                            remediation: 'Append a trailing "/" or compare parse_url($url, PHP_URL_HOST) strictly against an allowlist.',
-                            line: $line,
-                            snippet: $lineText,
-                            severity: Severity::Medium,
+                            $target,
+                            sprintf('URL prefix check str_starts_with(..., "%s") lacks a trailing "/", allowing bypasses like "%s.evil.com" (CWE-601).', $needle->value, $needle->value),
+                            'Append a trailing "/" or compare parse_url($url, PHP_URL_HOST) strictly against an allowlist.',
+                            $line,
+                            $lineText,
+                            Severity::medium(),
                         );
                         continue;
                     }
@@ -196,12 +196,12 @@ final class WeakValidationCheckRule extends AbstractRule
                             continue;
                         }
                         $findings[] = $this->finding(
-                            target: $target,
-                            description: 'Filesystem containment check str_starts_with($path, $baseDir) omits a trailing "/" or DIRECTORY_SEPARATOR, allowing sibling-directory traversal (e.g. "/srv/uploads_secret" matches "/srv/uploads") (CWE-22).',
-                            remediation: 'Append a trailing separator: `str_starts_with($realPath, rtrim($baseDir, DIRECTORY_SEPARATOR) . DIRECTORY_SEPARATOR)`.',
-                            line: $line,
-                            snippet: $lineText,
-                            severity: Severity::High,
+                            $target,
+                            'Filesystem containment check str_starts_with($path, $baseDir) omits a trailing "/" or DIRECTORY_SEPARATOR, allowing sibling-directory traversal (e.g. "/srv/uploads_secret" matches "/srv/uploads") (CWE-22).',
+                            'Append a trailing separator: `str_starts_with($realPath, rtrim($baseDir, DIRECTORY_SEPARATOR) . DIRECTORY_SEPARATOR)`.',
+                            $line,
+                            $lineText,
+                            Severity::high(),
                         );
                     }
                     continue;
@@ -217,12 +217,12 @@ final class WeakValidationCheckRule extends AbstractRule
                         && preg_match('/host|domain|origin|url|server|site|email|referer/i', $lineText) === 1
                     ) {
                         $findings[] = $this->finding(
-                            target: $target,
-                            description: sprintf('Hostname suffix check str_ends_with(..., "%s") lacks a leading dot ("."), allowing attacker domains like "evil%s" to pass (CWE-346).', $suffix, $suffix),
-                            remediation: sprintf('Check `$host === "%s" || str_ends_with($host, ".%s")` instead.', $suffix, $suffix),
-                            line: $line,
-                            snippet: $lineText,
-                            severity: Severity::High,
+                            $target,
+                            sprintf('Hostname suffix check str_ends_with(..., "%s") lacks a leading dot ("."), allowing attacker domains like "evil%s" to pass (CWE-346).', $suffix, $suffix),
+                            sprintf('Check `$host === "%s" || str_ends_with($host, ".%s")` instead.', $suffix, $suffix),
+                            $line,
+                            $lineText,
+                            Severity::high(),
                         );
                     }
                 }
@@ -273,12 +273,12 @@ final class WeakValidationCheckRule extends AbstractRule
 
             if ($isDomainRegex && $this->hasUnescapedDomainDot($inner)) {
                 $findings[] = $this->finding(
-                    target: $target,
-                    description: sprintf('JavaScript domain/URL regex "/%s/" contains an unescaped dot (".") matching any character (CWE-185).', $inner),
-                    remediation: 'Escape literal dots in domain patterns as "\\.".',
-                    line: $line,
-                    snippet: $target->lineAt($line) ?? $src['raw'],
-                    severity: Severity::Medium,
+                    $target,
+                    sprintf('JavaScript domain/URL regex "/%s/" contains an unescaped dot (".") matching any character (CWE-185).', $inner),
+                    'Escape literal dots in domain patterns as "\\.".',
+                    $line,
+                    $target->lineAt($line) ?? $src['raw'],
+                    Severity::medium(),
                 );
             }
 
@@ -286,12 +286,12 @@ final class WeakValidationCheckRule extends AbstractRule
             $hasEnd = str_ends_with($inner, '$');
             if (($isDomainRegex || $isSecSubject) && (!$hasStart || !$hasEnd)) {
                 $findings[] = $this->finding(
-                    target: $target,
-                    description: sprintf('JavaScript validation regex "/%s/" is missing ^ or $ anchors, allowing bypass payloads outside the matched substring (CWE-185).', $inner),
-                    remediation: 'Anchor the regex with both ^ and $ (e.g. /^https:\\/\\/app\\.example\\.com$/).',
-                    line: $line,
-                    snippet: $target->lineAt($line) ?? $src['raw'],
-                    severity: Severity::High,
+                    $target,
+                    sprintf('JavaScript validation regex "/%s/" is missing ^ or $ anchors, allowing bypass payloads outside the matched substring (CWE-185).', $inner),
+                    'Anchor the regex with both ^ and $ (e.g. /^https:\\/\\/app\\.example\\.com$/).',
+                    $line,
+                    $target->lineAt($line) ?? $src['raw'],
+                    Severity::high(),
                 );
             }
         }
@@ -303,12 +303,12 @@ final class WeakValidationCheckRule extends AbstractRule
                 if (!str_starts_with($suffix, '.') && preg_match('/^[a-z0-9-]+(?:\.[a-z0-9-]+)+$/i', $suffix) === 1) {
                     $line = substr_count(substr($code, 0, (int) $m[0][1]), "\n") + 1 + $offsetLine;
                     $findings[] = $this->finding(
-                        target: $target,
-                        description: sprintf('Hostname suffix check .endsWith("%s") omits a leading dot ("."), allowing "evil%s" to pass (CWE-346).', $suffix, $suffix),
-                        remediation: sprintf('Check `host === "%s" || host.endsWith(".%s")`.', $suffix, $suffix),
-                        line: $line,
-                        snippet: $target->lineAt($line) ?? $m[0][0],
-                        severity: Severity::High,
+                        $target,
+                        sprintf('Hostname suffix check .endsWith("%s") omits a leading dot ("."), allowing "evil%s" to pass (CWE-346).', $suffix, $suffix),
+                        sprintf('Check `host === "%s" || host.endsWith(".%s")`.', $suffix, $suffix),
+                        $line,
+                        $target->lineAt($line) ?? $m[0][0],
+                        Severity::high(),
                     );
                 }
             }

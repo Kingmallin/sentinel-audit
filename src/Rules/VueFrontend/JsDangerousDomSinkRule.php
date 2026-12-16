@@ -13,77 +13,77 @@ use SentinelAudit\Core\TargetType;
 
 final class JsDangerousDomSinkRule extends AbstractRule
 {
-    /** @var array<string, array{regex: string, message: string, severity: Severity}> */
+    /** @var array<string, array{regex: string, message: string, severity: string}> */
     private const SINKS = [
         'innerHTML' => [
             'regex' => '/\.(?:innerHTML|outerHTML)\s*(?:\+)?=\s*(?![\'"][\'"]\s*;)/',
             'message' => 'Direct assignment to innerHTML/outerHTML introduces DOM-based XSS risk if any part of the value is untrusted.',
-            'severity' => Severity::High,
+            'severity' => Severity::HIGH,
         ],
         'srcdoc' => [
             'regex' => '/\.srcdoc\s*=\s*(?![\'"][\'"]\s*;)/',
             'message' => 'Direct assignment to iframe.srcdoc renders raw HTML in the iframe (DOM XSS risk).',
-            'severity' => Severity::High,
+            'severity' => Severity::HIGH,
         ],
         'insertAdjacentHTML' => [
             'regex' => '/\.insertAdjacentHTML\s*\(/',
             'message' => 'insertAdjacentHTML() parses and injects raw HTML into the DOM (DOM XSS risk).',
-            'severity' => Severity::High,
+            'severity' => Severity::HIGH,
         ],
         'createContextualFragment' => [
             'regex' => '/\.createContextualFragment\s*\(/',
             'message' => 'Range.createContextualFragment() parses and executes scripts from raw HTML strings (DOM XSS risk).',
-            'severity' => Severity::High,
+            'severity' => Severity::HIGH,
         ],
         'document_write' => [
             'regex' => '/\bdocument\.write(?:ln)?\s*\(/',
             'message' => 'document.write() injects raw HTML directly into the document stream (DOM XSS risk).',
-            'severity' => Severity::High,
+            'severity' => Severity::HIGH,
         ],
         'eval' => [
             'regex' => '/(?<![\w.$])eval\s*\(/',
             'message' => 'JavaScript eval() executes arbitrary code strings and breaks Content Security Policy.',
-            'severity' => Severity::Critical,
+            'severity' => Severity::CRITICAL,
         ],
         'indirect_function_constructor' => [
             'regex' => '/\.constructor\s*(?:\.\s*constructor|\[\s*[\'"]constructor[\'"]\s*\])\s*\(/',
             'message' => 'Indirect Function access via .constructor.constructor() compiles and executes arbitrary JavaScript like eval() (CWE-95).',
-            'severity' => Severity::Critical,
+            'severity' => Severity::CRITICAL,
         ],
         'new_function' => [
             'regex' => '/\bnew\s+Function\s*\(/',
             'message' => 'new Function() dynamically compiles strings into executable JavaScript (equivalent to eval).',
-            'severity' => Severity::High,
+            'severity' => Severity::HIGH,
         ],
         'string_timer' => [
             'regex' => '/\b(?:setTimeout|setInterval)\s*\(\s*(?:[\'"`]|(?:[a-zA-Z_$][\w$]*\.(?:get|slice|substring|trim)\s*\()|(?:location|window\.location|window\.name|self\.name|route\.query|params))/i',
             'message' => 'setTimeout()/setInterval() called with a string or untrusted expression (location/window.name/query) instead of a function callback executes arbitrary JS like eval() (CWE-95).',
-            'severity' => Severity::High,
+            'severity' => Severity::HIGH,
         ],
         'dynamic_script_src' => [
             'regex' => '/\bscript\.src\s*=\s*[^\n;]*(?:URLSearchParams|location\.search|location\.hash|route\.query|params\.get|q\.get)/i',
             'message' => 'Dynamically created <script> element sets src from a URL/query parameter, enabling arbitrary external script injection (CWE-829).',
-            'severity' => Severity::Critical,
+            'severity' => Severity::CRITICAL,
         ],
         'dynamic_import' => [
             'regex' => '/(?<![\w.$])import\s*\(\s*(?![\'"][^\'"]+[\'"]\s*\))([^)\n]+)\)/',
             'message' => 'Dynamic import() loads a module path from a variable or template expression, allowing arbitrary module/code loading if user-controlled (CWE-829 / CWE-94).',
-            'severity' => Severity::High,
+            'severity' => Severity::HIGH,
         ],
         'set_attribute_dangerous' => [
             'regex' => '/\.setAttribute\s*\(\s*[\'"](href|src|srcdoc|formaction|action|on[a-z]+)[\'"]\s*,\s*([^)\n]+)\)/i',
             'message' => 'setAttribute() assigns a dynamic value to a dangerous URL/HTML/event attribute (href/src/srcdoc/on*), enabling javascript: URI or XSS injection.',
-            'severity' => Severity::High,
+            'severity' => Severity::HIGH,
         ],
         'unsafe_dompurify_config' => [
             'regex' => '/DOMPurify\.sanitize\s*\([^;]*(?:ADD_ATTR\s*:\s*\[[^\]]*(?:onclick|onerror|onload|onmouseover|srcdoc)|ADD_TAGS\s*:\s*\[[^\]]*(?:iframe|script|object|embed))/i',
             'message' => 'DOMPurify.sanitize() is configured to allow dangerous tags or event-handler attributes (iframe/script/onclick/srcdoc), neutralizing XSS protection.',
-            'severity' => Severity::High,
+            'severity' => Severity::HIGH,
         ],
         'decode_after_sanitize' => [
             'regex' => '/\b(?:decodeURIComponent|unescape|he\.decode|decodeEntities)\s*\(\s*DOMPurify\.sanitize\s*\(/i',
             'message' => 'Decoding URI/HTML entities AFTER DOMPurify.sanitize() re-introduces stripped XSS payloads.',
-            'severity' => Severity::High,
+            'severity' => Severity::HIGH,
         ],
     ];
 
@@ -104,12 +104,12 @@ final class JsDangerousDomSinkRule extends AbstractRule
 
     public function category(): Category
     {
-        return Category::VueFrontend;
+        return Category::vueFrontend();
     }
 
     public function defaultSeverity(): Severity
     {
-        return Severity::High;
+        return Severity::high();
     }
 
     public function cwe(): ?string
@@ -128,13 +128,13 @@ final class JsDangerousDomSinkRule extends AbstractRule
             return true;
         }
 
-        return ($target->language === 'html' || $target->language === 'blade' || $target->isLive())
+        return (in_array($target->language, ['html', 'blade', 'php'], true) || $target->isLive())
             && stripos($target->content, '<script') !== false;
     }
 
     public function analyze(ScanTarget $target, ScanContext $context): array
     {
-        if ($target->type === TargetType::CompiledAsset && $this->looksMinified($target) && !(bool) $this->option($context, 'scan_minified', false)) {
+        if ($target->type === TargetType::compiledAsset() && $this->looksMinified($target) && !(bool) $this->option($context, 'scan_minified', false)) {
             return [];
         }
 
@@ -153,13 +153,14 @@ final class JsDangerousDomSinkRule extends AbstractRule
                         $offset = (int) $bm[0][1];
                         $line = substr_count(substr($code, 0, $offset), "\n") + 1 + $lineOffset;
                         $findings[] = $this->finding(
-                            target: $target,
-                            description: sprintf('Assembled/bracket property access writes to dangerous DOM sink "%s" via [%s] (DOM XSS risk).', $folded, $propExpr),
-                            remediation: 'Use safe DOM APIs such as textContent / createElement instead of dynamically writing to innerHTML/outerHTML/srcdoc.',
-                            line: $line,
-                            snippet: $this->sliceAround($code, $offset),
-                            severity: Severity::High,
-                            metadata: ['sink' => 'assembled_' . $folded],
+                            $target,
+                            sprintf('Assembled/bracket property access writes to dangerous DOM sink "%s" via [%s] (DOM XSS risk).', $folded, $propExpr),
+                            'Use safe DOM APIs such as textContent / createElement instead of dynamically writing to innerHTML/outerHTML/srcdoc.',
+                            $line,
+                            $this->sliceAround($code, $offset),
+                            Severity::high(),
+                            null,
+                            ['sink' => 'assembled_' . $folded],
                         );
                     }
                 }
@@ -175,13 +176,14 @@ final class JsDangerousDomSinkRule extends AbstractRule
                         $offset = (int) $am[1];
                         $line = substr_count(substr($code, 0, $offset), "\n") + 1 + $lineOffset;
                         $findings[] = $this->finding(
-                            target: $target,
-                            description: sprintf('Aliased %s() invocation via "%s()" compiles and executes arbitrary JavaScript (CWE-95).', $canonical, $alias),
-                            remediation: 'Eliminate dynamic JS code evaluation via Function/eval aliases or .constructor.constructor.',
-                            line: $line,
-                            snippet: $this->sliceAround($code, $offset),
-                            severity: Severity::Critical,
-                            metadata: ['sink' => 'aliased_' . $canonical],
+                            $target,
+                            sprintf('Aliased %s() invocation via "%s()" compiles and executes arbitrary JavaScript (CWE-95).', $canonical, $alias),
+                            'Eliminate dynamic JS code evaluation via Function/eval aliases or .constructor.constructor.',
+                            $line,
+                            $this->sliceAround($code, $offset),
+                            Severity::critical(),
+                            null,
+                            ['sink' => 'aliased_' . $canonical],
                         );
                     }
                 }
@@ -194,13 +196,14 @@ final class JsDangerousDomSinkRule extends AbstractRule
                         $offset = (int) $tm[1];
                         $line = substr_count(substr($code, 0, $offset), "\n") + 1 + $lineOffset;
                         $findings[] = $this->finding(
-                            target: $target,
-                            description: sprintf('setTimeout()/setInterval() executes tainted variable "%s" (sourced from %s) as code (CWE-95).', $tVar, $tSrc),
-                            remediation: 'Never pass user- or window.name-controlled strings to setTimeout/setInterval; pass a function callback instead.',
-                            line: $line,
-                            snippet: $this->sliceAround($code, $offset),
-                            severity: Severity::High,
-                            metadata: ['sink' => 'tainted_timer'],
+                            $target,
+                            sprintf('setTimeout()/setInterval() executes tainted variable "%s" (sourced from %s) as code (CWE-95).', $tVar, $tSrc),
+                            'Never pass user- or window.name-controlled strings to setTimeout/setInterval; pass a function callback instead.',
+                            $line,
+                            $this->sliceAround($code, $offset),
+                            Severity::high(),
+                            null,
+                            ['sink' => 'tainted_timer'],
                         );
                     }
                 }
@@ -212,13 +215,14 @@ final class JsDangerousDomSinkRule extends AbstractRule
                     $offset = (int) $wm[1];
                     $line = substr_count(substr($code, 0, $offset), "\n") + 1 + $lineOffset;
                     $findings[] = $this->finding(
-                        target: $target,
-                        description: 'Untrusted cross-origin window.name value is executed as JavaScript code (CWE-95).',
-                        remediation: 'Never evaluate or inject window.name as code or HTML; treat window.name as attacker-controlled data.',
-                        line: $line,
-                        snippet: $this->sliceAround($code, $offset),
-                        severity: Severity::High,
-                        metadata: ['sink' => 'window_name_exec'],
+                        $target,
+                        'Untrusted cross-origin window.name value is executed as JavaScript code (CWE-95).',
+                        'Never evaluate or inject window.name as code or HTML; treat window.name as attacker-controlled data.',
+                        $line,
+                        $this->sliceAround($code, $offset),
+                        Severity::high(),
+                        null,
+                        ['sink' => 'window_name_exec'],
                     );
                 }
             }
@@ -266,13 +270,14 @@ final class JsDangerousDomSinkRule extends AbstractRule
                     }
 
                     $findings[] = $this->finding(
-                        target: $target,
-                        description: $spec['message'],
-                        remediation: 'Use safe DOM APIs (textContent / createElement), validate URLs with new URL() + protocol allowlist before setAttribute("href"/"src"), use static import() paths, sanitize with default DOMPurify, and avoid eval()/new Function().',
-                        line: $line,
-                        snippet: $snippet,
-                        severity: $spec['severity'],
-                        metadata: ['sink' => $sinkName],
+                        $target,
+                        $spec['message'],
+                        'Use safe DOM APIs (textContent / createElement), validate URLs with new URL() + protocol allowlist before setAttribute("href"/"src"), use static import() paths, sanitize with default DOMPurify, and avoid eval()/new Function().',
+                        $line,
+                        $snippet,
+                        Severity::from($spec['severity']),
+                        null,
+                        ['sink' => $sinkName],
                     );
                 }
             }

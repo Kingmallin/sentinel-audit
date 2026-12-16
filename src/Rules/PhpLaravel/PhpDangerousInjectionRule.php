@@ -44,12 +44,12 @@ final class PhpDangerousInjectionRule extends AbstractRule
 
     public function category(): Category
     {
-        return Category::PhpLaravel;
+        return Category::phpLaravel();
     }
 
     public function defaultSeverity(): Severity
     {
-        return Severity::High;
+        return Severity::high();
     }
 
     public function cwe(): ?string
@@ -91,12 +91,12 @@ final class PhpDangerousInjectionRule extends AbstractRule
                     if ($args !== [] && !$args[0]->value instanceof String_) {
                         $line = $call->getStartLine();
                         $findings[] = $this->finding(
-                            target: $target,
-                            description: 'Blade::render() compiles and executes a dynamic template string. Passing user input enables Server-Side Template Injection (SSTI) and arbitrary PHP code execution (CWE-1336).',
-                            remediation: 'Never pass user-supplied strings to Blade::render(). Render a static Blade view file and pass user data only as escaped template variables.',
-                            line: $line,
-                            snippet: $target->lineAt($line),
-                            severity: Severity::Critical,
+                            $target,
+                            'Blade::render() compiles and executes a dynamic template string. Passing user input enables Server-Side Template Injection (SSTI) and arbitrary PHP code execution (CWE-1336).',
+                            'Never pass user-supplied strings to Blade::render(). Render a static Blade view file and pass user data only as escaped template variables.',
+                            $line,
+                            $target->lineAt($line),
+                            Severity::critical(),
                         );
                     }
                 }
@@ -119,12 +119,12 @@ final class PhpDangerousInjectionRule extends AbstractRule
 
                     if ($src !== null && !$hasExtrSkip) {
                         $findings[] = $this->finding(
-                            target: $target,
-                            description: sprintf('extract() called on untrusted input (%s) without EXTR_SKIP allows attackers to overwrite local variables (CWE-621).', $src),
-                            remediation: 'Remove extract() and access explicit validated input keys directly (e.g. $theme = $_POST["theme"] ?? "light").',
-                            line: $line,
-                            snippet: $target->lineAt($line),
-                            severity: Severity::High,
+                            $target,
+                            sprintf('extract() called on untrusted input (%s) without EXTR_SKIP allows attackers to overwrite local variables (CWE-621).', $src),
+                            'Remove extract() and access explicit validated input keys directly (e.g. $theme = $_POST["theme"] ?? "light").',
+                            $line,
+                            $target->lineAt($line),
+                            Severity::high(),
                         );
                     }
                     continue;
@@ -135,12 +135,12 @@ final class PhpDangerousInjectionRule extends AbstractRule
                     $src = $context->taintAnalyzer->taintSource($args[2]->value, $tainted);
                     if ($src !== null && !str_contains($target->content, 'ldap_escape')) {
                         $findings[] = $this->finding(
-                            target: $target,
-                            description: sprintf('%s() builds an LDAP filter from untrusted input (%s) without ldap_escape(), enabling LDAP injection and authentication bypass (CWE-90).', $fn, $src),
-                            remediation: 'Escape all untrusted LDAP filter values with ldap_escape($value, "", LDAP_ESCAPE_FILTER) and bind with the user\'s credentials to verify passwords.',
-                            line: $line,
-                            snippet: $target->lineAt($line),
-                            severity: Severity::High,
+                            $target,
+                            sprintf('%s() builds an LDAP filter from untrusted input (%s) without ldap_escape(), enabling LDAP injection and authentication bypass (CWE-90).', $fn, $src),
+                            'Escape all untrusted LDAP filter values with ldap_escape($value, "", LDAP_ESCAPE_FILTER) and bind with the user\'s credentials to verify passwords.',
+                            $line,
+                            $target->lineAt($line),
+                            Severity::high(),
                         );
                     }
                     continue;
@@ -151,12 +151,12 @@ final class PhpDangerousInjectionRule extends AbstractRule
                     $src = $context->taintAnalyzer->taintSource($args[3]->value, $tainted);
                     if ($src !== null) {
                         $findings[] = $this->finding(
-                            target: $target,
-                            description: sprintf('mail() includes untrusted input (%s) in additional email headers, allowing CRLF header/BCC injection (CWE-93).', $src),
-                            remediation: 'Use Symfony Mailer / Laravel Mail instead of raw mail(), strip CR/LF characters, and never place user input directly in From/header lines.',
-                            line: $line,
-                            snippet: $target->lineAt($line),
-                            severity: Severity::Medium,
+                            $target,
+                            sprintf('mail() includes untrusted input (%s) in additional email headers, allowing CRLF header/BCC injection (CWE-93).', $src),
+                            'Use Symfony Mailer / Laravel Mail instead of raw mail(), strip CR/LF characters, and never place user input directly in From/header lines.',
+                            $line,
+                            $target->lineAt($line),
+                            Severity::medium(),
                         );
                     }
                     continue;
@@ -168,12 +168,12 @@ final class PhpDangerousInjectionRule extends AbstractRule
                     $hasFormulaGuard = preg_match('/[\'"]\s*[=+\-@]|preg_match\s*\([^)]*[=+\-@]|csv_escape|sanitizeCsv/i', $scopeText) === 1;
                     if (!$hasFormulaGuard && str_contains($scopeText, 'php://output')) {
                         $findings[] = $this->finding(
-                            target: $target,
-                            description: 'fputcsv() streams database/user fields directly to CSV output without neutralizing spreadsheet formula prefixes (=, +, -, @) (CSV formula injection, CWE-1236).',
-                            remediation: 'Prefix any cell beginning with "=", "+", "-", "@", "\t", or "\r" with a single quote (\') before calling fputcsv().',
-                            line: $line,
-                            snippet: $target->lineAt($line),
-                            severity: Severity::Low,
+                            $target,
+                            'fputcsv() streams database/user fields directly to CSV output without neutralizing spreadsheet formula prefixes (=, +, -, @) (CSV formula injection, CWE-1236).',
+                            'Prefix any cell beginning with "=", "+", "-", "@", "\t", or "\r" with a single quote (\') before calling fputcsv().',
+                            $line,
+                            $target->lineAt($line),
+                            Severity::low(),
                         );
                     }
                 }

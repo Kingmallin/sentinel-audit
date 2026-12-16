@@ -97,7 +97,7 @@ final class FileTargetCollector
             return null;
         }
 
-        if (!$config->includeCompiled && $detected['targetType'] === TargetType::CompiledAsset) {
+        if (!$config->includeCompiled && $detected['targetType'] === TargetType::compiledAsset()) {
             return null;
         }
 
@@ -111,12 +111,12 @@ final class FileTargetCollector
 
         if ($isMetadataOnlyArtifact) {
             return new ScanTarget(
-                identifier: $absolutePath,
-                relativePath: $relativePath,
-                type: $detected['targetType'],
-                language: $detected['language'],
-                content: '',
-                metadata: ['size' => $size ?: 0],
+                $absolutePath,
+                $relativePath,
+                $detected['targetType'],
+                $detected['language'],
+                '',
+                ['size' => $size ?: 0],
             );
         }
 
@@ -134,13 +134,19 @@ final class FileTargetCollector
             return null;
         }
 
+        $language = $detected['language'];
+        // Legacy Apache/PHP setups frequently embed <?php or <?= tags inside .html / .htm / .index / .shtml pages
+        if ($language === 'html' && preg_match('/<\?(?:php\b|=)/i', $content) === 1) {
+            $language = 'php';
+        }
+
         return new ScanTarget(
-            identifier: $absolutePath,
-            relativePath: $relativePath,
-            type: $detected['targetType'],
-            language: $detected['language'],
-            content: $content,
-            metadata: ['size' => strlen($content)],
+            $absolutePath,
+            $relativePath,
+            $detected['targetType'],
+            $language,
+            $content,
+            ['size' => strlen($content)]
         );
     }
 

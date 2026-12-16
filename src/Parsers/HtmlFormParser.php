@@ -55,15 +55,15 @@ final class HtmlFormParser
                 $openTag = '<form' . $attrString . '>';
 
                 $forms[] = new FormInfo(
-                    method: $method,
-                    action: $action,
-                    inputs: $inputs,
-                    hasCsrfToken: $hasCsrf,
-                    line: $formLine,
-                    rawSnippet: trim($openTag),
-                    isImplicit: false,
-                    explicitMethod: $explicitMethod,
-                    attributes: $attrs,
+                    $method,
+                    $action,
+                    $inputs,
+                    $hasCsrf,
+                    $formLine,
+                    trim($openTag),
+                    false,
+                    $explicitMethod,
+                    $attrs,
                 );
             }
         }
@@ -73,14 +73,14 @@ final class HtmlFormParser
         if ($standaloneInputs !== []) {
             $firstLine = $standaloneInputs[0]->line;
             $forms[] = new FormInfo(
-                method: 'IMPLICIT',
-                action: '',
-                inputs: $standaloneInputs,
-                hasCsrfToken: $this->detectCsrf($html, $standaloneInputs),
-                line: $firstLine,
-                rawSnippet: $standaloneInputs[0]->rawSnippet,
-                isImplicit: true,
-                explicitMethod: false,
+                'IMPLICIT',
+                '',
+                $standaloneInputs,
+                $this->detectCsrf($html, $standaloneInputs),
+                $firstLine,
+                $standaloneInputs[0]->rawSnippet,
+                true,
+                false,
             );
         }
 
@@ -96,7 +96,7 @@ final class HtmlFormParser
         string $fullHtml,
         int $baseOffset,
         int $lineOffset,
-        array $excludedRanges = [],
+        array $excludedRanges = []
     ): array {
         $inputs = [];
 
@@ -139,13 +139,13 @@ final class HtmlFormParser
             $line = $this->lineFromOffset($fullHtml, $absOffset) + $lineOffset;
 
             $inputs[] = new InputInfo(
-                tag: $tag,
-                name: trim($name),
-                type: trim($type),
-                value: trim($value),
-                line: $line,
-                rawSnippet: trim($rawTag),
-                attributes: $attrs,
+                $tag,
+                trim($name),
+                trim($type),
+                trim($value),
+                $line,
+                trim($rawTag),
+                $attrs,
             );
         }
 

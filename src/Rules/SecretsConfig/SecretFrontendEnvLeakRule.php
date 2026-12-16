@@ -36,12 +36,12 @@ final class SecretFrontendEnvLeakRule extends AbstractRule
 
     public function category(): Category
     {
-        return Category::SecretsConfig;
+        return Category::secretsConfig();
     }
 
     public function defaultSeverity(): Severity
     {
-        return Severity::Critical;
+        return Severity::critical();
     }
 
     public function cwe(): ?string
@@ -73,14 +73,14 @@ final class SecretFrontendEnvLeakRule extends AbstractRule
                 }
 
                 $findings[] = $this->finding(
-                    target: $target,
-                    description: sprintf(
+                    $target,
+                    sprintf(
                         'Environment variable "%s" uses a frontend bundler prefix that embeds its value directly into public client-side JavaScript.',
                         $entry->key
                     ),
-                    remediation: sprintf('Remove the public prefix from "%s" and proxy calls requiring this secret through a server-side backend endpoint.', $entry->key),
-                    line: $entry->line,
-                    snippet: $entry->key . '=***',
+                    sprintf('Remove the public prefix from "%s" and proxy calls requiring this secret through a server-side backend endpoint.', $entry->key),
+                    $entry->line,
+                    $entry->key . '=***',
                 );
             }
 
@@ -98,11 +98,11 @@ final class SecretFrontendEnvLeakRule extends AbstractRule
 
                 $line = $target->lineFromOffset((int) $match[0][1]);
                 $findings[] = $this->finding(
-                    target: $target,
-                    description: sprintf('Frontend code reads sensitive environment variable "%s", exposing it to every browser visitor.', $varName),
-                    remediation: 'Never reference private secrets in Vue/client code. Move the integration to a backend API route.',
-                    line: $line,
-                    snippet: $target->lineAt($line) ?? $match[0][0],
+                    $target,
+                    sprintf('Frontend code reads sensitive environment variable "%s", exposing it to every browser visitor.', $varName),
+                    'Never reference private secrets in Vue/client code. Move the integration to a backend API route.',
+                    $line,
+                    $target->lineAt($line) ?? $match[0][0],
                 );
             }
         }

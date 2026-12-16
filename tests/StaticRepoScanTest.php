@@ -98,7 +98,7 @@ final class StaticRepoScanTest extends TestCase
     public function testNoCompiledOptionSkipsDistAssets(): void
     {
         $fixtureDir = __DIR__ . '/Fixtures/vulnerable-app';
-        $config = new Config(includeCompiled: false);
+        $config = new Config(null, null, ["."], false);
 
         $collected = (new FileTargetCollector())->collect([$fixtureDir], $config);
         foreach ($collected['targets'] as $target) {

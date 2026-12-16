@@ -48,7 +48,7 @@ final class FormDbActionInputRule extends AbstractFormRule
 
     public function defaultSeverity(): Severity
     {
-        return Severity::High;
+        return Severity::high();
     }
 
     public function cwe(): ?string
@@ -64,7 +64,7 @@ final class FormDbActionInputRule extends AbstractFormRule
     public function analyze(ScanTarget $target, ScanContext $context): array
     {
         $actionNames = array_map(
-            static fn (mixed $n): string => strtolower((string) $n),
+            static fn ($n): string => strtolower((string) $n),
             (array) $this->option($context, 'action_names', self::DEFAULT_ACTION_NAMES)
         );
         $knownTables = array_unique(array_merge(
@@ -112,7 +112,7 @@ final class FormDbActionInputRule extends AbstractFormRule
                     || ($input->isHidden() && $valLower !== '')
                     || in_array($baseName, ['table', 'tbl', 'table_name', 'db_table', 'sql', 'query', 'raw_sql', 'where', 'where_clause', 'drop', 'truncate'], true);
 
-                $severity = $isCritical ? Severity::Critical : Severity::High;
+                $severity = $isCritical ? Severity::critical() : Severity::high();
 
                 $reasonParts = [sprintf('input "%s" (type="%s")', $input->name, $input->type)];
                 if ($input->value !== '') {
@@ -123,16 +123,17 @@ final class FormDbActionInputRule extends AbstractFormRule
                 }
 
                 $findings[] = $this->finding(
-                    target: $target,
-                    description: sprintf(
+                    $target,
+                    sprintf(
                         'Form exposes client-controlled database operation/target via %s. An attacker can tamper with this input to read, modify, or delete arbitrary database tables.',
                         implode(' ', $reasonParts)
                     ),
-                    remediation: 'Never accept database table names, column names, or SQL operations from client form inputs. Map requests to dedicated server-side routes/controllers with strict allowlists and authorization policies.',
-                    line: $input->line ?? $form->line,
-                    snippet: $input->rawSnippet,
-                    severity: $severity,
-                    metadata: [
+                    'Never accept database table names, column names, or SQL operations from client form inputs. Map requests to dedicated server-side routes/controllers with strict allowlists and authorization policies.',
+                    $input->line ?? $form->line,
+                    $input->rawSnippet,
+                    $severity,
+                    null,
+                    [
                         'input_name' => $input->name,
                         'input_type' => $input->type,
                         'input_value' => $input->value,

@@ -36,12 +36,12 @@ final class JsWeakRandomAndClientLogicRule extends AbstractRule
 
     public function category(): Category
     {
-        return Category::VueFrontend;
+        return Category::vueFrontend();
     }
 
     public function defaultSeverity(): Severity
     {
-        return Severity::Medium;
+        return Severity::medium();
     }
 
     public function cwe(): ?string
@@ -74,12 +74,12 @@ final class JsWeakRandomAndClientLogicRule extends AbstractRule
                     foreach ($matches as $m) {
                         $line = substr_count(substr($doc->template, 0, (int) $m[0][1]), "\n") + 1 + $tplOffset;
                         $findings[] = $this->finding(
-                            target: $target,
-                            description: sprintf('Vue <component :is="{ template: %s }"> compiles dynamic user/runtime strings as Vue templates (Client-Side Template Injection / XSS, CWE-1336).', trim($m[1][0])),
-                            remediation: 'Never pass user-influenced strings into runtime Vue template compilation. Render data with static templates and {{ ... }} bindings.',
-                            line: $line,
-                            snippet: $target->lineAt($line) ?? $m[0][0],
-                            severity: Severity::High,
+                            $target,
+                            sprintf('Vue <component :is="{ template: %s }"> compiles dynamic user/runtime strings as Vue templates (Client-Side Template Injection / XSS, CWE-1336).', trim($m[1][0])),
+                            'Never pass user-influenced strings into runtime Vue template compilation. Render data with static templates and {{ ... }} bindings.',
+                            $line,
+                            $target->lineAt($line) ?? $m[0][0],
+                            Severity::high(),
                         );
                     }
                 }
@@ -100,12 +100,12 @@ final class JsWeakRandomAndClientLogicRule extends AbstractRule
                 if (preg_match('/reset|token|code|secret|password|auth|nonce|csrf|otp|session|key/i', $contextSlice) === 1) {
                     $line = substr_count(substr($script, 0, $offset), "\n") + 1 + $scriptOffset;
                     $findings[] = $this->finding(
-                        target: $target,
-                        description: 'Math.random() is not cryptographically secure and produces predictable reset codes/tokens (CWE-338).',
-                        remediation: 'Generate security tokens server-side with CSPRNG (random_bytes) or use Web Crypto crypto.getRandomValues() / crypto.randomUUID().',
-                        line: $line,
-                        snippet: $target->lineAt($line) ?? $m[0],
-                        severity: Severity::High,
+                        $target,
+                        'Math.random() is not cryptographically secure and produces predictable reset codes/tokens (CWE-338).',
+                        'Generate security tokens server-side with CSPRNG (random_bytes) or use Web Crypto crypto.getRandomValues() / crypto.randomUUID().',
+                        $line,
+                        $target->lineAt($line) ?? $m[0],
+                        Severity::high(),
                     );
                 }
             }
@@ -116,12 +116,12 @@ final class JsWeakRandomAndClientLogicRule extends AbstractRule
             foreach ($matches[0] as $m) {
                 $line = substr_count(substr($script, 0, (int) $m[1]), "\n") + 1 + $scriptOffset;
                 $findings[] = $this->finding(
-                    target: $target,
-                    description: 'Browser console statement logs sensitive authentication token or secret material (CWE-532).',
-                    remediation: 'Remove console logging of tokens, credentials, and session secrets before shipping to production.',
-                    line: $line,
-                    snippet: $target->lineAt($line) ?? $m[0],
-                    severity: Severity::Low,
+                    $target,
+                    'Browser console statement logs sensitive authentication token or secret material (CWE-532).',
+                    'Remove console logging of tokens, credentials, and session secrets before shipping to production.',
+                    $line,
+                    $target->lineAt($line) ?? $m[0],
+                    Severity::low(),
                 );
             }
         }
@@ -131,12 +131,12 @@ final class JsWeakRandomAndClientLogicRule extends AbstractRule
             foreach ($matches[0] as $m) {
                 $line = substr_count(substr($script, 0, (int) $m[1]), "\n") + 1 + $scriptOffset;
                 $findings[] = $this->finding(
-                    target: $target,
-                    description: 'Client decodes an unverified JWT payload via atob() to make UI/privilege decisions (CWE-602). Attackers can forge arbitrary JWT payloads in browser storage.',
-                    remediation: 'Fetch verified user roles from an authenticated backend endpoint and enforce all authorization on the server.',
-                    line: $line,
-                    snippet: $target->lineAt($line) ?? $m[0],
-                    severity: Severity::Medium,
+                    $target,
+                    'Client decodes an unverified JWT payload via atob() to make UI/privilege decisions (CWE-602). Attackers can forge arbitrary JWT payloads in browser storage.',
+                    'Fetch verified user roles from an authenticated backend endpoint and enforce all authorization on the server.',
+                    $line,
+                    $target->lineAt($line) ?? $m[0],
+                    Severity::medium(),
                 );
             }
         }

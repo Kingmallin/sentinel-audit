@@ -88,12 +88,12 @@ final class AuthUnprotectedRouteRule extends AbstractRule
 
     public function category(): Category
     {
-        return Category::AuthAccess;
+        return Category::authAccess();
     }
 
     public function defaultSeverity(): Severity
     {
-        return Severity::High;
+        return Severity::high();
     }
 
     public function cwe(): ?string
@@ -130,7 +130,7 @@ final class AuthUnprotectedRouteRule extends AbstractRule
             (array) $this->option($context, 'allowed_public_routes', self::DEFAULT_ALLOWED_PUBLIC)
         );
         $extraAuthMiddleware = array_map(
-            static fn (mixed $v): string => strtolower(trim((string) $v)),
+            static fn ($v): string => strtolower(trim((string) $v)),
             (array) $this->option($context, 'auth_middleware', [])
         );
 
@@ -175,17 +175,19 @@ final class AuthUnprotectedRouteRule extends AbstractRule
             }
 
             $findings[] = $this->finding(
-                target: $target,
-                description: sprintf(
+                $target,
+                sprintf(
                     'Laravel runtime route [%s] "%s" has no authentication or authorization middleware (current middleware: %s).',
                     implode('|', array_diff($methods, ['HEAD'])),
                     $uri,
                     $middlewares !== [] ? implode(', ', $middlewares) : 'none'
                 ),
-                remediation: 'Attach authentication and authorization middleware (e.g. ->middleware(["auth", "can:..."])) or wrap the route inside an authenticated Route::middleware("auth")->group(...).',
-                snippet: sprintf('%s %s', implode('|', $methods), $uri),
-                severity: ($isMutating && $isSensitive) ? Severity::Critical : Severity::High,
-                metadata: [
+                'Attach authentication and authorization middleware (e.g. ->middleware(["auth", "can:..."])) or wrap the route inside an authenticated Route::middleware("auth")->group(...).',
+                null,
+                sprintf('%s %s', implode('|', $methods), $uri),
+                ($isMutating && $isSensitive) ? Severity::critical() : Severity::high(),
+                null,
+                [
                     'uri' => $uri,
                     'methods' => $methods,
                     'middleware' => $middlewares,
@@ -230,7 +232,7 @@ final class AuthUnprotectedRouteRule extends AbstractRule
         ScanContext $context,
         array $allowedPublic,
         array $extraAuthMiddleware,
-        array &$findings,
+        array &$findings
     ): void {
         foreach ($nodes as $node) {
             if ($node instanceof Node\Stmt\Expression) {
@@ -258,7 +260,7 @@ final class AuthUnprotectedRouteRule extends AbstractRule
         ScanContext $context,
         array $allowedPublic,
         array $extraAuthMiddleware,
-        array &$findings,
+        array &$findings
     ): void {
         $chain = $this->flattenRouteChain($expr);
         if ($chain === null) {
@@ -355,18 +357,19 @@ final class AuthUnprotectedRouteRule extends AbstractRule
 
         $line = $routeDef['line'];
         $findings[] = $this->finding(
-            target: $target,
-            description: sprintf(
+            $target,
+            sprintf(
                 'Route::%s("%s") appears to lack authentication/authorization middleware%s.',
                 strtolower($method),
                 $uri,
                 $chainMiddleware !== [] ? ' (found: ' . implode(', ', array_unique($chainMiddleware)) . ')' : ''
             ),
-            remediation: 'Protect this route with ->middleware("auth") (or auth:sanctum / policy middleware via ->can(...)), verify a cryptographic signature inside the handler for webhooks, or configure allowed_public_routes if intentionally public.',
-            line: $line,
-            snippet: $target->lineAt($line),
-            severity: ($isMutating && $isSensitive) ? Severity::Critical : Severity::High,
-            metadata: [
+            'Protect this route with ->middleware("auth") (or auth:sanctum / policy middleware via ->can(...)), verify a cryptographic signature inside the handler for webhooks, or configure allowed_public_routes if intentionally public.',
+            $line,
+            $target->lineAt($line),
+            ($isMutating && $isSensitive) ? Severity::critical() : Severity::high(),
+            null,
+            [
                 'http_method' => $method,
                 'uri' => $uri,
                 'middleware' => array_values(array_unique($chainMiddleware)),
@@ -825,7 +828,7 @@ final class AuthUnprotectedRouteRule extends AbstractRule
                                 $only = null;
                                 $except = null;
                                 foreach ($args as $idx => $arg) {
-                                    $argName = $arg->name?->toString();
+                                    $argName = $arg->name !== null ? $arg->name->toString() : null;
                                     if ($argName === 'only' || ($argName === null && $idx === 1)) {
                                         $only = $this->extractStringValues($arg->value);
                                     } elseif ($argName === 'except' || ($argName === null && $idx === 2)) {
@@ -901,7 +904,7 @@ final class AuthUnprotectedRouteRule extends AbstractRule
         ScanContext $context,
         array $allowedPublic,
         array $extraAuthMiddleware,
-        array &$findings,
+        array &$findings
     ): void {
         $finder = new NodeFinder();
         foreach ($finder->findInstanceOf($ast, Class_::class) as $class) {
@@ -995,17 +998,18 @@ final class AuthUnprotectedRouteRule extends AbstractRule
                     }
 
                     $findings[] = $this->finding(
-                        target: $target,
-                        description: sprintf(
+                        $target,
+                        sprintf(
                             'Attribute route [%s] "%s" appears to lack authentication/authorization guard or middleware.',
                             implode('|', $r['methods']),
                             $r['uri']
                         ),
-                        remediation: 'Add #[IsGranted(...)], #[Middleware("auth")], or attach authentication middleware to this route/controller.',
-                        line: $r['line'],
-                        snippet: $target->lineAt($r['line']),
-                        severity: ($isMutating && $isSensitive) ? Severity::Critical : Severity::High,
-                        metadata: [
+                        'Add #[IsGranted(...)], #[Middleware("auth")], or attach authentication middleware to this route/controller.',
+                        $r['line'],
+                        $target->lineAt($r['line']),
+                        ($isMutating && $isSensitive) ? Severity::critical() : Severity::high(),
+                        null,
+                        [
                             'uri' => $r['uri'],
                             'methods' => $r['methods'],
                             'middleware' => array_values(array_unique($methodGuards)),

@@ -29,22 +29,22 @@ final class LanguageDetector
 
         // .env files
         if ($lowerBase === '.env' || str_starts_with($lowerBase, '.env.')) {
-            return ['language' => 'env', 'targetType' => TargetType::ConfigFile];
+            return ['language' => 'env', 'targetType' => TargetType::configFile()];
         }
 
         // Source maps
         if (str_ends_with($lowerBase, '.js.map') || str_ends_with($lowerBase, '.css.map')) {
-            return ['language' => 'sourcemap', 'targetType' => TargetType::CompiledAsset];
+            return ['language' => 'sourcemap', 'targetType' => TargetType::compiledAsset()];
         }
 
         // Blade templates
         if (str_ends_with($lowerBase, '.blade.php')) {
-            return ['language' => 'blade', 'targetType' => TargetType::SourceFile];
+            return ['language' => 'blade', 'targetType' => TargetType::sourceFile()];
         }
 
         // Dockerfiles
         if ($lowerBase === 'dockerfile' || str_starts_with($lowerBase, 'dockerfile.') || str_ends_with($lowerBase, '.dockerfile')) {
-            return ['language' => 'dockerfile', 'targetType' => TargetType::ConfigFile];
+            return ['language' => 'dockerfile', 'targetType' => TargetType::configFile()];
         }
 
         // Sensitive standalone files (pem, key, sqlite, php version pins, etc.)
@@ -55,7 +55,7 @@ final class LanguageDetector
             || str_ends_with($lowerBase, '.sqlite')
             || str_ends_with($lowerBase, '.sqlite3')
         ) {
-            return ['language' => 'config', 'targetType' => TargetType::ConfigFile];
+            return ['language' => 'config', 'targetType' => TargetType::configFile()];
         }
 
         $isCompiledDir = false;
@@ -68,29 +68,57 @@ final class LanguageDetector
 
         $ext = strtolower(pathinfo($lowerBase, PATHINFO_EXTENSION));
 
-        return match ($ext) {
-            'php', 'phtml', 'inc' => [
-                'language' => 'php',
-                'targetType' => str_contains($lowerPath, '/config/') ? TargetType::ConfigFile : TargetType::SourceFile,
-            ],
-            'vue' => ['language' => 'vue', 'targetType' => TargetType::SourceFile],
-            'html', 'htm' => [
-                'language' => 'html',
-                'targetType' => $isCompiledDir ? TargetType::CompiledAsset : TargetType::SourceFile,
-            ],
-            'js', 'mjs', 'cjs', 'jsx' => [
-                'language' => 'javascript',
-                'targetType' => ($isCompiledDir || str_ends_with($lowerBase, '.min.js'))
-                    ? TargetType::CompiledAsset
-                    : TargetType::SourceFile,
-            ],
-            'ts', 'tsx' => ['language' => 'typescript', 'targetType' => TargetType::SourceFile],
-            'sql' => ['language' => 'sql', 'targetType' => TargetType::SourceFile],
-            'json' => ['language' => 'json', 'targetType' => TargetType::ConfigFile],
-            'yaml', 'yml' => ['language' => 'yaml', 'targetType' => TargetType::ConfigFile],
-            'ini' => ['language' => 'ini', 'targetType' => TargetType::ConfigFile],
-            'conf' => ['language' => 'conf', 'targetType' => TargetType::ConfigFile],
-            default => null,
-        };
+        switch ($ext) {
+            case 'php':
+            case 'phtml':
+            case 'inc':
+            case 'php5':
+            case 'php7':
+            case 'php4':
+            case 'php3':
+            case 'phps':
+                return [
+                    'language' => 'php',
+                    'targetType' => str_contains($lowerPath, '/config/') ? TargetType::configFile() : TargetType::sourceFile(),
+                ];
+            case 'vue':
+                return ['language' => 'vue', 'targetType' => TargetType::sourceFile()];
+            case 'html':
+            case 'htm':
+            case 'index':
+            case 'shtml':
+            case 'xhtml':
+            case 'tpl':
+                return [
+                    'language' => 'html',
+                    'targetType' => $isCompiledDir ? TargetType::compiledAsset() : TargetType::sourceFile(),
+                ];
+            case 'js':
+            case 'mjs':
+            case 'cjs':
+            case 'jsx':
+                return [
+                    'language' => 'javascript',
+                    'targetType' => ($isCompiledDir || str_ends_with($lowerBase, '.min.js'))
+                        ? TargetType::compiledAsset()
+                        : TargetType::sourceFile(),
+                ];
+            case 'ts':
+            case 'tsx':
+                return ['language' => 'typescript', 'targetType' => TargetType::sourceFile()];
+            case 'sql':
+                return ['language' => 'sql', 'targetType' => TargetType::sourceFile()];
+            case 'json':
+                return ['language' => 'json', 'targetType' => TargetType::configFile()];
+            case 'yaml':
+            case 'yml':
+                return ['language' => 'yaml', 'targetType' => TargetType::configFile()];
+            case 'ini':
+                return ['language' => 'ini', 'targetType' => TargetType::configFile()];
+            case 'conf':
+                return ['language' => 'conf', 'targetType' => TargetType::configFile()];
+            default:
+                return null;
+        }
     }
 }

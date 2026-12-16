@@ -55,7 +55,7 @@ final class ConfigAndIgnoreTest extends TestCase
             static fn ($f): bool => $f->ruleId === 'PHP_OPEN_REDIRECT'
         ));
         $this->assertNotEmpty($openRedirects);
-        $this->assertSame(Severity::Critical, $openRedirects[0]->severity);
+        $this->assertSame(Severity::critical(), $openRedirects[0]->severity);
 
         foreach ($result->findings as $finding) {
             if ($finding->ruleId === 'CONFIG_DEBUG_ENABLED') {
@@ -79,7 +79,7 @@ final class ConfigAndIgnoreTest extends TestCase
 
             (new BaselineManager())->save($tmpBaseline, $firstRun->findings);
 
-            $config2 = new Config(baseline: $tmpBaseline);
+            $config2 = new Config(null, null, ["."], true, 2097152, ["vendor/**", "node_modules/**", ".git/**", "tests/**", "test/**", "storage/framework/**", "storage/logs/**", "bootstrap/cache/**", ".phpunit.cache/**"], ["forms-db" => true, "auth-access" => true, "secrets-config" => true, "php-laravel" => true, "vue-frontend" => true, "live-http" => true, "custom" => true], [], [], [], $tmpBaseline);
             $secondRun = (new ScannerEngine($registry))->scan($collected['targets'], $config2, $collected['rootDir']);
 
             $this->assertCount(0, $secondRun->findings, 'Baseline should suppress all previously recorded findings.');
@@ -143,10 +143,10 @@ final class ConfigAndIgnoreTest extends TestCase
         ]);
 
         $targets = [
-            new ScanTarget('a.php', 'a.php', TargetType::SourceFile, 'php', "<?php \$BYPASS_AUTH = true;\n"),
-            new ScanTarget('b.html', 'b.html', TargetType::SourceFile, 'html', '<form><input type="hidden" name="custom_exec" value="1"></form>'),
-            new ScanTarget('.env', '.env', TargetType::ConfigFile, 'env', "PARTNER_WEBHOOK_KEY=short_key\n"),
-            new ScanTarget('https://example.test/', 'https://example.test/', TargetType::LivePage, 'html', '<html></html>', [
+            new ScanTarget('a.php', 'a.php', TargetType::sourceFile(), 'php', "<?php \$BYPASS_AUTH = true;\n"),
+            new ScanTarget('b.html', 'b.html', TargetType::sourceFile(), 'html', '<form><input type="hidden" name="custom_exec" value="1"></form>'),
+            new ScanTarget('.env', '.env', TargetType::configFile(), 'env', "PARTNER_WEBHOOK_KEY=short_key\n"),
+            new ScanTarget('https://example.test/', 'https://example.test/', TargetType::livePage(), 'html', '<html></html>', [
                 'url' => 'https://example.test/',
                 'headers' => ['content-type' => 'text/html'],
                 'probe_kind' => 'page',
@@ -174,11 +174,11 @@ final class ConfigAndIgnoreTest extends TestCase
 
             $loader = new ConfigLoader();
             $jsonCfg = $loader->load($tmpJson);
-            $this->assertSame(Severity::Medium, $jsonCfg->failOn);
+            $this->assertSame(Severity::medium(), $jsonCfg->failOn);
             $this->assertSame(['VUE_V_HTML_XSS'], $jsonCfg->ignoreRules);
 
             $phpCfg = $loader->load($tmpPhp);
-            $this->assertSame(Severity::Critical, $phpCfg->failOn);
+            $this->assertSame(Severity::critical(), $phpCfg->failOn);
             $this->assertFalse($phpCfg->includeCompiled);
         } finally {
             @unlink($tmpJson);

@@ -13,9 +13,11 @@ use SentinelAudit\Core\ScanResult;
  */
 final class SarifReporter implements ReporterInterface
 {
-    public function __construct(
-        private readonly RuleRegistry $registry,
-    ) {
+    private RuleRegistry $registry;
+
+    public function __construct(RuleRegistry $registry)
+    {
+        $this->registry = $registry;
     }
 
     public function render(ScanResult $result): string
@@ -105,7 +107,7 @@ final class SarifReporter implements ReporterInterface
                     'tool' => [
                         'driver' => [
                             'name' => 'Sentinel Audit',
-                            'version' => '1.2.0',
+                            'version' => '1.2.1',
                             'informationUri' => 'https://github.com/Kingmallin/sentinel-audit',
                             'rules' => $ruleDefs,
                         ],

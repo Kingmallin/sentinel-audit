@@ -29,7 +29,8 @@ final class LaravelRuntimeTest extends TestCase
         };
 
         $mockRouter = new class([$mockRoute1, $mockRoute2]) {
-            public function __construct(private array $routes) {}
+            private array $routes;
+            public function __construct(array $routes) { $this->routes = $routes; }
             public function getRoutes(): array { return $this->routes; }
         };
 
@@ -48,14 +49,26 @@ final class LaravelRuntimeTest extends TestCase
                 'database.connections.mysql.password' => '1234',
             ];
 
-            public function get(string $key, mixed $default = null): mixed
+            /**
+             * @param mixed $default
+             * @return mixed
+             */
+            public function get(string $key, $default = null)
             {
                 return $this->values[$key] ?? $default;
             }
         };
 
         $mockApp = new class($mockRouter, $mockConfig) {
-            public function __construct(private object $router, private object $config) {}
+            private object $router;
+            private object $config;
+
+            public function __construct(object $router, object $config)
+            {
+                $this->router = $router;
+                $this->config = $config;
+            }
+
             public function make(string $abstract): object
             {
                 return $abstract === 'router' ? $this->router : $this->config;

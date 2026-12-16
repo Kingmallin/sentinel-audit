@@ -49,7 +49,7 @@ final class PhpRuntimeCveRule extends AbstractRule
      *   id: string,
      *   name: string,
      *   cves: list<string>,
-     *   severity: Severity,
+     *   severity: string,
      *   summary: string,
      *   fixed: array<string, string>
      * }>
@@ -68,7 +68,7 @@ final class PhpRuntimeCveRule extends AbstractRule
                 'CVE-2026-129496',
                 'CVE-2026-129538',
             ],
-            'severity' => Severity::Critical,
+            'severity' => Severity::CRITICAL,
             'summary' => 'File-session partial overwrite RCE (phpAfterShell), PHP-FPM FastCGI request smuggling, magic-method & shutdown UAF RCE, and php-cgi OOB R/W (CVSS 9.2).',
             'fixed' => [
                 '8.2' => '8.2.36',
@@ -82,7 +82,7 @@ final class PhpRuntimeCveRule extends AbstractRule
             'id' => 'oct-2026-php2shell',
             'name' => 'October 2026 Emergency RCE Release (PHP2Shell — CISA KEV)',
             'cves' => ['CVE-2026-109618', 'CVE-2026-109619'],
-            'severity' => Severity::Critical,
+            'severity' => Severity::CRITICAL,
             'summary' => 'Actively exploited unauthenticated RCE via OOM longjmp() memory corruption and stale internal request state UAF (CVSS 9.2).',
             'fixed' => [
                 '8.2' => '8.2.35',
@@ -95,7 +95,7 @@ final class PhpRuntimeCveRule extends AbstractRule
             'id' => 'sep-2026-wave',
             'name' => 'September 2026 PHP Security Release',
             'cves' => ['CVE-2025-14181', 'CVE-2026-91765', 'CVE-2026-91766', 'CVE-2026-91767', 'CVE-2026-91768', 'CVE-2026-91769'],
-            'severity' => Severity::High,
+            'severity' => Severity::HIGH,
             'summary' => 'HTTP redirect credential leak, TLS name verification bypass, FPM IPv6 ACL bypass, and SOAP crashes.',
             'fixed' => [
                 '8.2' => '8.2.34',
@@ -108,7 +108,7 @@ final class PhpRuntimeCveRule extends AbstractRule
             'id' => 'jun-2024-cgi-rce',
             'name' => 'PHP-CGI Argument Injection RCE (Windows)',
             'cves' => ['CVE-2024-4577'],
-            'severity' => Severity::Critical,
+            'severity' => Severity::CRITICAL,
             'summary' => 'Unauthenticated PHP-CGI argument injection leading to RCE on Windows locales.',
             'fixed' => [
                 '8.1' => '8.1.29',
@@ -135,12 +135,12 @@ final class PhpRuntimeCveRule extends AbstractRule
 
     public function category(): Category
     {
-        return Category::SecretsConfig;
+        return Category::secretsConfig();
     }
 
     public function defaultSeverity(): Severity
     {
-        return Severity::Critical;
+        return Severity::critical();
     }
 
     public function cwe(): ?string
@@ -232,12 +232,12 @@ final class PhpRuntimeCveRule extends AbstractRule
         $versionFindings = [];
         if ($version !== '') {
             $versionFindings = $this->evaluatePhpVersion(
-                version: $version,
-                sourceLabel: sprintf('Active PHP runtime (%s)', $sapi !== '' ? $sapi : 'php'),
-                target: $target,
-                line: null,
-                snippet: sprintf('PHP %s (%s)', $version, $sapi !== '' ? $sapi : 'cli'),
-                minVersions: $minVersions,
+                $version,
+                sprintf('Active PHP runtime (%s)', $sapi !== '' ? $sapi : 'php'),
+                $target,
+                null,
+                sprintf('PHP %s (%s)', $version, $sapi !== '' ? $sapi : 'cli'),
+                $minVersions,
             );
             $findings = array_merge($findings, $versionFindings);
         }
@@ -247,24 +247,28 @@ final class PhpRuntimeCveRule extends AbstractRule
         // Flag cgi.fix_pathinfo=1 on CGI SAPIs (CVE-2026-129538)
         if (str_contains($sapi, 'cgi') && $this->isIniTruthy((string) ($ini['cgi.fix_pathinfo'] ?? ''))) {
             $findings[] = $this->finding(
-                target: $target,
-                description: 'Active PHP-CGI runtime has cgi.fix_pathinfo=1 enabled, exposing CVE-2026-129538 (php-cgi out-of-bounds read/write) and pathinfo script-execution flaws.',
-                remediation: 'Set `cgi.fix_pathinfo = 0` in php.ini and upgrade PHP to >= 8.2.36 / 8.3.37 / 8.4.28 / 8.5.13.',
-                snippet: 'cgi.fix_pathinfo=1 (SAPI: ' . $sapi . ')',
-                severity: Severity::High,
-                metadata: ['cves' => ['CVE-2026-129538']],
+                $target,
+                'Active PHP-CGI runtime has cgi.fix_pathinfo=1 enabled, exposing CVE-2026-129538 (php-cgi out-of-bounds read/write) and pathinfo script-execution flaws.',
+                'Set `cgi.fix_pathinfo = 0` in php.ini and upgrade PHP to >= 8.2.36 / 8.3.37 / 8.4.28 / 8.5.13.',
+                null,
+                'cgi.fix_pathinfo=1 (SAPI: ' . $sapi . ')',
+                Severity::high(),
+                null,
+                ['cves' => ['CVE-2026-129538']],
             );
         }
 
         // Only flag session.upload_progress.enabled on an unpatched runtime (where it acts as an active CVE-2026-109619/115560 trigger)
         if ($isUnpatched && $this->isIniTruthy((string) ($ini['session.upload_progress.enabled'] ?? ''))) {
             $findings[] = $this->finding(
-                target: $target,
-                description: sprintf('Unpatched PHP %s has session.upload_progress.enabled=On, leaving an active attack vector for CVE-2026-109619 (PHP2Shell) and CVE-2026-115560.', $version),
-                remediation: 'Upgrade PHP immediately and set `session.upload_progress.enabled = 0` in php.ini as defense-in-depth.',
-                snippet: 'session.upload_progress.enabled=1',
-                severity: Severity::High,
-                metadata: ['cves' => ['CVE-2026-109619', 'CVE-2026-115560']],
+                $target,
+                sprintf('Unpatched PHP %s has session.upload_progress.enabled=On, leaving an active attack vector for CVE-2026-109619 (PHP2Shell) and CVE-2026-115560.', $version),
+                'Upgrade PHP immediately and set `session.upload_progress.enabled = 0` in php.ini as defense-in-depth.',
+                null,
+                'session.upload_progress.enabled=1',
+                Severity::high(),
+                null,
+                ['cves' => ['CVE-2026-109619', 'CVE-2026-115560']],
             );
         }
 
@@ -296,12 +300,12 @@ final class PhpRuntimeCveRule extends AbstractRule
                     }
                     $checked[$ver] = true;
                     $findings = array_merge($findings, $this->evaluatePhpVersion(
-                        version: $ver,
-                        sourceLabel: sprintf('Live HTTP %s header', $hdrName),
-                        target: $target,
-                        line: null,
-                        snippet: sprintf('%s: %s', $hdrName, $valStr),
-                        minVersions: $minVersions,
+                        $ver,
+                        sprintf('Live HTTP %s header', $hdrName),
+                        $target,
+                        null,
+                        sprintf('%s: %s', $hdrName, $valStr),
+                        $minVersions,
                     ));
                 }
             }
@@ -331,12 +335,12 @@ final class PhpRuntimeCveRule extends AbstractRule
                 continue;
             }
             $findings = array_merge($findings, $this->evaluatePhpVersion(
-                version: $ver,
-                sourceLabel: sprintf('Dockerfile base image "%s"', $image),
-                target: $target,
-                line: $idx + 1,
-                snippet: $trimmed,
-                minVersions: $minVersions,
+                $ver,
+                sprintf('Dockerfile base image "%s"', $image),
+                $target,
+                $idx + 1,
+                $trimmed,
+                $minVersions,
             ));
         }
 
@@ -361,12 +365,12 @@ final class PhpRuntimeCveRule extends AbstractRule
                 $ver = $this->extractPhpVersionFromDockerImage($m[1]);
                 if ($ver !== null) {
                     $findings = array_merge($findings, $this->evaluatePhpVersion(
-                        version: $ver,
-                        sourceLabel: sprintf('Container image "%s"', $m[1]),
-                        target: $target,
-                        line: $idx + 1,
-                        snippet: $trimmed,
-                        minVersions: $minVersions,
+                        $ver,
+                        sprintf('Container image "%s"', $m[1]),
+                        $target,
+                        $idx + 1,
+                        $trimmed,
+                        $minVersions,
                     ));
                 }
                 continue;
@@ -375,12 +379,12 @@ final class PhpRuntimeCveRule extends AbstractRule
             // GitHub Actions / CI php-version: '8.3.20' or EOL '8.1'
             if (preg_match('/^\s*php-version\s*:\s*[\'"]?(\d+\.\d+(?:\.\d+)?)[\'"]?/i', $lineText, $m) === 1) {
                 $findings = array_merge($findings, $this->evaluatePhpVersion(
-                    version: $m[1],
-                    sourceLabel: 'CI workflow php-version',
-                    target: $target,
-                    line: $idx + 1,
-                    snippet: $trimmed,
-                    minVersions: $minVersions,
+                    $m[1],
+                    'CI workflow php-version',
+                    $target,
+                    $idx + 1,
+                    $trimmed,
+                    $minVersions,
                 ));
             }
         }
@@ -406,12 +410,12 @@ final class PhpRuntimeCveRule extends AbstractRule
         if (is_string($platformPhp) && preg_match('/^(\d+\.\d+(?:\.\d+)?)/', trim($platformPhp), $m) === 1) {
             $line = $this->findLineContaining($target, $platformPhp);
             $findings = array_merge($findings, $this->evaluatePhpVersion(
-                version: $m[1],
-                sourceLabel: 'composer.json config.platform.php',
-                target: $target,
-                line: $line,
-                snippet: $line !== null ? $target->lineAt($line) : '"php": "' . $platformPhp . '"',
-                minVersions: $minVersions,
+                $m[1],
+                'composer.json config.platform.php',
+                $target,
+                $line,
+                $line !== null ? $target->lineAt($line) : '"php": "' . $platformPhp . '"',
+                $minVersions,
             ));
         }
 
@@ -424,24 +428,24 @@ final class PhpRuntimeCveRule extends AbstractRule
             // Exact pin: "8.3.20" or "=8.3.20"
             if (preg_match('/^=?(\d+\.\d+\.\d+)$/', $constraint, $exact) === 1) {
                 $findings = array_merge($findings, $this->evaluatePhpVersion(
-                    version: $exact[1],
-                    sourceLabel: 'composer.json require.php exact pin',
-                    target: $target,
-                    line: $line,
-                    snippet: $line !== null ? $target->lineAt($line) : '"php": "' . $constraint . '"',
-                    minVersions: $minVersions,
+                    $exact[1],
+                    'composer.json require.php exact pin',
+                    $target,
+                    $line,
+                    $line !== null ? $target->lineAt($line) : '"php": "' . $constraint . '"',
+                    $minVersions,
                 ));
             } elseif (
                 // EOL constraint whose minimum is < 8.2 (e.g. ^7.4, ^8.0, ^8.1, ~8.1.0, 7.4.*, 8.1.*)
                 preg_match('/^(?:[\^~]|>=?)?((?:5|7)\.\d+|8\.[01])(?:\.\d+|\.\*)?$/', $constraint, $eol) === 1
             ) {
                 $findings = array_merge($findings, $this->evaluatePhpVersion(
-                    version: $eol[1],
-                    sourceLabel: sprintf('composer.json require.php ("%s")', $constraint),
-                    target: $target,
-                    line: $line,
-                    snippet: $line !== null ? $target->lineAt($line) : '"php": "' . $constraint . '"',
-                    minVersions: $minVersions,
+                    $eol[1],
+                    sprintf('composer.json require.php ("%s")', $constraint),
+                    $target,
+                    $line,
+                    $line !== null ? $target->lineAt($line) : '"php": "' . $constraint . '"',
+                    $minVersions,
                 ));
             }
         }
@@ -464,21 +468,21 @@ final class PhpRuntimeCveRule extends AbstractRule
             }
             if ($base === '.php-version' && preg_match('/^(\d+\.\d+(?:\.\d+)?)/', $trimmed, $m) === 1) {
                 $findings = array_merge($findings, $this->evaluatePhpVersion(
-                    version: $m[1],
-                    sourceLabel: '.php-version',
-                    target: $target,
-                    line: $idx + 1,
-                    snippet: $trimmed,
-                    minVersions: $minVersions,
+                    $m[1],
+                    '.php-version',
+                    $target,
+                    $idx + 1,
+                    $trimmed,
+                    $minVersions,
                 ));
             } elseif ($base === '.tool-versions' && preg_match('/^php\s+(\d+\.\d+(?:\.\d+)?)/i', $trimmed, $m) === 1) {
                 $findings = array_merge($findings, $this->evaluatePhpVersion(
-                    version: $m[1],
-                    sourceLabel: '.tool-versions',
-                    target: $target,
-                    line: $idx + 1,
-                    snippet: $trimmed,
-                    minVersions: $minVersions,
+                    $m[1],
+                    '.tool-versions',
+                    $target,
+                    $idx + 1,
+                    $trimmed,
+                    $minVersions,
                 ));
             }
         }
@@ -502,13 +506,14 @@ final class PhpRuntimeCveRule extends AbstractRule
 
             if (preg_match('/\bfastcgi_keep_conn\s+on\b/i', $trimmed) === 1) {
                 $findings[] = $this->finding(
-                    target: $target,
-                    description: 'Nginx directive `fastcgi_keep_conn on;` keeps persistent PHP-FPM connections open, which is the primary prerequisite for CVE-2026-129289 (PHP-FPM FastCGI request smuggling, CVSS 9.2) on unpatched PHP (< 8.2.36 / 8.3.37 / 8.4.28 / 8.5.13).',
-                    remediation: 'Set `fastcgi_keep_conn off;` in Nginx and upgrade PHP-FPM to >= 8.2.36 / 8.3.37 / 8.4.28 / 8.5.13 (or 8.6.0+).',
-                    line: $idx + 1,
-                    snippet: $trimmed,
-                    severity: Severity::High,
-                    metadata: ['cves' => ['CVE-2026-129289']],
+                    $target,
+                    'Nginx directive `fastcgi_keep_conn on;` keeps persistent PHP-FPM connections open, which is the primary prerequisite for CVE-2026-129289 (PHP-FPM FastCGI request smuggling, CVSS 9.2) on unpatched PHP (< 8.2.36 / 8.3.37 / 8.4.28 / 8.5.13).',
+                    'Set `fastcgi_keep_conn off;` in Nginx and upgrade PHP-FPM to >= 8.2.36 / 8.3.37 / 8.4.28 / 8.5.13 (or 8.6.0+).',
+                    $idx + 1,
+                    $trimmed,
+                    Severity::high(),
+                    null,
+                    ['cves' => ['CVE-2026-129289']],
                 );
             }
         }
@@ -532,25 +537,27 @@ final class PhpRuntimeCveRule extends AbstractRule
 
             if (preg_match('/^cgi\.fix_pathinfo\s*=\s*(1|on|true)\b/i', $trimmed) === 1) {
                 $findings[] = $this->finding(
-                    target: $target,
-                    description: 'PHP INI explicitly enables `cgi.fix_pathinfo=1`, exposing CVE-2026-129538 (php-cgi out-of-bounds read/write) and pathinfo script-execution vulnerabilities.',
-                    remediation: 'Set `cgi.fix_pathinfo = 0` and ensure PHP is upgraded to >= 8.2.36 / 8.3.37 / 8.4.28 / 8.5.13.',
-                    line: $idx + 1,
-                    snippet: $trimmed,
-                    severity: Severity::High,
-                    metadata: ['cves' => ['CVE-2026-129538']],
+                    $target,
+                    'PHP INI explicitly enables `cgi.fix_pathinfo=1`, exposing CVE-2026-129538 (php-cgi out-of-bounds read/write) and pathinfo script-execution vulnerabilities.',
+                    'Set `cgi.fix_pathinfo = 0` and ensure PHP is upgraded to >= 8.2.36 / 8.3.37 / 8.4.28 / 8.5.13.',
+                    $idx + 1,
+                    $trimmed,
+                    Severity::high(),
+                    null,
+                    ['cves' => ['CVE-2026-129538']],
                 );
             }
 
             if (preg_match('/^session\.upload_progress\.enabled\s*=\s*(1|on|true)\b/i', $trimmed) === 1) {
                 $findings[] = $this->finding(
-                    target: $target,
-                    description: 'PHP INI explicitly enables `session.upload_progress.enabled=On`, which expands the attack surface for CVE-2026-109619 (PHP2Shell) and CVE-2026-115560 (session serializer mismatch).',
-                    remediation: 'Set `session.upload_progress.enabled = 0` unless upload progress tracking is strictly required, and upgrade PHP to >= 8.2.36 / 8.3.37 / 8.4.28 / 8.5.13.',
-                    line: $idx + 1,
-                    snippet: $trimmed,
-                    severity: Severity::Medium,
-                    metadata: ['cves' => ['CVE-2026-109619', 'CVE-2026-115560']],
+                    $target,
+                    'PHP INI explicitly enables `session.upload_progress.enabled=On`, which expands the attack surface for CVE-2026-109619 (PHP2Shell) and CVE-2026-115560 (session serializer mismatch).',
+                    'Set `session.upload_progress.enabled = 0` unless upload progress tracking is strictly required, and upgrade PHP to >= 8.2.36 / 8.3.37 / 8.4.28 / 8.5.13.',
+                    $idx + 1,
+                    $trimmed,
+                    Severity::medium(),
+                    null,
+                    ['cves' => ['CVE-2026-109619', 'CVE-2026-115560']],
                 );
             }
         }
@@ -626,13 +633,14 @@ final class PhpRuntimeCveRule extends AbstractRule
 
             if ($partialReadLine !== null && !$drainsStream) {
                 $findings[] = $this->finding(
-                    target: $target,
-                    description: 'Code opens `php://input` with fopen() and performs a partial read (fread/fgets) without draining to EOF — the application trigger for CVE-2026-129289 (PHP-FPM FastCGI request smuggling on PHP < 8.2.36 / 8.3.37 / 8.4.28 / 8.5.13 with persistent FastCGI connections).',
-                    remediation: 'Read the full request body (`file_get_contents("php://input")` or drain with `while (!feof($h)) { fread($h, 8192); }`), disable `fastcgi_keep_conn`, and upgrade PHP to >= 8.2.36 / 8.3.37 / 8.4.28 / 8.5.13.',
-                    line: $partialReadLine,
-                    snippet: $target->lineAt($partialReadLine),
-                    severity: Severity::High,
-                    metadata: ['cves' => ['CVE-2026-129289']],
+                    $target,
+                    'Code opens `php://input` with fopen() and performs a partial read (fread/fgets) without draining to EOF — the application trigger for CVE-2026-129289 (PHP-FPM FastCGI request smuggling on PHP < 8.2.36 / 8.3.37 / 8.4.28 / 8.5.13 with persistent FastCGI connections).',
+                    'Read the full request body (`file_get_contents("php://input")` or drain with `while (!feof($h)) { fread($h, 8192); }`), disable `fastcgi_keep_conn`, and upgrade PHP to >= 8.2.36 / 8.3.37 / 8.4.28 / 8.5.13.',
+                    $partialReadLine,
+                    $target->lineAt($partialReadLine),
+                    Severity::high(),
+                    null,
+                    ['cves' => ['CVE-2026-129289']],
                 );
             }
         }
@@ -653,7 +661,7 @@ final class PhpRuntimeCveRule extends AbstractRule
         ScanTarget $target,
         ?int $line,
         ?string $snippet,
-        array $minVersions,
+        array $minVersions
     ): array {
         if (preg_match('/^(\d+)\.(\d+)(?:\.(\d+))?/', trim($version), $m) !== 1) {
             return [];
@@ -670,17 +678,18 @@ final class PhpRuntimeCveRule extends AbstractRule
             $cves = ['CVE-2026-109618', 'CVE-2026-109619', 'CVE-2026-126714', 'CVE-2026-129289', 'CVE-2024-4577'];
 
             return [$this->finding(
-                target: $target,
-                description: sprintf(
-                    '%s uses End-of-Life PHP %s, which no longer receives upstream security fixes and is vulnerable to critical RCE flaws including PHP2Shell (CVE-2026-109618, CVE-2026-109619), phpAfterShell (CVE-2026-126714), PHP-FPM request smuggling (CVE-2026-129289), and CVE-2024-4577.',
+                $target,
+                sprintf(
+                    '%s uses End-of-Life PHP %s and needs upgrading to PHP 8.2+. Unsupported branches no longer receive upstream security fixes and are vulnerable to critical RCE flaws including PHP2Shell (CVE-2026-109618, CVE-2026-109619), phpAfterShell (CVE-2026-126714), PHP-FPM request smuggling (CVE-2026-129289), and CVE-2024-4577.',
                     $sourceLabel,
                     $version
                 ),
-                remediation: 'Upgrade to a supported, patched PHP release: >= 8.2.36, >= 8.3.37, >= 8.4.28, >= 8.5.13, or >= 8.6.0.',
-                line: $line,
-                snippet: $snippet,
-                severity: Severity::Critical,
-                metadata: [
+                'Upgrade PHP to at least PHP 8.2 (>= 8.2.36, >= 8.3.37, >= 8.4.28, >= 8.5.13, or >= 8.6.0).',
+                $line,
+                $snippet,
+                Severity::critical(),
+                null,
+                [
                     'php_version' => $version,
                     'branch' => $branch,
                     'cves' => $cves,
@@ -695,15 +704,15 @@ final class PhpRuntimeCveRule extends AbstractRule
 
         $matchedCves = [];
         $matchedWaves = [];
-        $highestSeverity = Severity::High;
+        $highestSeverity = Severity::high();
 
         foreach (self::ADVISORY_WAVES as $wave) {
             $fixedInBranch = $wave['fixed'][$branch] ?? null;
             if ($fixedInBranch !== null && version_compare($fullVersion, $fixedInBranch, '<')) {
                 $matchedWaves[] = $wave['name'];
                 $matchedCves = array_merge($matchedCves, $wave['cves']);
-                if ($wave['severity'] === Severity::Critical) {
-                    $highestSeverity = Severity::Critical;
+                if ($wave['severity'] === Severity::CRITICAL) {
+                    $highestSeverity = Severity::critical();
                 }
             }
         }
@@ -735,13 +744,14 @@ final class PhpRuntimeCveRule extends AbstractRule
             );
 
         return [$this->finding(
-            target: $target,
-            description: $detail,
-            remediation: sprintf('Upgrade PHP %s to >= %s (and restart PHP-FPM / web server workers so patched binaries load).', $branch, $targetVersion),
-            line: $line,
-            snippet: $snippet,
-            severity: $matchedCves !== [] ? $highestSeverity : Severity::High,
-            metadata: [
+            $target,
+            $detail,
+            sprintf('Upgrade PHP %s to >= %s (and restart PHP-FPM / web server workers so patched binaries load).', $branch, $targetVersion),
+            $line,
+            $snippet,
+            $matchedCves !== [] ? $highestSeverity : Severity::high(),
+            null,
+            [
                 'php_version' => $fullVersion,
                 'branch' => $branch,
                 'min_safe_version' => $targetVersion,

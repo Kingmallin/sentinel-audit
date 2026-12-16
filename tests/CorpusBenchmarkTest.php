@@ -167,7 +167,21 @@ final class CorpusBenchmarkTest extends TestCase
             }
             $this->assertTrue($ready, 'Local PHP server did not become ready.');
 
-            $config = new Config(live: array_replace([
+            $config = new Config(null,
+                                 null,
+                                 ["."],
+                                 true,
+                                 2097152,
+                                 ["vendor/**", "node_modules/**", ".git/**", "tests/**", "test/**", "storage/framework/**", "storage/logs/**", "bootstrap/cache/**", ".phpunit.cache/**"],
+                                 ["forms-db" => true, "auth-access" => true, "secrets-config" => true, "php-laravel" => true, "vue-frontend" => true, "live-http" => true, "custom" => true],
+                                 [],
+                                 [],
+                                 [],
+                                 null,
+                                 true,
+                                 [],
+                                 [],
+                                 array_replace([
                 'max_pages' => 10,
                 'max_depth' => 1,
                 'timeout' => 5,

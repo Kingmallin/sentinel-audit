@@ -54,12 +54,12 @@ final class LaravelSecurityLogicRule extends AbstractRule
 
     public function category(): Category
     {
-        return Category::AuthAccess;
+        return Category::authAccess();
     }
 
     public function defaultSeverity(): Severity
     {
-        return Severity::High;
+        return Severity::high();
     }
 
     public function cwe(): ?string
@@ -106,15 +106,15 @@ final class LaravelSecurityLogicRule extends AbstractRule
             if ($strippedSecurity !== []) {
                 $line = $call->name->getStartLine();
                 $findings[] = $this->finding(
-                    target: $target,
-                    description: sprintf(
+                    $target,
+                    sprintf(
                         '->withoutMiddleware() disables security middleware (%s), potentially exposing this route without authentication, CSRF protection, or rate limiting (CWE-306).',
                         implode(', ', $strippedSecurity)
                     ),
-                    remediation: 'Keep authentication, CSRF, and throttle middleware active; move intentionally public routes into a separate explicitly audited group.',
-                    line: $line,
-                    snippet: $target->lineAt($line),
-                    severity: Severity::Critical,
+                    'Keep authentication, CSRF, and throttle middleware active; move intentionally public routes into a separate explicitly audited group.',
+                    $line,
+                    $target->lineAt($line),
+                    Severity::critical(),
                 );
             }
         }
@@ -138,12 +138,12 @@ final class LaravelSecurityLogicRule extends AbstractRule
                         if ($this->broadcastCallbackOnlyChecksLoggedIn($callback, $target)) {
                             $line = $call->getStartLine();
                             $findings[] = $this->finding(
-                                target: $target,
-                                description: sprintf('Broadcast channel "%s" authorizes any logged-in user without verifying ownership of the channel parameter (CWE-639 / CWE-862).', $channelName),
-                                remediation: 'Verify the authenticated $user owns or belongs to the channel parameter (e.g. `return (int) $user->id === (int) $id;` or check tenant membership).',
-                                line: $line,
-                                snippet: $target->lineAt($line),
-                                severity: Severity::High,
+                                $target,
+                                sprintf('Broadcast channel "%s" authorizes any logged-in user without verifying ownership of the channel parameter (CWE-639 / CWE-862).', $channelName),
+                                'Verify the authenticated $user owns or belongs to the channel parameter (e.g. `return (int) $user->id === (int) $id;` or check tenant membership).',
+                                $line,
+                                $target->lineAt($line),
+                                Severity::high(),
                             );
                         }
                     }
@@ -168,12 +168,12 @@ final class LaravelSecurityLogicRule extends AbstractRule
                         if (preg_match('/\$request->user\s*\(|auth\s*\(\s*\)|Auth::(?:user|id)\s*\(|\$user\b|\$tenant\b|\$_SESSION\b/i', $closureText) === 1) {
                             $line = $call->getStartLine();
                             $findings[] = $this->finding(
-                                target: $target,
-                                description: sprintf('Cache::%s("%s", ...) caches user- or tenant-specific data under a fixed global key, leaking one user\'s private data to all other users (CWE-524).', $call->name->toString(), $args[0]->value->value),
-                                remediation: 'Include the authenticated user or tenant ID in the cache key (e.g. `sprintf("dashboard:%d", $request->user()->id)`).',
-                                line: $line,
-                                snippet: $target->lineAt($line),
-                                severity: Severity::High,
+                                $target,
+                                sprintf('Cache::%s("%s", ...) caches user- or tenant-specific data under a fixed global key, leaking one user\'s private data to all other users (CWE-524).', $call->name->toString(), $args[0]->value->value),
+                                'Include the authenticated user or tenant ID in the cache key (e.g. `sprintf("dashboard:%d", $request->user()->id)`).',
+                                $line,
+                                $target->lineAt($line),
+                                Severity::high(),
                             );
                         }
                     }
@@ -209,12 +209,12 @@ final class LaravelSecurityLogicRule extends AbstractRule
                     if (!isset($flaggedHostLines[$ln])) {
                         $flaggedHostLines[$ln] = true;
                         $findings[] = $this->finding(
-                            target: $target,
-                            description: 'Security-sensitive link (password reset/invite/verification) is built using the client-influenced HTTP Host header (Host Header Poisoning, CWE-640).',
-                            remediation: 'Build reset and verification URLs from trusted server configuration (`config("app.url")` or `URL::signedRoute(...)` with trusted hosts configured).',
-                            line: $ln,
-                            snippet: $target->lineAt($ln),
-                            severity: Severity::High,
+                            $target,
+                            'Security-sensitive link (password reset/invite/verification) is built using the client-influenced HTTP Host header (Host Header Poisoning, CWE-640).',
+                            'Build reset and verification URLs from trusted server configuration (`config("app.url")` or `URL::signedRoute(...)` with trusted hosts configured).',
+                            $ln,
+                            $target->lineAt($ln),
+                            Severity::high(),
                         );
                     }
                 }
@@ -228,12 +228,12 @@ final class LaravelSecurityLogicRule extends AbstractRule
                     if (!isset($flaggedHostLines[$ln])) {
                         $flaggedHostLines[$ln] = true;
                         $findings[] = $this->finding(
-                            target: $target,
-                            description: 'Security-sensitive link (password reset/invite/verification) is built using $_SERVER["HTTP_HOST"] (Host Header Poisoning, CWE-640).',
-                            remediation: 'Build reset and verification URLs from trusted server configuration (`config("app.url")`).',
-                            line: $ln,
-                            snippet: $target->lineAt($ln),
-                            severity: Severity::High,
+                            $target,
+                            'Security-sensitive link (password reset/invite/verification) is built using $_SERVER["HTTP_HOST"] (Host Header Poisoning, CWE-640).',
+                            'Build reset and verification URLs from trusted server configuration (`config("app.url")`).',
+                            $ln,
+                            $target->lineAt($ln),
+                            Severity::high(),
                         );
                     }
                 }
@@ -265,12 +265,12 @@ final class LaravelSecurityLogicRule extends AbstractRule
                                 }
                             }
                             $findings[] = $this->finding(
-                                target: $target,
-                                description: 'Gate authorization grants privileges based on an email substring match (e.g. str_contains($user->email, ...) or str_ends_with without "@"), allowing attackers to register matching addresses to gain full access (CWE-863).',
-                                remediation: 'Grant super-admin privileges using a verified server-managed role/flag in the database (e.g. $user->is_super_admin === true) rather than email substring matching.',
-                                line: $line,
-                                snippet: $target->lineAt($line),
-                                severity: Severity::High,
+                                $target,
+                                'Gate authorization grants privileges based on an email substring match (e.g. str_contains($user->email, ...) or str_ends_with without "@"), allowing attackers to register matching addresses to gain full access (CWE-863).',
+                                'Grant super-admin privileges using a verified server-managed role/flag in the database (e.g. $user->is_super_admin === true) rather than email substring matching.',
+                                $line,
+                                $target->lineAt($line),
+                                Severity::high(),
                             );
                         }
                     }
@@ -291,12 +291,12 @@ final class LaravelSecurityLogicRule extends AbstractRule
             }
             if (preg_match('/->header\s*\(\s*[\'"](?:X-Forwarded-For|X-Real-IP|Client-IP|X-Client-IP|Forwarded|X-Originating-IP|True-Client-IP)[\'"]\s*\)|\$_SERVER\s*\[\s*[\'"]HTTP_X_FORWARDED_FOR[\'"]\s*\]/i', $lineText) === 1) {
                 $findings[] = $this->finding(
-                    target: $target,
-                    description: 'Rate limiter keys buckets on a raw client-spoofable IP header (e.g. X-Forwarded-For), allowing attackers to rotate headers on every request to bypass rate limiting completely (CWE-307).',
-                    remediation: 'Key rate limits on `$request->user()?->id ?: $request->ip()` with Laravel TrustProxies configured properly.',
-                    line: $line,
-                    snippet: $lineText,
-                    severity: Severity::High,
+                    $target,
+                    'Rate limiter keys buckets on a raw client-spoofable IP header (e.g. X-Forwarded-For), allowing attackers to rotate headers on every request to bypass rate limiting completely (CWE-307).',
+                    'Key rate limits on `$request->user()?->id ?: $request->ip()` with Laravel TrustProxies configured properly.',
+                    $line,
+                    $lineText,
+                    Severity::high(),
                 );
             }
         }
@@ -322,12 +322,12 @@ final class LaravelSecurityLogicRule extends AbstractRule
 
                     if ($marksPublic) {
                         $findings[] = $this->finding(
-                            target: $target,
-                            description: 'Response returning authenticated per-user data sets Cache-Control: public, allowing shared proxies or CDNs to cache and serve one user\'s private data to others (CWE-524).',
-                            remediation: 'Use `Cache-Control: private, no-store` for authenticated user-specific responses.',
-                            line: $line,
-                            snippet: $lineText,
-                            severity: Severity::Medium,
+                            $target,
+                            'Response returning authenticated per-user data sets Cache-Control: public, allowing shared proxies or CDNs to cache and serve one user\'s private data to others (CWE-524).',
+                            'Use `Cache-Control: private, no-store` for authenticated user-specific responses.',
+                            $line,
+                            $lineText,
+                            Severity::medium(),
                         );
                     }
                 }
@@ -351,12 +351,12 @@ final class LaravelSecurityLogicRule extends AbstractRule
                         if (in_array($checkedAbility, ['view', 'viewany', 'read', 'show', 'index'], true)) {
                             $line = $call->getStartLine();
                             $findings[] = $this->finding(
-                                target: $target,
-                                description: sprintf('State-changing action "%s()" checks read-only permission "%s" instead of a matching mutation ability (CWE-863).', $scope['name'], $args[0]->value->value),
-                                remediation: sprintf('Check the specific ability matching this action (e.g. `$this->authorize("%s", $model)`).', $methodName),
-                                line: $line,
-                                snippet: $target->lineAt($line),
-                                severity: Severity::High,
+                                $target,
+                                sprintf('State-changing action "%s()" checks read-only permission "%s" instead of a matching mutation ability (CWE-863).', $scope['name'], $args[0]->value->value),
+                                sprintf('Check the specific ability matching this action (e.g. `$this->authorize("%s", $model)`).', $methodName),
+                                $line,
+                                $target->lineAt($line),
+                                Severity::high(),
                             );
                         }
                     }
@@ -390,7 +390,10 @@ final class LaravelSecurityLogicRule extends AbstractRule
         return [];
     }
 
-    private function broadcastCallbackOnlyChecksLoggedIn(Closure|ArrowFunction $cb, ScanTarget $target): bool
+    /**
+     * @param Closure|ArrowFunction $cb
+     */
+    private function broadcastCallbackOnlyChecksLoggedIn($cb, ScanTarget $target): bool
     {
         $params = $cb->getParams();
         // If callback only accepts ($user) and doesn't even accept the channel parameter(s), it cannot verify ownership!

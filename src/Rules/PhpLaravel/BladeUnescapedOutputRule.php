@@ -42,12 +42,12 @@ final class BladeUnescapedOutputRule extends AbstractRule
 
     public function category(): Category
     {
-        return Category::PhpLaravel;
+        return Category::phpLaravel();
     }
 
     public function defaultSeverity(): Severity
     {
-        return Severity::High;
+        return Severity::high();
     }
 
     public function cwe(): ?string
@@ -90,15 +90,15 @@ final class BladeUnescapedOutputRule extends AbstractRule
                 $hasUnescapedSlashes = stripos($expr, 'JSON_UNESCAPED_SLASHES') !== false;
                 if (!$hasHexTag || $hasUnescapedSlashes) {
                     $findings[] = $this->finding(
-                        target: $target,
-                        description: sprintf(
+                        $target,
+                        sprintf(
                             'Unescaped Blade "{!! %s !!}" outputs JSON without JSON_HEX_TAG (or with JSON_UNESCAPED_SLASHES), allowing "</script>" tag breakout XSS.',
                             $this->truncateSnippet($expr, 80)
                         ),
-                        remediation: 'Use Laravel\'s @json($data) / Js::from($data) directive or pass JSON_HEX_TAG | JSON_HEX_APOS | JSON_HEX_QUOT | JSON_HEX_AMP to json_encode() without JSON_UNESCAPED_SLASHES.',
-                        line: $line,
-                        snippet: $match[0][0],
-                        severity: Severity::Medium,
+                        'Use Laravel\'s @json($data) / Js::from($data) directive or pass JSON_HEX_TAG | JSON_HEX_APOS | JSON_HEX_QUOT | JSON_HEX_AMP to json_encode() without JSON_UNESCAPED_SLASHES.',
+                        $line,
+                        $match[0][0],
+                        Severity::medium(),
                     );
                 }
                 continue;
@@ -127,16 +127,16 @@ final class BladeUnescapedOutputRule extends AbstractRule
             $isDirectRequest = preg_match('/\$request\b|request\s*\(|\$_(?:GET|POST|REQUEST|COOKIE)\b/i', $expr) === 1;
 
             $findings[] = $this->finding(
-                target: $target,
-                description: sprintf(
+                $target,
+                sprintf(
                     'Unescaped Blade output "{!! %s !!}" bypasses HTML entity encoding%s (XSS vulnerability).',
                     $this->truncateSnippet($expr, 80),
                     $isDirectRequest ? ' directly on request input' : ''
                 ),
-                remediation: 'Use escaped {{ ... }} output by default, or sanitize trusted HTML strictly via HTMLPurifier before rendering with {!! !!}.',
-                line: $line,
-                snippet: $match[0][0],
-                severity: $isDirectRequest ? Severity::Critical : Severity::High,
+                'Use escaped {{ ... }} output by default, or sanitize trusted HTML strictly via HTMLPurifier before rendering with {!! !!}.',
+                $line,
+                $match[0][0],
+                $isDirectRequest ? Severity::critical() : Severity::high(),
             );
         }
 

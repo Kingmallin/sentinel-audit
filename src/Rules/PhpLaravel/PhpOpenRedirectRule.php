@@ -36,12 +36,12 @@ final class PhpOpenRedirectRule extends AbstractRule
 
     public function category(): Category
     {
-        return Category::PhpLaravel;
+        return Category::phpLaravel();
     }
 
     public function defaultSeverity(): Severity
     {
-        return Severity::Medium;
+        return Severity::medium();
     }
 
     public function cwe(): ?string
@@ -91,20 +91,20 @@ final class PhpOpenRedirectRule extends AbstractRule
                 if ($fn === 'redirect') {
                     $line = $call->getStartLine();
                     $findings[] = $this->finding(
-                        target: $target,
-                        description: sprintf('redirect() passes user-controlled input (%s) directly as the redirect destination (open redirect).', $src),
-                        remediation: 'Validate redirect targets against an exact parsed host allowlist (parse_url($url, PHP_URL_HOST) === "app.example.com") or redirect by named route.',
-                        line: $line,
-                        snippet: $target->lineAt($line),
+                        $target,
+                        sprintf('redirect() passes user-controlled input (%s) directly as the redirect destination (open redirect).', $src),
+                        'Validate redirect targets against an exact parsed host allowlist (parse_url($url, PHP_URL_HOST) === "app.example.com") or redirect by named route.',
+                        $line,
+                        $target->lineAt($line),
                     );
                 } elseif ($fn === 'header' && stripos((string) $target->lineAt($call->getStartLine()), 'location') !== false) {
                     $line = $call->getStartLine();
                     $findings[] = $this->finding(
-                        target: $target,
-                        description: sprintf('header("Location: ...") constructs a redirect URL directly from user input (%s).', $src),
-                        remediation: 'Restrict redirect destinations to an allowlist of relative internal paths and reject external schemes/hosts.',
-                        line: $line,
-                        snippet: $target->lineAt($line),
+                        $target,
+                        sprintf('header("Location: ...") constructs a redirect URL directly from user input (%s).', $src),
+                        'Restrict redirect destinations to an allowlist of relative internal paths and reject external schemes/hosts.',
+                        $line,
+                        $target->lineAt($line),
                     );
                 }
             }
@@ -130,11 +130,11 @@ final class PhpOpenRedirectRule extends AbstractRule
                 $src = $context->taintAnalyzer->taintSource($args[0]->value, $tainted);
                 if ($src !== null) {
                     $findings[] = $this->finding(
-                        target: $target,
-                        description: sprintf('Redirect ->%s() accepts user-controlled destination (%s). Prefix checks like str_starts_with("https://domain") can be bypassed with "https://domain.evil.com".', $call->name->toString(), $src),
-                        remediation: 'Parse the URL with parse_url() and check both scheme ("https") and exact host against a strict allowlist (or require single-leading-slash relative paths).',
-                        line: $line,
-                        snippet: $lineText,
+                        $target,
+                        sprintf('Redirect ->%s() accepts user-controlled destination (%s). Prefix checks like str_starts_with("https://domain") can be bypassed with "https://domain.evil.com".', $call->name->toString(), $src),
+                        'Parse the URL with parse_url() and check both scheme ("https") and exact host against a strict allowlist (or require single-leading-slash relative paths).',
+                        $line,
+                        $lineText,
                     );
                 }
             }
@@ -148,11 +148,11 @@ final class PhpOpenRedirectRule extends AbstractRule
                     if ($args !== [] && $context->taintAnalyzer->taintSource($args[0]->value, $tainted) !== null) {
                         $line = $call->getStartLine();
                         $findings[] = $this->finding(
-                            target: $target,
-                            description: sprintf('Redirect::%s() redirects to a user-supplied URL without exact host allowlist validation.', $call->name->toString()),
-                            remediation: 'Ensure the destination is a safe relative path or matches an exact allowed host via parse_url().',
-                            line: $line,
-                            snippet: $target->lineAt($line),
+                            $target,
+                            sprintf('Redirect::%s() redirects to a user-supplied URL without exact host allowlist validation.', $call->name->toString()),
+                            'Ensure the destination is a safe relative path or matches an exact allowed host via parse_url().',
+                            $line,
+                            $target->lineAt($line),
                         );
                     }
                 }

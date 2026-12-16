@@ -31,12 +31,12 @@ final class SecretLowEntropyRule extends AbstractRule
 
     public function category(): Category
     {
-        return Category::SecretsConfig;
+        return Category::secretsConfig();
     }
 
     public function defaultSeverity(): Severity
     {
-        return Severity::Medium;
+        return Severity::medium();
     }
 
     public function cwe(): ?string
@@ -100,7 +100,7 @@ final class SecretLowEntropyRule extends AbstractRule
         string $key,
         string $value,
         float $minEntropy,
-        ?int $line,
+        ?int $line
     ): ?\SentinelAudit\Core\Finding {
         $raw = $value;
         if (str_starts_with($value, 'base64:')) {
@@ -121,17 +121,19 @@ final class SecretLowEntropyRule extends AbstractRule
         }
 
         return $this->finding(
-            target: $target,
-            description: sprintf(
+            $target,
+            sprintf(
                 'Secret "%s" has low Shannon entropy (%.2f bits/byte; minimum threshold %.2f), indicating a repetitive or predictable value.',
                 $key,
                 $entropy,
                 $minEntropy
             ),
-            remediation: sprintf('Regenerate "%s" using a CSPRNG (e.g. php artisan key:generate or random_bytes(32)).', $key),
-            line: $line,
-            snippet: sprintf('%s=(entropy: %.2f)', $key, $entropy),
-            metadata: [
+            sprintf('Regenerate "%s" using a CSPRNG (e.g. php artisan key:generate or random_bytes(32)).', $key),
+            $line,
+            sprintf('%s=(entropy: %.2f)', $key, $entropy),
+            null,
+            null,
+            [
                 'key' => $key,
                 'entropy' => round($entropy, 3),
                 'min_entropy' => $minEntropy,

@@ -49,12 +49,12 @@ final class PhpSensitiveDataExposureRule extends AbstractRule
 
     public function category(): Category
     {
-        return Category::SecretsConfig;
+        return Category::secretsConfig();
     }
 
     public function defaultSeverity(): Severity
     {
-        return Severity::High;
+        return Severity::high();
     }
 
     public function cwe(): ?string
@@ -96,12 +96,12 @@ final class PhpSensitiveDataExposureRule extends AbstractRule
                     $lineText = (string) $target->lineAt($line);
                     if (preg_match(self::SENSITIVE_LOG_REGEX, $lineText) === 1) {
                         $findings[] = $this->finding(
-                            target: $target,
-                            description: 'Log statement records sensitive credential/token data (password, secret, or auth token), risking credential exposure in log files (CWE-532).',
-                            remediation: 'Redact or exclude passwords, tokens, and full query strings containing secrets before writing to application logs.',
-                            line: $line,
-                            snippet: $lineText,
-                            severity: Severity::Medium,
+                            $target,
+                            'Log statement records sensitive credential/token data (password, secret, or auth token), risking credential exposure in log files (CWE-532).',
+                            'Redact or exclude passwords, tokens, and full query strings containing secrets before writing to application logs.',
+                            $line,
+                            $lineText,
+                            Severity::medium(),
                         );
                     }
                 }
@@ -131,12 +131,12 @@ final class PhpSensitiveDataExposureRule extends AbstractRule
 
                     if ($exposed !== []) {
                         $findings[] = $this->finding(
-                            target: $target,
-                            description: sprintf('makeVisible() exposes sensitive hidden model attribute(s) (%s) in API/JSON serialization (CWE-200).', implode(', ', $exposed)),
-                            remediation: 'Keep password hashes, remember_token, and secrets in $hidden and use explicit API Resource classes to control output fields.',
-                            line: $line,
-                            snippet: $lineText,
-                            severity: Severity::High,
+                            $target,
+                            sprintf('makeVisible() exposes sensitive hidden model attribute(s) (%s) in API/JSON serialization (CWE-200).', implode(', ', $exposed)),
+                            'Keep password hashes, remember_token, and secrets in $hidden and use explicit API Resource classes to control output fields.',
+                            $line,
+                            $lineText,
+                            Severity::high(),
                         );
                     }
                     continue;
@@ -149,12 +149,12 @@ final class PhpSensitiveDataExposureRule extends AbstractRule
                         && preg_match('/password_resets|reset/i', $scopeText) === 1
                     ) {
                         $findings[] = $this->finding(
-                            target: $target,
-                            description: 'Password reset token is returned directly in the HTTP JSON response, allowing anyone to take over accounts without email access (CWE-200).',
-                            remediation: 'Deliver password reset tokens exclusively out-of-band (e.g. via email notification) and return only a generic acknowledgement message.',
-                            line: $line,
-                            snippet: $lineText,
-                            severity: Severity::Critical,
+                            $target,
+                            'Password reset token is returned directly in the HTTP JSON response, allowing anyone to take over accounts without email access (CWE-200).',
+                            'Deliver password reset tokens exclusively out-of-band (e.g. via email notification) and return only a generic acknowledgement message.',
+                            $line,
+                            $lineText,
+                            Severity::critical(),
                         );
                     }
 
@@ -165,12 +165,12 @@ final class PhpSensitiveDataExposureRule extends AbstractRule
                         && preg_match('/[\'"]user[\'"]\s*=>\s*\$user\b/i', $lineText) === 1
                     ) {
                         $findings[] = $this->finding(
-                            target: $target,
-                            description: 'Raw DB::table("users") record is returned directly in JSON response without column selection (bypasses Eloquent $hidden and leaks password hashes and PII, CWE-200).',
-                            remediation: 'Select only safe non-sensitive columns explicitly or serialize through an API Resource, and require authentication.',
-                            line: $line,
-                            snippet: $lineText,
-                            severity: Severity::Critical,
+                            $target,
+                            'Raw DB::table("users") record is returned directly in JSON response without column selection (bypasses Eloquent $hidden and leaks password hashes and PII, CWE-200).',
+                            'Select only safe non-sensitive columns explicitly or serialize through an API Resource, and require authentication.',
+                            $line,
+                            $lineText,
+                            Severity::critical(),
                         );
                     }
                 }
@@ -182,12 +182,12 @@ final class PhpSensitiveDataExposureRule extends AbstractRule
                 $lineText = (string) $target->lineAt($line);
                 if (preg_match('/->getTraceAsString\s*\(|->getMessage\s*\(/i', $lineText) === 1) {
                     $findings[] = $this->finding(
-                        target: $target,
-                        description: 'Raw exception message or stack trace is echoed directly to the client, exposing internal paths, schema details, or SQL queries (CWE-209).',
-                        remediation: 'Log exception details server-side and return a generic error message to the user.',
-                        line: $line,
-                        snippet: $lineText,
-                        severity: Severity::Low,
+                        $target,
+                        'Raw exception message or stack trace is echoed directly to the client, exposing internal paths, schema details, or SQL queries (CWE-209).',
+                        'Log exception details server-side and return a generic error message to the user.',
+                        $line,
+                        $lineText,
+                        Severity::low(),
                     );
                 }
             }

@@ -29,12 +29,12 @@ final class ConfigSensitiveFileRule extends AbstractRule
 
     public function category(): Category
     {
-        return Category::SecretsConfig;
+        return Category::secretsConfig();
     }
 
     public function defaultSeverity(): Severity
     {
-        return Severity::High;
+        return Severity::high();
     }
 
     public function cwe(): ?string
@@ -73,10 +73,12 @@ final class ConfigSensitiveFileRule extends AbstractRule
             $ignoresEnv = preg_match('/^\s*\/?\.env(?:\.\*)?\s*$/m', $target->content) === 1;
             if (!$ignoresEnv) {
                 return [$this->finding(
-                    target: $target,
-                    description: '.gitignore does not exclude ".env", risking accidental commit of application secrets to version control.',
-                    remediation: 'Add ".env" and ".env.*" (with "!.env.example") to .gitignore.',
-                    severity: Severity::High,
+                    $target,
+                    '.gitignore does not exclude ".env", risking accidental commit of application secrets to version control.',
+                    'Add ".env" and ".env.*" (with "!.env.example") to .gitignore.',
+                    null,
+                    null,
+                    Severity::high(),
                 )];
             }
 
@@ -85,19 +87,23 @@ final class ConfigSensitiveFileRule extends AbstractRule
 
         if (in_array($base, ['id_rsa', 'id_ed25519'], true) || str_ends_with($base, '.pem') || str_ends_with($base, '.key')) {
             return [$this->finding(
-                target: $target,
-                description: sprintf('Sensitive cryptographic key file "%s" exists inside the scanned repository/directory.', $target->relativePath),
-                remediation: 'Remove private keys from the repository, add *.pem/*.key to .gitignore, and provision keys securely via deployment secrets.',
-                severity: Severity::Critical,
+                $target,
+                sprintf('Sensitive cryptographic key file "%s" exists inside the scanned repository/directory.', $target->relativePath),
+                'Remove private keys from the repository, add *.pem/*.key to .gitignore, and provision keys securely via deployment secrets.',
+                null,
+                null,
+                Severity::critical(),
             )];
         }
 
         if ((str_ends_with($base, '.sqlite') || str_ends_with($base, '.sqlite3')) && str_contains($path, 'public/')) {
             return [$this->finding(
-                target: $target,
-                description: sprintf('SQLite database file "%s" is placed inside a web-accessible public/ directory.', $target->relativePath),
-                remediation: 'Move SQLite database files outside public/ (e.g. database/database.sqlite) so they cannot be downloaded over HTTP.',
-                severity: Severity::Critical,
+                $target,
+                sprintf('SQLite database file "%s" is placed inside a web-accessible public/ directory.', $target->relativePath),
+                'Move SQLite database files outside public/ (e.g. database/database.sqlite) so they cannot be downloaded over HTTP.',
+                null,
+                null,
+                Severity::critical(),
             )];
         }
 
@@ -112,12 +118,12 @@ final class ConfigSensitiveFileRule extends AbstractRule
                     $line = $call->getStartLine();
 
                     return [$this->finding(
-                        target: $target,
-                        description: 'Call to phpinfo() found, which exposes PHP version, loaded extensions, paths, and environment variables.',
-                        remediation: 'Remove phpinfo() calls from all deployable code and public endpoints.',
-                        line: $line,
-                        snippet: $target->lineAt($line),
-                        severity: Severity::High,
+                        $target,
+                        'Call to phpinfo() found, which exposes PHP version, loaded extensions, paths, and environment variables.',
+                        'Remove phpinfo() calls from all deployable code and public endpoints.',
+                        $line,
+                        $target->lineAt($line),
+                        Severity::high(),
                     )];
                 }
             }

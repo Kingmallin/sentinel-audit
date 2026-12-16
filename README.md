@@ -8,6 +8,7 @@ An extensible Composer security scanner for **PHP, Laravel, Vue, compiled static
 
 ## Key Capabilities
 
+- **Legacy PHP 7.4+ Ready:** Runs natively on **PHP 7.4 through 8.5+**; automatically emits an upfront **upgrade-to-PHP-8.2+ warning** (`PHP_RUNTIME_CVE`) on legacy/EOL runtimes, falls back to PHP 7.4/7.0 AST parsing for legacy codebases, and scans all `.php`/`.phtml`/`.php5`/`.php7`/`.inc`, `.html`/`.htm`/`.index`/`.shtml`/`.xhtml`/`.tpl` pages (including embedded `<?php` blocks and inline `<script>` tags).
 - **Repo-Level Static Analysis:** PHP AST scanning (`nikic/php-parser`), intra-procedural and cross-file taint tracking, Laravel routes/controllers/models/configs, **Doctrine ORM/DBAL & `laravel-doctrine/orm`** (DQL/native SQL/QueryBuilder sinks, repository cross-file taint, IDOR, and automatic `#[ORM\Entity]`/`#[ORM\Table]`/`#[ORM\Column]`/migration schema discovery), custom middleware resolution (`bootstrap/app.php`, `Kernel.php`, `::class`, controller `$this->middleware()`, PHP 8 `#[Route]`/`#[IsGranted]` attributes), Blade templates, HTML, Vue SFCs (`.vue`), JS/TS, `.env`, and auto-discovered DB tables/columns.
 - **Compiled / Static Site Scanning:** Inspects `dist/`, `build/`, and `public/build/` outputs for exposed sourcemaps (`.js.map`), baked-in secrets, insecure forms, and unsafe scripts.
 - **Laravel Runtime Introspection:** Auto-discovered `SentinelServiceProvider` and `php artisan sentinel:scan --runtime` audit live registered routes, middleware stacks, resolved `config()` values, secrets, and Eloquent models.

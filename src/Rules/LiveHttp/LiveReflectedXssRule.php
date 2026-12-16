@@ -33,12 +33,12 @@ final class LiveReflectedXssRule extends AbstractRule
 
     public function category(): Category
     {
-        return Category::LiveHttp;
+        return Category::liveHttp();
     }
 
     public function defaultSeverity(): Severity
     {
-        return Severity::High;
+        return Severity::high();
     }
 
     public function cwe(): ?string
@@ -76,17 +76,19 @@ final class LiveReflectedXssRule extends AbstractRule
         }
 
         return [$this->finding(
-            target: $target,
-            description: sprintf(
+            $target,
+            sprintf(
                 'GET parameter "%s" on %s reflects unescaped %s directly into the HTML response (Reflected XSS).',
                 $param,
                 $url,
                 $hasRawTag ? 'HTML tag/quote characters' : 'attribute quote characters (attribute breakout XSS)'
             ),
-            remediation: 'Context-encode all reflected parameters with htmlspecialchars($val, ENT_QUOTES | ENT_SUBSTITUTE, "UTF-8") and enforce a strict Content-Security-Policy.',
-            snippet: sprintf('GET %s (param "%s" reflected unescaped)', $url, $param),
-            severity: Severity::High,
-            metadata: ['param' => $param],
+            'Context-encode all reflected parameters with htmlspecialchars($val, ENT_QUOTES | ENT_SUBSTITUTE, "UTF-8") and enforce a strict Content-Security-Policy.',
+            null,
+            sprintf('GET %s (param "%s" reflected unescaped)', $url, $param),
+            Severity::high(),
+            null,
+            ['param' => $param],
         )];
     }
 }

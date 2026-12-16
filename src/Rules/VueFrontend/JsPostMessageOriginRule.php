@@ -35,12 +35,12 @@ final class JsPostMessageOriginRule extends AbstractRule
 
     public function category(): Category
     {
-        return Category::VueFrontend;
+        return Category::vueFrontend();
     }
 
     public function defaultSeverity(): Severity
     {
-        return Severity::High;
+        return Severity::high();
     }
 
     public function cwe(): ?string
@@ -55,23 +55,63 @@ final class JsPostMessageOriginRule extends AbstractRule
 
     public function supports(ScanTarget $target): bool
     {
-        return in_array($target->language, ['vue', 'javascript', 'typescript'], true);
+        if (in_array($target->language, ['vue', 'javascript', 'typescript'], true)) {
+            return true;
+        }
+
+        return in_array($target->language, ['html', 'blade', 'php'], true)
+            && stripos($target->content, '<script') !== false;
     }
 
     public function analyze(ScanTarget $target, ScanContext $context): array
     {
-        $code = $target->content;
-        $lineOffset = 0;
-
-        if ($target->language === 'vue') {
-            $doc = $context->vueParser->parse($target->content);
-            if ($doc->script === null) {
-                return [];
-            }
-            $code = $doc->script;
-            $lineOffset = $doc->scriptStartLine - 1;
+        $blocks = $this->extractScriptBlocks($target, $context);
+        if ($blocks === []) {
+            return [];
         }
 
+        $findings = [];
+        foreach ($blocks as [$code, $lineOffset]) {
+            $findings = array_merge($findings, $this->analyzeScript($code, $lineOffset, $target));
+        }
+
+        return $findings;
+    }
+
+    /**
+     * @return list<array{0: string, 1: int}>
+     */
+    private function extractScriptBlocks(ScanTarget $target, ScanContext $context): array
+    {
+        if ($target->language === 'vue') {
+            $doc = $context->vueParser->parse($target->content);
+
+            return $doc->script !== null ? [[$doc->script, $doc->scriptStartLine - 1]] : [];
+        }
+
+        if (in_array($target->language, ['javascript', 'typescript'], true)) {
+            return [[$target->content, 0]];
+        }
+
+        $blocks = [];
+        if (preg_match_all('/<script\b[^>]*>(.*?)<\/script>/is', $target->content, $matches, PREG_OFFSET_CAPTURE)) {
+            foreach ($matches[1] as $match) {
+                if (trim($match[0]) === '') {
+                    continue;
+                }
+                $lineOffset = substr_count(substr($target->content, 0, (int) $match[1]), "\n");
+                $blocks[] = [$match[0], $lineOffset];
+            }
+        }
+
+        return $blocks;
+    }
+
+    /**
+     * @return list<\SentinelAudit\Core\Finding>
+     */
+    private function analyzeScript(string $code, int $lineOffset, ScanTarget $target): array
+    {
         $findings = [];
 
         // 1. addEventListener('message', ...) without event.origin validation
@@ -82,12 +122,12 @@ final class JsPostMessageOriginRule extends AbstractRule
                 if (preg_match('/\.origin\b/', $window) !== 1) {
                     $line = substr_count(substr($code, 0, $offset), "\n") + 1 + $lineOffset;
                     $findings[] = $this->finding(
-                        target: $target,
-                        description: 'window.addEventListener("message", ...) processes cross-window messages without validating event.origin (CWE-346). Any malicious webpage can send forged messages.',
-                        remediation: 'Verify event.origin strictly equals an exact trusted origin (e.g. if (event.origin !== "https://app.example.com") return;) before trusting event.data.',
-                        line: $line,
-                        snippet: $target->lineAt($line) ?? $m[0],
-                        severity: Severity::High,
+                        $target,
+                        'window.addEventListener("message", ...) processes cross-window messages without validating event.origin (CWE-346). Any malicious webpage can send forged messages.',
+                        'Verify event.origin strictly equals an exact trusted origin (e.g. if (event.origin !== "https://app.example.com") return;) before trusting event.data.',
+                        $line,
+                        $target->lineAt($line) ?? $m[0],
+                        Severity::high(),
                     );
                 }
             }
@@ -100,15 +140,15 @@ final class JsPostMessageOriginRule extends AbstractRule
                 $isSensitive = preg_match('/token|session|auth|secret|jwt|password|user|cookie/i', $payload) === 1;
                 $line = substr_count(substr($code, 0, (int) $m[0][1]), "\n") + 1 + $lineOffset;
                 $findings[] = $this->finding(
-                    target: $target,
-                    description: sprintf(
+                    $target,
+                    sprintf(
                         'postMessage() sends %s with wildcard targetOrigin "*", exposing the message to any embedding origin (CWE-201).',
                         $isSensitive ? 'sensitive session/token data' : 'cross-window data'
                     ),
-                    remediation: 'Specify the exact expected recipient origin (e.g. "https://parent.example.com") as the second argument to postMessage().',
-                    line: $line,
-                    snippet: $target->lineAt($line) ?? $m[0][0],
-                    severity: $isSensitive ? Severity::High : Severity::Medium,
+                    'Specify the exact expected recipient origin (e.g. "https://parent.example.com") as the second argument to postMessage().',
+                    $line,
+                    $target->lineAt($line) ?? $m[0][0],
+                    $isSensitive ? Severity::high() : Severity::medium(),
                 );
             }
         }
@@ -125,18 +165,18 @@ final class JsPostMessageOriginRule extends AbstractRule
                 }
                 $line = substr_count(substr($code, 0, (int) $m[0][1]), "\n") + 1 + $lineOffset;
                 $findings[] = $this->finding(
-                    target: $target,
-                    description: sprintf(
+                    $target,
+                    sprintf(
                         'Origin check uses bypassable .%s("%s"), which matches attacker domains such as "https://evil%s" or "https://%s.attacker.com" (CWE-346).',
                         $m[1][0],
                         $needle,
                         $needle,
                         $needle
                     ),
-                    remediation: 'Compare event.origin against an exact allowlist of full origins (e.g. ALLOWED_ORIGINS.includes(event.origin) with exact "https://..." entries).',
-                    line: $line,
-                    snippet: $target->lineAt($line) ?? $m[0][0],
-                    severity: $method === 'endswith' ? Severity::High : Severity::Medium,
+                    'Compare event.origin against an exact allowlist of full origins (e.g. ALLOWED_ORIGINS.includes(event.origin) with exact "https://..." entries).',
+                    $line,
+                    $target->lineAt($line) ?? $m[0][0],
+                    $method === 'endswith' ? Severity::high() : Severity::medium(),
                 );
             }
         }

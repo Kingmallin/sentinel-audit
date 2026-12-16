@@ -14,7 +14,7 @@ final class JsonReporter implements ReporterInterface
         $payload = [
             'tool' => [
                 'name' => 'kingmallin/sentinel-audit',
-                'version' => '1.2.0',
+                'version' => '1.2.1',
             ],
             'summary' => [
                 'total_findings' => count($result->findings),

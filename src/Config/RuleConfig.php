@@ -6,27 +6,42 @@ namespace SentinelAudit\Config;
 
 use SentinelAudit\Core\Severity;
 
-final readonly class RuleConfig
+final class RuleConfig
 {
+    public bool $enabled;
+    public ?Severity $severityOverride;
+    /** @var array<string, mixed> */
+    public array $options;
+    /** @var list<string> */
+    public array $excludePaths;
+
     /**
      * @param array<string, mixed> $options
      * @param list<string> $excludePaths
      */
     public function __construct(
-        public bool $enabled = true,
-        public ?Severity $severityOverride = null,
-        public array $options = [],
-        public array $excludePaths = [],
+        bool $enabled = true,
+        ?Severity $severityOverride = null,
+        array $options = [],
+        array $excludePaths = []
     ) {
+        $this->enabled = $enabled;
+        $this->severityOverride = $severityOverride;
+        $this->options = $options;
+        $this->excludePaths = $excludePaths;
     }
 
     /**
      * @param array<string, mixed>|bool $raw
      */
-    public static function fromRaw(array|bool $raw): self
+    public static function fromRaw($raw): self
     {
         if (is_bool($raw)) {
-            return new self(enabled: $raw);
+            return new self($raw);
+        }
+
+        if (!is_array($raw)) {
+            return new self();
         }
 
         $enabled = isset($raw['enabled']) ? (bool) $raw['enabled'] : true;
@@ -45,15 +60,14 @@ final readonly class RuleConfig
             }
         }
 
-        return new self(
-            enabled: $enabled,
-            severityOverride: $severity,
-            options: $options,
-            excludePaths: $excludePaths,
-        );
+        return new self($enabled, $severity, $options, $excludePaths);
     }
 
-    public function option(string $key, mixed $default = null): mixed
+    /**
+     * @param mixed $default
+     * @return mixed
+     */
+    public function option(string $key, $default = null)
     {
         return $this->options[$key] ?? $default;
     }

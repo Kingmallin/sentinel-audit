@@ -78,12 +78,12 @@ final class LiveHttpCollector
                 : (str_contains($contentType, 'json') ? 'json' : 'html');
 
             $targets[] = new ScanTarget(
-                identifier: $url,
-                relativePath: $url,
-                type: TargetType::LivePage,
-                language: $language,
-                content: $response['body'],
-                metadata: [
+                $url,
+                $url,
+                TargetType::livePage(),
+                $language,
+                $response['body'],
+                [
                     'url' => $url,
                     'status' => $response['status'],
                     'headers' => $response['headers'],
@@ -112,12 +112,12 @@ final class LiveHttpCollector
                         $xssRes = $this->fetch($probeUrl, $liveCfg);
                         if ($xssRes['error'] === null && str_contains(strtolower($xssRes['headers']['content-type'] ?? 'text/html'), 'html')) {
                             $targets[] = new ScanTarget(
-                                identifier: $probeUrl,
-                                relativePath: $url,
-                                type: TargetType::LivePage,
-                                language: 'html',
-                                content: $xssRes['body'],
-                                metadata: [
+                                $probeUrl,
+                                $url,
+                                TargetType::livePage(),
+                                'html',
+                                $xssRes['body'],
+                                [
                                     'url' => $url,
                                     'status' => $xssRes['status'],
                                     'headers' => $xssRes['headers'],
@@ -167,12 +167,12 @@ final class LiveHttpCollector
                     $scriptRes = $this->fetch($normScript, $liveCfg);
                     if ($scriptRes['error'] === null && $scriptRes['status'] >= 200 && $scriptRes['status'] < 300) {
                         $targets[] = new ScanTarget(
-                            identifier: $normScript,
-                            relativePath: $normScript,
-                            type: TargetType::LivePage,
-                            language: 'javascript',
-                            content: $scriptRes['body'],
-                            metadata: [
+                            $normScript,
+                            $normScript,
+                            TargetType::livePage(),
+                            'javascript',
+                            $scriptRes['body'],
+                            [
                                 'url' => $normScript,
                                 'status' => $scriptRes['status'],
                                 'headers' => $scriptRes['headers'],
@@ -199,12 +199,12 @@ final class LiveHttpCollector
                 }
 
                 $targets[] = new ScanTarget(
-                    identifier: $probeUrl,
-                    relativePath: $probeUrl,
-                    type: TargetType::LivePage,
-                    language: 'text',
-                    content: substr($probeRes['body'], 0, 16384),
-                    metadata: [
+                    $probeUrl,
+                    $probeUrl,
+                    TargetType::livePage(),
+                    'text',
+                    substr($probeRes['body'], 0, 16384),
+                    [
                         'url' => $probeUrl,
                         'status' => $probeRes['status'],
                         'headers' => $probeRes['headers'],

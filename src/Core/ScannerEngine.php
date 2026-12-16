@@ -12,16 +12,18 @@ use SentinelAudit\Parsers\SchemaExtractor;
 
 final class ScannerEngine
 {
+    private RuleRegistry $registry;
     private InlineSuppressionParser $suppressionParser;
     private BaselineManager $baselineManager;
     private SchemaExtractor $schemaExtractor;
 
     public function __construct(
-        private readonly RuleRegistry $registry,
+        RuleRegistry $registry,
         ?InlineSuppressionParser $suppressionParser = null,
         ?BaselineManager $baselineManager = null,
-        ?SchemaExtractor $schemaExtractor = null,
+        ?SchemaExtractor $schemaExtractor = null
     ) {
+        $this->registry = $registry;
         $this->suppressionParser = $suppressionParser ?? new InlineSuppressionParser();
         $this->baselineManager = $baselineManager ?? new BaselineManager();
         $this->schemaExtractor = $schemaExtractor ?? new SchemaExtractor();
@@ -35,7 +37,7 @@ final class ScannerEngine
         array $targets,
         Config $config,
         ?string $rootDir = null,
-        array $collectorErrors = [],
+        array $collectorErrors = []
     ): ScanResult {
         $start = microtime(true);
 
@@ -54,13 +56,13 @@ final class ScannerEngine
         $crossFileIndex = CrossFileTaintIndex::build($targets, $phpParser);
 
         $context = new ScanContext(
-            config: $config,
-            schema: $schema,
-            rootDir: $rootDir,
-            allRelativePaths: $allRelativePaths,
-            targetsByPath: $targetsByPath,
-            crossFileIndex: $crossFileIndex,
-            phpParser: $phpParser,
+            $config,
+            $schema,
+            $rootDir,
+            $allRelativePaths,
+            $targetsByPath,
+            $crossFileIndex,
+            $phpParser,
         );
 
         $baselineFingerprints = $config->baseline !== null
@@ -153,13 +155,13 @@ final class ScannerEngine
         });
 
         return new ScanResult(
-            findings: $deduped,
-            targetsScanned: count($targets),
-            rulesExecuted: count($enabledRules),
-            suppressedCount: $suppressedCount,
-            durationSeconds: round(microtime(true) - $start, 4),
-            errors: $errors,
-            scannedTargets: $allRelativePaths,
+            $deduped,
+            count($targets),
+            count($enabledRules),
+            $suppressedCount,
+            round(microtime(true) - $start, 4),
+            $errors,
+            $allRelativePaths,
         );
     }
 }

@@ -51,12 +51,12 @@ final class PhpUnrestrictedUploadRule extends AbstractRule
 
     public function category(): Category
     {
-        return Category::PhpLaravel;
+        return Category::phpLaravel();
     }
 
     public function defaultSeverity(): Severity
     {
-        return Severity::Critical;
+        return Severity::critical();
     }
 
     public function cwe(): ?string
@@ -102,12 +102,12 @@ final class PhpUnrestrictedUploadRule extends AbstractRule
                     $destSrc = $context->taintAnalyzer->taintSource($args[1]->value, $tainted);
                     if ($destSrc !== null) {
                         $findings[] = $this->finding(
-                            target: $target,
-                            description: sprintf('move_uploaded_file() writes an uploaded file using an untrusted filename (%s). Uploading a .php file into webroot yields immediate remote code execution.', $destSrc),
-                            remediation: 'Verify MIME type server-side via finfo, enforce a strict extension allowlist, generate a random UUID filename, and store uploads outside public/ webroot.',
-                            line: $line,
-                            snippet: $target->lineAt($line),
-                            severity: Severity::Critical,
+                            $target,
+                            sprintf('move_uploaded_file() writes an uploaded file using an untrusted filename (%s). Uploading a .php file into webroot yields immediate remote code execution.', $destSrc),
+                            'Verify MIME type server-side via finfo, enforce a strict extension allowlist, generate a random UUID filename, and store uploads outside public/ webroot.',
+                            $line,
+                            $target->lineAt($line),
+                            Severity::critical(),
                         );
                     }
                     continue;
@@ -122,15 +122,15 @@ final class PhpUnrestrictedUploadRule extends AbstractRule
 
                     if ($matchedDangerous !== [] && $isUploadScope && $checksExtension) {
                         $findings[] = $this->finding(
-                            target: $target,
-                            description: sprintf(
+                            $target,
+                            sprintf(
                                 'File upload validation uses an extension denylist (%s). Denylists are easily bypassed via alternate extensions (.phar, .phtml, .php5, .htaccess, .svg) or case/double-extension tricks (CWE-434).',
                                 implode(', ', $matchedDangerous)
                             ),
-                            remediation: 'Replace extension denylists with a strict allowlist of safe non-executable extensions (e.g. ["jpg", "png", "webp", "pdf"]) plus server-side finfo MIME checks.',
-                            line: $line,
-                            snippet: $lineText,
-                            severity: Severity::High,
+                            'Replace extension denylists with a strict allowlist of safe non-executable extensions (e.g. ["jpg", "png", "webp", "pdf"]) plus server-side finfo MIME checks.',
+                            $line,
+                            $lineText,
+                            Severity::high(),
                         );
                     }
                 }
@@ -148,12 +148,12 @@ final class PhpUnrestrictedUploadRule extends AbstractRule
                     $literal = $cmp->right instanceof String_ ? strtolower(ltrim($cmp->right->value, '.')) : ($cmp->left instanceof String_ ? strtolower(ltrim($cmp->left->value, '.')) : '');
                     if ($literal !== '' && in_array($literal, self::DANGEROUS_EXTENSIONS, true)) {
                         $findings[] = $this->finding(
-                            target: $target,
-                            description: sprintf('File upload check uses a denylist comparing against ".%s" instead of an explicit safe extension allowlist (CWE-434).', $literal),
-                            remediation: 'Use a strict allowlist of safe non-executable extensions and verify MIME types server-side.',
-                            line: $line,
-                            snippet: $lineText,
-                            severity: Severity::High,
+                            $target,
+                            sprintf('File upload check uses a denylist comparing against ".%s" instead of an explicit safe extension allowlist (CWE-434).', $literal),
+                            'Use a strict allowlist of safe non-executable extensions and verify MIME types server-side.',
+                            $line,
+                            $lineText,
+                            Severity::high(),
                         );
                     }
                 }
@@ -170,12 +170,12 @@ final class PhpUnrestrictedUploadRule extends AbstractRule
 
                 if ($method === 'getclientmimetype') {
                     $findings[] = $this->finding(
-                        target: $target,
-                        description: 'Upload check relies on $file->getClientMimeType(), which is derived from the attacker-controlled Content-Type header and can be trivially spoofed.',
-                        remediation: 'Validate files with Laravel\'s "mimes:"/"image" rules or server-side $file->getMimeType() (finfo) and never keep the original client filename.',
-                        line: $line,
-                        snippet: $lineText,
-                        severity: Severity::High,
+                        $target,
+                        'Upload check relies on $file->getClientMimeType(), which is derived from the attacker-controlled Content-Type header and can be trivially spoofed.',
+                        'Validate files with Laravel\'s "mimes:"/"image" rules or server-side $file->getMimeType() (finfo) and never keep the original client filename.',
+                        $line,
+                        $lineText,
+                        Severity::high(),
                     );
                     continue;
                 }
@@ -190,14 +190,14 @@ final class PhpUnrestrictedUploadRule extends AbstractRule
 
                     if ($inPublic || !$validatesEntries) {
                         $findings[] = $this->finding(
-                            target: $target,
-                            description: $inPublic
+                            $target,
+                            $inPublic
                                 ? 'Archive extractTo() unpacks uploaded archive files directly into a public webroot directory (enables arbitrary .php upload RCE and Zip Slip path traversal, CWE-434 / CWE-22).'
                                 : 'Archive extractTo() extracts archive entries without inspecting getNameIndex() for Zip Slip ("../") paths or dangerous extensions (CWE-22).',
-                            remediation: 'Iterate every entry with getNameIndex(), reject paths containing ".." or leading "/", allowlist safe extensions, and extract strictly outside public/ webroot.',
-                            line: $line,
-                            snippet: $lineText,
-                            severity: $inPublic ? Severity::Critical : Severity::High,
+                            'Iterate every entry with getNameIndex(), reject paths containing ".." or leading "/", allowlist safe extensions, and extract strictly outside public/ webroot.',
+                            $line,
+                            $lineText,
+                            $inPublic ? Severity::critical() : Severity::high(),
                         );
                     }
                     continue;
@@ -217,16 +217,16 @@ final class PhpUnrestrictedUploadRule extends AbstractRule
                     if ($usesOriginalName) {
                         $inPublic = stripos($lineText, 'public') !== false;
                         $findings[] = $this->finding(
-                            target: $target,
-                            description: sprintf(
+                            $target,
+                            sprintf(
                                 'Uploaded file is saved via ->%s() using client-supplied getClientOriginalName()%s without safe filename generation (CWE-434).',
                                 $call->name->toString(),
                                 $inPublic ? ' into a public directory' : ''
                             ),
-                            remediation: 'Use $file->store("uploads") with a generated random filename, validate extensions/MIME server-side, and serve uploads via a controlled non-executable disk.',
-                            line: $line,
-                            snippet: $lineText,
-                            severity: $inPublic ? Severity::Critical : Severity::High,
+                            'Use $file->store("uploads") with a generated random filename, validate extensions/MIME server-side, and serve uploads via a controlled non-executable disk.',
+                            $line,
+                            $lineText,
+                            $inPublic ? Severity::critical() : Severity::high(),
                         );
                     }
                 }

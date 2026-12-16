@@ -47,12 +47,12 @@ final class PhpIdorAndAuthzRule extends AbstractRule
 
     public function category(): Category
     {
-        return Category::AuthAccess;
+        return Category::authAccess();
     }
 
     public function defaultSeverity(): Severity
     {
-        return Severity::High;
+        return Severity::high();
     }
 
     public function cwe(): ?string
@@ -101,12 +101,12 @@ final class PhpIdorAndAuthzRule extends AbstractRule
                     $line = $ifStmt->getStartLine();
                     if (stripos((string) $target->lineAt($line), 'balance') !== false) {
                         $findings[] = $this->finding(
-                            target: $target,
-                            description: 'Check-then-update on account balance runs without a database transaction, row lock (lockForUpdate), or positive-amount validation (TOCTOU race condition & negative-amount exploit, CWE-362).',
-                            remediation: 'Validate amount > 0 and perform balance changes atomically inside DB::transaction() with ->lockForUpdate() or a conditional atomic UPDATE WHERE balance >= ?.',
-                            line: $line,
-                            snippet: $target->lineAt($line),
-                            severity: Severity::High,
+                            $target,
+                            'Check-then-update on account balance runs without a database transaction, row lock (lockForUpdate), or positive-amount validation (TOCTOU race condition & negative-amount exploit, CWE-362).',
+                            'Validate amount > 0 and perform balance changes atomically inside DB::transaction() with ->lockForUpdate() or a conditional atomic UPDATE WHERE balance >= ?.',
+                            $line,
+                            $target->lineAt($line),
+                            Severity::high(),
                         );
                         break;
                     }
@@ -144,16 +144,16 @@ final class PhpIdorAndAuthzRule extends AbstractRule
                     $line = $call->getStartLine();
                     $isDestructive = $method === 'destroy' || preg_match('/->(?:update|delete|save|forceFill)\s*\(/i', $scopeText) === 1;
                     $findings[] = $this->finding(
-                        target: $target,
-                        description: sprintf(
+                        $target,
+                        sprintf(
                             '%s::%s() accesses or mutates a record directly by ID without verifying ownership or authorization policy (IDOR / CWE-639).',
                             $cls,
                             $call->name->toString()
                         ),
-                        remediation: 'Enforce object-level authorization using $this->authorize("view"|"update"|"delete", $model), Laravel Policies/Gates, or scope queries to the authenticated user/tenant.',
-                        line: $line,
-                        snippet: $target->lineAt($line),
-                        severity: $isDestructive ? Severity::Critical : Severity::High,
+                        'Enforce object-level authorization using $this->authorize("view"|"update"|"delete", $model), Laravel Policies/Gates, or scope queries to the authenticated user/tenant.',
+                        $line,
+                        $target->lineAt($line),
+                        $isDestructive ? Severity::critical() : Severity::high(),
                     );
                     $flaggedInScope = true;
                     break;
@@ -184,16 +184,16 @@ final class PhpIdorAndAuthzRule extends AbstractRule
                     if (in_array($call->var->name, $modelParamNames, true) && in_array($method, ['update', 'delete', 'forceDelete', 'save'], true)) {
                         $line = $call->getStartLine();
                         $findings[] = $this->finding(
-                            target: $target,
-                            description: sprintf(
+                            $target,
+                            sprintf(
                                 'Route-bound model "$%s->%s()" modifies or deletes a record without an authorization or ownership check (CWE-639 / CWE-862).',
                                 $call->var->name,
                                 $call->name->toString()
                             ),
-                            remediation: 'Authorize the action with $this->authorize(...) / Gate::authorize(...) or route ->can(...) middleware before mutating or deleting the model.',
-                            line: $line,
-                            snippet: $target->lineAt($line),
-                            severity: Severity::High,
+                            'Authorize the action with $this->authorize(...) / Gate::authorize(...) or route ->can(...) middleware before mutating or deleting the model.',
+                            $line,
+                            $target->lineAt($line),
+                            Severity::high(),
                         );
                         $flaggedInScope = true;
                         break;
@@ -214,12 +214,12 @@ final class PhpIdorAndAuthzRule extends AbstractRule
                     if ($call->name instanceof Identifier && strtolower($call->name->toString()) === 'execute') {
                         $line = $call->getStartLine();
                         $findings[] = $this->finding(
-                            target: $target,
-                            description: 'Database query fetches a record solely by client-supplied ID without filtering by the authenticated user or tenant (IDOR, CWE-639).',
-                            remediation: 'Include an ownership predicate (e.g. WHERE id = ? AND user_id = ?) bound to the server-side authenticated session user ID.',
-                            line: $line,
-                            snippet: $target->lineAt($line),
-                            severity: Severity::High,
+                            $target,
+                            'Database query fetches a record solely by client-supplied ID without filtering by the authenticated user or tenant (IDOR, CWE-639).',
+                            'Include an ownership predicate (e.g. WHERE id = ? AND user_id = ?) bound to the server-side authenticated session user ID.',
+                            $line,
+                            $target->lineAt($line),
+                            Severity::high(),
                         );
                         break;
                     }
@@ -277,15 +277,15 @@ final class PhpIdorAndAuthzRule extends AbstractRule
                     $line = $call->name->getStartLine();
                     $isDestructive = preg_match('/->(?:remove|flush|delete|set\w+)\s*\(/i', $scopeText) === 1;
                     $findings[] = $this->finding(
-                        target: $target,
-                        description: sprintf(
+                        $target,
+                        sprintf(
                             'Doctrine ->find() on "%s" loads a record solely by client/route ID without verifying ownership, tenant scope, or authorization policy (IDOR / CWE-639).',
                             $entityLabel
                         ),
-                        remediation: 'Scope the lookup with findOneBy(["id" => $id, "tenantId" => $tenantId]) / userId filter or verify ownership via an authorization policy/voter before returning or mutating the entity.',
-                        line: $line,
-                        snippet: $target->lineAt($line),
-                        severity: $isDestructive ? Severity::Critical : Severity::High,
+                        'Scope the lookup with findOneBy(["id" => $id, "tenantId" => $tenantId]) / userId filter or verify ownership via an authorization policy/voter before returning or mutating the entity.',
+                        $line,
+                        $target->lineAt($line),
+                        $isDestructive ? Severity::critical() : Severity::high(),
                     );
                     break;
                 }

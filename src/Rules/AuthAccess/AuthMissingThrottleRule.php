@@ -41,12 +41,12 @@ final class AuthMissingThrottleRule extends AbstractRule
 
     public function category(): Category
     {
-        return Category::AuthAccess;
+        return Category::authAccess();
     }
 
     public function defaultSeverity(): Severity
     {
-        return Severity::Medium;
+        return Severity::medium();
     }
 
     public function cwe(): ?string
@@ -87,10 +87,11 @@ final class AuthMissingThrottleRule extends AbstractRule
 
                 if (in_array('POST', $methods, true) && $this->isAuthEndpoint($uri) && !str_contains($mw, 'throttle')) {
                     $findings[] = $this->finding(
-                        target: $target,
-                        description: sprintf('POST authentication route "%s" has no throttle middleware.', $uri),
-                        remediation: 'Add rate limiting such as ->middleware("throttle:5,1") or a named RateLimiter.',
-                        snippet: 'POST ' . $uri,
+                        $target,
+                        sprintf('POST authentication route "%s" has no throttle middleware.', $uri),
+                        'Add rate limiting such as ->middleware("throttle:5,1") or a named RateLimiter.',
+                        null,
+                        'POST ' . $uri,
                     );
                 }
             }
@@ -180,11 +181,11 @@ final class AuthMissingThrottleRule extends AbstractRule
         }
 
         $findings[] = $this->finding(
-            target: $target,
-            description: sprintf('Authentication route POST "%s" does not declare throttle middleware.', $postUri),
-            remediation: 'Apply Laravel rate limiting (e.g. ->middleware("throttle:5,1") or RateLimiter::for("login", ...)) to mitigate brute-force attacks.',
-            line: $postLine,
-            snippet: $target->lineAt($postLine),
+            $target,
+            sprintf('Authentication route POST "%s" does not declare throttle middleware.', $postUri),
+            'Apply Laravel rate limiting (e.g. ->middleware("throttle:5,1") or RateLimiter::for("login", ...)) to mitigate brute-force attacks.',
+            $postLine,
+            $target->lineAt($postLine),
         );
     }
 

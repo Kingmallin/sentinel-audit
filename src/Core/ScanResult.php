@@ -4,22 +4,40 @@ declare(strict_types=1);
 
 namespace SentinelAudit\Core;
 
-final readonly class ScanResult
+final class ScanResult
 {
+    /** @var list<Finding> */
+    public array $findings;
+    public int $targetsScanned;
+    public int $rulesExecuted;
+    public int $suppressedCount;
+    public float $durationSeconds;
+    /** @var list<string> */
+    public array $errors;
+    /** @var list<string> */
+    public array $scannedTargets;
+
     /**
      * @param list<Finding> $findings
      * @param list<string> $errors
      * @param list<string> $scannedTargets
      */
     public function __construct(
-        public array $findings,
-        public int $targetsScanned,
-        public int $rulesExecuted,
-        public int $suppressedCount,
-        public float $durationSeconds,
-        public array $errors = [],
-        public array $scannedTargets = [],
+        array $findings,
+        int $targetsScanned,
+        int $rulesExecuted,
+        int $suppressedCount,
+        float $durationSeconds,
+        array $errors = [],
+        array $scannedTargets = []
     ) {
+        $this->findings = $findings;
+        $this->targetsScanned = $targetsScanned;
+        $this->rulesExecuted = $rulesExecuted;
+        $this->suppressedCount = $suppressedCount;
+        $this->durationSeconds = $durationSeconds;
+        $this->errors = $errors;
+        $this->scannedTargets = $scannedTargets;
     }
 
     /**
@@ -28,11 +46,11 @@ final readonly class ScanResult
     public function countsBySeverity(): array
     {
         $counts = [
-            Severity::Critical->value => 0,
-            Severity::High->value => 0,
-            Severity::Medium->value => 0,
-            Severity::Low->value => 0,
-            Severity::Info->value => 0,
+            Severity::CRITICAL => 0,
+            Severity::HIGH => 0,
+            Severity::MEDIUM => 0,
+            Severity::LOW => 0,
+            Severity::INFO => 0,
         ];
 
         foreach ($this->findings as $finding) {

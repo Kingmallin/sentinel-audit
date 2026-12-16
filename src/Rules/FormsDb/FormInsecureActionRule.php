@@ -27,7 +27,7 @@ final class FormInsecureActionRule extends AbstractFormRule
 
     public function defaultSeverity(): Severity
     {
-        return Severity::High;
+        return Severity::high();
     }
 
     public function cwe(): ?string
@@ -54,12 +54,12 @@ final class FormInsecureActionRule extends AbstractFormRule
 
             if (str_starts_with($actionLower, 'javascript:')) {
                 $findings[] = $this->finding(
-                    target: $target,
-                    description: sprintf('Form uses a dangerous "javascript:" URI in action="%s".', $form->action),
-                    remediation: 'Use a proper server URL in form action and bind client-side handlers cleanly with event listeners.',
-                    line: $form->line,
-                    snippet: $form->rawSnippet,
-                    severity: Severity::High,
+                    $target,
+                    sprintf('Form uses a dangerous "javascript:" URI in action="%s".', $form->action),
+                    'Use a proper server URL in form action and bind client-side handlers cleanly with event listeners.',
+                    $form->line,
+                    $form->rawSnippet,
+                    Severity::high(),
                 );
                 continue;
             }
@@ -79,16 +79,16 @@ final class FormInsecureActionRule extends AbstractFormRule
                 }
 
                 $findings[] = $this->finding(
-                    target: $target,
-                    description: sprintf(
+                    $target,
+                    sprintf(
                         'Form submits data%s over unencrypted HTTP (%s).',
                         $hasPassword ? ' (including password credentials)' : '',
                         $form->action
                     ),
-                    remediation: 'Submit all forms over HTTPS (https://) or relative paths served behind HTTPS with HSTS.',
-                    line: $form->line,
-                    snippet: $form->rawSnippet,
-                    severity: $hasPassword ? Severity::Critical : Severity::High,
+                    'Submit all forms over HTTPS (https://) or relative paths served behind HTTPS with HSTS.',
+                    $form->line,
+                    $form->rawSnippet,
+                    $hasPassword ? Severity::critical() : Severity::high(),
                 );
             }
         }

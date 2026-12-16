@@ -39,12 +39,12 @@ final class PhpSsrfAndTlsRule extends AbstractRule
 
     public function category(): Category
     {
-        return Category::PhpLaravel;
+        return Category::phpLaravel();
     }
 
     public function defaultSeverity(): Severity
     {
-        return Severity::High;
+        return Severity::high();
     }
 
     public function cwe(): ?string
@@ -89,12 +89,12 @@ final class PhpSsrfAndTlsRule extends AbstractRule
                     if ($src !== null) {
                         $line = $call->getStartLine();
                         $findings[] = $this->finding(
-                            target: $target,
-                            description: sprintf('%s() fetches a URL/resource derived from untrusted input (%s), enabling Server-Side Request Forgery (SSRF) against internal services and cloud metadata endpoints.', $fn, $src),
-                            remediation: 'Restrict outbound requests to an explicit host/scheme allowlist, resolve DNS and block all private/loopback/link-local IP ranges (including IPv6 & 169.254.169.254), and disable untrusted redirects.',
-                            line: $line,
-                            snippet: $target->lineAt($line),
-                            severity: Severity::High,
+                            $target,
+                            sprintf('%s() fetches a URL/resource derived from untrusted input (%s), enabling Server-Side Request Forgery (SSRF) against internal services and cloud metadata endpoints.', $fn, $src),
+                            'Restrict outbound requests to an explicit host/scheme allowlist, resolve DNS and block all private/loopback/link-local IP ranges (including IPv6 & 169.254.169.254), and disable untrusted redirects.',
+                            $line,
+                            $target->lineAt($line),
+                            Severity::high(),
                         );
                     }
                     continue;
@@ -109,12 +109,12 @@ final class PhpSsrfAndTlsRule extends AbstractRule
                     if ($isDisabled && in_array($opt, ['CURLOPT_SSL_VERIFYPEER', 'CURLOPT_SSL_VERIFYHOST'], true)) {
                         $line = $call->getStartLine();
                         $findings[] = $this->finding(
-                            target: $target,
-                            description: sprintf('cURL disables TLS certificate validation via %s = false/0, exposing outbound traffic to MITM interception (CWE-295).', $opt),
-                            remediation: 'Keep CURLOPT_SSL_VERIFYPEER = true and CURLOPT_SSL_VERIFYHOST = 2 with an up-to-date CA bundle.',
-                            line: $line,
-                            snippet: $target->lineAt($line),
-                            severity: Severity::Medium,
+                            $target,
+                            sprintf('cURL disables TLS certificate validation via %s = false/0, exposing outbound traffic to MITM interception (CWE-295).', $opt),
+                            'Keep CURLOPT_SSL_VERIFYPEER = true and CURLOPT_SSL_VERIFYHOST = 2 with an up-to-date CA bundle.',
+                            $line,
+                            $target->lineAt($line),
+                            Severity::medium(),
                         );
                     }
                 }
@@ -133,12 +133,12 @@ final class PhpSsrfAndTlsRule extends AbstractRule
 
                 if ($method === 'withoutverifying') {
                     $findings[] = $this->finding(
-                        target: $target,
-                        description: 'Laravel Http::withoutVerifying() disables TLS certificate verification, exposing requests to MITM attacks (CWE-295).',
-                        remediation: 'Remove withoutVerifying() and configure a valid CA certificate bundle instead.',
-                        line: $line,
-                        snippet: $target->lineAt($line),
-                        severity: Severity::Medium,
+                        $target,
+                        'Laravel Http::withoutVerifying() disables TLS certificate verification, exposing requests to MITM attacks (CWE-295).',
+                        'Remove withoutVerifying() and configure a valid CA certificate bundle instead.',
+                        $line,
+                        $target->lineAt($line),
+                        Severity::medium(),
                     );
                     continue;
                 }
@@ -147,12 +147,12 @@ final class PhpSsrfAndTlsRule extends AbstractRule
                     $args = $call->getArgs();
                     if ($args !== [] && $context->taintAnalyzer->taintSource($args[0]->value, $tainted) !== null) {
                         $findings[] = $this->finding(
-                            target: $target,
-                            description: sprintf('Http::%s() issues an outbound HTTP request to a user-controlled URL (SSRF risk; basic host denylists can be bypassed via IPv6, DNS rebinding, or redirects).', $call->name->toString()),
-                            remediation: 'Validate target URLs against an explicit domain allowlist, block all private/link-local/loopback resolved IPs, and disable redirects.',
-                            line: $line,
-                            snippet: $target->lineAt($line),
-                            severity: Severity::High,
+                            $target,
+                            sprintf('Http::%s() issues an outbound HTTP request to a user-controlled URL (SSRF risk; basic host denylists can be bypassed via IPv6, DNS rebinding, or redirects).', $call->name->toString()),
+                            'Validate target URLs against an explicit domain allowlist, block all private/link-local/loopback resolved IPs, and disable redirects.',
+                            $line,
+                            $target->lineAt($line),
+                            Severity::high(),
                         );
                     }
                 }
@@ -169,12 +169,12 @@ final class PhpSsrfAndTlsRule extends AbstractRule
 
                 if ($method === 'withoutverifying') {
                     $findings[] = $this->finding(
-                        target: $target,
-                        description: 'HTTP client disables TLS verification via ->withoutVerifying() (CWE-295).',
-                        remediation: 'Enable full TLS certificate verification in all production HTTP requests.',
-                        line: $line,
-                        snippet: $lineText,
-                        severity: Severity::Medium,
+                        $target,
+                        'HTTP client disables TLS verification via ->withoutVerifying() (CWE-295).',
+                        'Enable full TLS certificate verification in all production HTTP requests.',
+                        $line,
+                        $lineText,
+                        Severity::medium(),
                     );
                     continue;
                 }
@@ -183,12 +183,12 @@ final class PhpSsrfAndTlsRule extends AbstractRule
                     $args = $call->getArgs();
                     if ($args !== [] && $context->taintAnalyzer->taintSource($args[0]->value, $tainted) !== null) {
                         $findings[] = $this->finding(
-                            target: $target,
-                            description: sprintf('Outbound HTTP client ->%s() requests a user-controlled URL (SSRF risk).', $call->name->toString()),
-                            remediation: 'Enforce a strict URL allowlist and block private/internal IP ranges and untrusted redirects.',
-                            line: $line,
-                            snippet: $lineText,
-                            severity: Severity::High,
+                            $target,
+                            sprintf('Outbound HTTP client ->%s() requests a user-controlled URL (SSRF risk).', $call->name->toString()),
+                            'Enforce a strict URL allowlist and block private/internal IP ranges and untrusted redirects.',
+                            $line,
+                            $lineText,
+                            Severity::high(),
                         );
                     }
                 }
@@ -204,12 +204,12 @@ final class PhpSsrfAndTlsRule extends AbstractRule
                     if ($call->name instanceof Name && in_array(strtolower($call->name->toString()), ['gethostbyname', 'gethostbynamel', 'dns_get_record'], true)) {
                         $line = $call->getStartLine();
                         $findings[] = $this->finding(
-                            target: $target,
-                            description: 'SSRF protection resolves DNS via gethostbyname()/dns_get_record() and then makes an outbound request using the original URL without IP pinning (CURLOPT_RESOLVE), leaving it vulnerable to DNS rebinding TOCTOU (CWE-367).',
-                            remediation: 'Pin the validated IP address with cURL CURLOPT_RESOLVE (or connect directly to the validated IP while setting Host/SNI) and disable redirects.',
-                            line: $line,
-                            snippet: $target->lineAt($line),
-                            severity: Severity::High,
+                            $target,
+                            'SSRF protection resolves DNS via gethostbyname()/dns_get_record() and then makes an outbound request using the original URL without IP pinning (CURLOPT_RESOLVE), leaving it vulnerable to DNS rebinding TOCTOU (CWE-367).',
+                            'Pin the validated IP address with cURL CURLOPT_RESOLVE (or connect directly to the validated IP while setting Host/SNI) and disable redirects.',
+                            $line,
+                            $target->lineAt($line),
+                            Severity::high(),
                         );
                         break;
                     }

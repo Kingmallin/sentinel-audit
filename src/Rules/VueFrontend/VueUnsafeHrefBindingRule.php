@@ -29,12 +29,12 @@ final class VueUnsafeHrefBindingRule extends AbstractRule
 
     public function category(): Category
     {
-        return Category::VueFrontend;
+        return Category::vueFrontend();
     }
 
     public function defaultSeverity(): Severity
     {
-        return Severity::Medium;
+        return Severity::medium();
     }
 
     public function cwe(): ?string
@@ -54,7 +54,7 @@ final class VueUnsafeHrefBindingRule extends AbstractRule
 
     public function analyze(ScanTarget $target, ScanContext $context): array
     {
-        if ($target->type === \SentinelAudit\Core\TargetType::CompiledAsset && $this->looksMinified($target)) {
+        if ($target->type === \SentinelAudit\Core\TargetType::compiledAsset() && $this->looksMinified($target)) {
             return [];
         }
 
@@ -83,12 +83,12 @@ final class VueUnsafeHrefBindingRule extends AbstractRule
                         }
                         $line = substr_count(substr($doc->template, 0, (int) $match[0][1]), "\n") + 1 + $offset;
                         $findings[] = $this->finding(
-                            target: $target,
-                            description: sprintf('Dynamic :href="%s" lacks strict protocol allowlisting (allows "javascript:" XSS if user-influenced).', $expr),
-                            remediation: 'Validate bound URLs with new URL(value, window.location.origin) and enforce parsed.protocol === "https:" || parsed.protocol === "http:".',
-                            line: $line,
-                            snippet: $target->lineAt($line) ?? $match[0][0],
-                            severity: Severity::Medium,
+                            $target,
+                            sprintf('Dynamic :href="%s" lacks strict protocol allowlisting (allows "javascript:" XSS if user-influenced).', $expr),
+                            'Validate bound URLs with new URL(value, window.location.origin) and enforce parsed.protocol === "https:" || parsed.protocol === "http:".',
+                            $line,
+                            $target->lineAt($line) ?? $match[0][0],
+                            Severity::medium(),
                         );
                     }
                 }
@@ -102,12 +102,12 @@ final class VueUnsafeHrefBindingRule extends AbstractRule
                         }
                         $line = substr_count(substr($doc->template, 0, (int) $match[0][1]), "\n") + 1 + $offset;
                         $findings[] = $this->finding(
-                            target: $target,
-                            description: sprintf('Dynamic <iframe :src="%s"> loads a user-controlled URL/javascript: URI into an iframe (XSS / phishing risk).', $expr),
-                            remediation: 'Restrict iframe src strictly to an allowlist of trusted HTTPS origins and add a restrictive sandbox attribute.',
-                            line: $line,
-                            snippet: $target->lineAt($line) ?? $match[0][0],
-                            severity: Severity::High,
+                            $target,
+                            sprintf('Dynamic <iframe :src="%s"> loads a user-controlled URL/javascript: URI into an iframe (XSS / phishing risk).', $expr),
+                            'Restrict iframe src strictly to an allowlist of trusted HTTPS origins and add a restrictive sandbox attribute.',
+                            $line,
+                            $target->lineAt($line) ?? $match[0][0],
+                            Severity::high(),
                         );
                     }
                 }
@@ -117,12 +117,12 @@ final class VueUnsafeHrefBindingRule extends AbstractRule
                     foreach ($matches[0] as $m) {
                         $line = substr_count(substr($doc->template, 0, (int) $m[1]), "\n") + 1 + $offset;
                         $findings[] = $this->finding(
-                            target: $target,
-                            description: 'Link opens in a new tab with rel="opener", exposing window.opener to reverse tabnabbing.',
-                            remediation: 'Use rel="noopener noreferrer" on external target="_blank" links.',
-                            line: $line,
-                            snippet: $target->lineAt($line) ?? $m[0],
-                            severity: Severity::Low,
+                            $target,
+                            'Link opens in a new tab with rel="opener", exposing window.opener to reverse tabnabbing.',
+                            'Use rel="noopener noreferrer" on external target="_blank" links.',
+                            $line,
+                            $target->lineAt($line) ?? $m[0],
+                            Severity::low(),
                         );
                     }
                 }
@@ -137,12 +137,12 @@ final class VueUnsafeHrefBindingRule extends AbstractRule
         if (preg_match('/\.startsWith\s*\(\s*[\'"]javascript:/i', $script, $m, PREG_OFFSET_CAPTURE) === 1) {
             $line = substr_count(substr($script, 0, (int) $m[0][1]), "\n") + 1 + $scriptOffset;
             $findings[] = $this->finding(
-                target: $target,
-                description: 'URL validation uses a case-sensitive/whitespace-sensitive startsWith("javascript:") denylist, easily bypassed via "JavaScript:" or leading spaces.',
-                remediation: 'Parse URLs with new URL(raw, window.location.origin) and enforce an explicit protocol allowlist (https: / http:).',
-                line: $line,
-                snippet: $target->lineAt($line) ?? $m[0][0],
-                severity: Severity::Medium,
+                $target,
+                'URL validation uses a case-sensitive/whitespace-sensitive startsWith("javascript:") denylist, easily bypassed via "JavaScript:" or leading spaces.',
+                'Parse URLs with new URL(raw, window.location.origin) and enforce an explicit protocol allowlist (https: / http:).',
+                $line,
+                $target->lineAt($line) ?? $m[0][0],
+                Severity::medium(),
             );
         }
 
@@ -190,12 +190,12 @@ final class VueUnsafeHrefBindingRule extends AbstractRule
 
                 if ($isDirectTainted || $isTaintedVar || $isAliasedLocation) {
                     $findings[] = $this->finding(
-                        target: $target,
-                        description: 'Client-side navigation assigns user-controlled URL/message input to location/window.open (open redirect & javascript: / protocol-relative "//evil.com" XSS risk).',
-                        remediation: 'Verify destinations via new URL(target, window.location.origin) and restrict to same-origin (or require startsWith("/") && !startsWith("//")).',
-                        line: $line,
-                        snippet: $fullLine,
-                        severity: Severity::Medium,
+                        $target,
+                        'Client-side navigation assigns user-controlled URL/message input to location/window.open (open redirect & javascript: / protocol-relative "//evil.com" XSS risk).',
+                        'Verify destinations via new URL(target, window.location.origin) and restrict to same-origin (or require startsWith("/") && !startsWith("//")).',
+                        $line,
+                        $fullLine,
+                        Severity::medium(),
                     );
                 }
             }
@@ -217,12 +217,12 @@ final class VueUnsafeHrefBindingRule extends AbstractRule
                 }
 
                 $findings[] = $this->finding(
-                    target: $target,
-                    description: sprintf('Relative redirect check "%s" allows protocol-relative URLs like "//evil.com" to redirect off-site (CWE-601).', $rm[0][0]),
-                    remediation: 'Also reject protocol-relative paths: `path.startsWith("/") && !path.startsWith("//")` (and verify with `new URL(path, location.origin).origin === location.origin`).',
-                    line: $line,
-                    snippet: $target->lineAt($line) ?? $rm[0][0],
-                    severity: Severity::Medium,
+                    $target,
+                    sprintf('Relative redirect check "%s" allows protocol-relative URLs like "//evil.com" to redirect off-site (CWE-601).', $rm[0][0]),
+                    'Also reject protocol-relative paths: `path.startsWith("/") && !path.startsWith("//")` (and verify with `new URL(path, location.origin).origin === location.origin`).',
+                    $line,
+                    $target->lineAt($line) ?? $rm[0][0],
+                    Severity::medium(),
                 );
             }
         }

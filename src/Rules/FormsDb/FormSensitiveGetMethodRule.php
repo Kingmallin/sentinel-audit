@@ -32,7 +32,7 @@ final class FormSensitiveGetMethodRule extends AbstractFormRule
 
     public function defaultSeverity(): Severity
     {
-        return Severity::High;
+        return Severity::high();
     }
 
     public function cwe(): ?string
@@ -69,15 +69,15 @@ final class FormSensitiveGetMethodRule extends AbstractFormRule
 
                 if ($isSensitive) {
                     $findings[] = $this->finding(
-                        target: $target,
-                        description: sprintf(
+                        $target,
+                        sprintf(
                             'Form uses HTTP GET%s while containing sensitive input "%s". Query parameters are logged in browser history, proxies, and web server logs.',
                             $form->explicitMethod ? '' : ' (implicit default method)',
                             $input->name
                         ),
-                        remediation: 'Change the form to method="POST" over HTTPS and protect it with a CSRF token.',
-                        line: $input->line ?? $form->line,
-                        snippet: $input->rawSnippet,
+                        'Change the form to method="POST" over HTTPS and protect it with a CSRF token.',
+                        $input->line ?? $form->line,
+                        $input->rawSnippet,
                     );
                 }
             }

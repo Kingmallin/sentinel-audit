@@ -47,13 +47,13 @@ final class DeclarativeCustomRule extends AbstractRule
         $this->description = (string) ($definition['description'] ?? 'Custom security policy violation.');
         $this->severity = isset($definition['severity']) && is_string($definition['severity'])
             ? Severity::fromString($definition['severity'])
-            : Severity::Medium;
+            : Severity::medium();
         $this->type = strtolower((string) ($definition['type'] ?? 'regex'));
         $this->remediation = (string) ($definition['remediation'] ?? 'Review and address this custom security policy finding.');
         $this->cwe = isset($definition['cwe']) && is_string($definition['cwe']) ? $definition['cwe'] : null;
         $this->owasp = isset($definition['owasp']) && is_string($definition['owasp']) ? $definition['owasp'] : null;
         $this->languages = isset($definition['languages']) && is_array($definition['languages'])
-            ? array_values(array_map(static fn (mixed $l): string => strtolower((string) $l), $definition['languages']))
+            ? array_values(array_map(static fn ($l): string => strtolower((string) $l), $definition['languages']))
             : [];
     }
 
@@ -74,7 +74,7 @@ final class DeclarativeCustomRule extends AbstractRule
 
     public function category(): Category
     {
-        return Category::Custom;
+        return Category::custom();
     }
 
     public function defaultSeverity(): Severity
@@ -103,25 +103,33 @@ final class DeclarativeCustomRule extends AbstractRule
             return false;
         }
 
-        return match ($this->type) {
-            'html_input' => in_array($target->language, ['html', 'blade', 'vue', 'php'], true) || $target->isLive(),
-            'env_policy' => $target->language === 'env',
-            'http_header' => $target->isLive() && ($target->metadata['probe_kind'] ?? 'page') === 'page',
-            default => $this->languages === []
-                || in_array('*', $this->languages, true)
-                || in_array(strtolower($target->language), $this->languages, true)
-                || ($target->isLive() && in_array('live', $this->languages, true)),
-        };
+        switch ($this->type) {
+            case 'html_input':
+                return in_array($target->language, ['html', 'blade', 'vue', 'php'], true) || $target->isLive();
+            case 'env_policy':
+                return $target->language === 'env';
+            case 'http_header':
+                return $target->isLive() && ($target->metadata['probe_kind'] ?? 'page') === 'page';
+            default:
+                return $this->languages === []
+                    || in_array('*', $this->languages, true)
+                    || in_array(strtolower($target->language), $this->languages, true)
+                    || ($target->isLive() && in_array('live', $this->languages, true));
+        }
     }
 
     public function analyze(ScanTarget $target, ScanContext $context): array
     {
-        return match ($this->type) {
-            'html_input' => $this->analyzeHtmlInput($target, $context),
-            'env_policy' => $this->analyzeEnvPolicy($target, $context),
-            'http_header' => $this->analyzeHttpHeader($target),
-            default => $this->analyzeRegex($target),
-        };
+        switch ($this->type) {
+            case 'html_input':
+                return $this->analyzeHtmlInput($target, $context);
+            case 'env_policy':
+                return $this->analyzeEnvPolicy($target, $context);
+            case 'http_header':
+                return $this->analyzeHttpHeader($target);
+            default:
+                return $this->analyzeRegex($target);
+        }
     }
 
     /**
@@ -139,11 +147,11 @@ final class DeclarativeCustomRule extends AbstractRule
             foreach ($matches[0] as $match) {
                 $line = $target->lineFromOffset((int) $match[1]);
                 $findings[] = $this->finding(
-                    target: $target,
-                    description: $this->description,
-                    remediation: $this->remediation,
-                    line: $line,
-                    snippet: $target->lineAt($line) ?? $match[0],
+                    $target,
+                    $this->description,
+                    $this->remediation,
+                    $line,
+                    $target->lineAt($line) ?? $match[0],
                 );
             }
         }
@@ -185,11 +193,11 @@ final class DeclarativeCustomRule extends AbstractRule
                 }
 
                 $findings[] = $this->finding(
-                    target: $target,
-                    description: sprintf('%s (matched input name="%s", value="%s").', $this->description, $input->name, $input->value),
-                    remediation: $this->remediation,
-                    line: $input->line ?? $form->line,
-                    snippet: $input->rawSnippet,
+                    $target,
+                    sprintf('%s (matched input name="%s", value="%s").', $this->description, $input->name, $input->value),
+                    $this->remediation,
+                    $input->line ?? $form->line,
+                    $input->rawSnippet,
                 );
             }
         }
@@ -233,11 +241,11 @@ final class DeclarativeCustomRule extends AbstractRule
 
             if ($violated) {
                 $findings[] = $this->finding(
-                    target: $target,
-                    description: sprintf('%s (%s: %s).', $this->description, $entry->key, $reason),
-                    remediation: $this->remediation,
-                    line: $entry->line,
-                    snippet: $entry->key . '=***',
+                    $target,
+                    sprintf('%s (%s: %s).', $this->description, $entry->key, $reason),
+                    $this->remediation,
+                    $entry->line,
+                    $entry->key . '=***',
                 );
             }
         }
@@ -265,18 +273,19 @@ final class DeclarativeCustomRule extends AbstractRule
 
         if ($mode === 'required' && !$exists) {
             return [$this->finding(
-                target: $target,
-                description: sprintf('%s (missing header "%s").', $this->description, $header),
-                remediation: $this->remediation,
+                $target,
+                sprintf('%s (missing header "%s").', $this->description, $header),
+                $this->remediation,
             )];
         }
 
         if ($mode === 'forbidden' && $exists) {
             return [$this->finding(
-                target: $target,
-                description: sprintf('%s (forbidden header "%s" present).', $this->description, $header),
-                remediation: $this->remediation,
-                snippet: sprintf('%s: %s', $header, (string) $headers[$header]),
+                $target,
+                sprintf('%s (forbidden header "%s" present).', $this->description, $header),
+                $this->remediation,
+                null,
+                sprintf('%s: %s', $header, (string) $headers[$header]),
             )];
         }
 

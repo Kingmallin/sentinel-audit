@@ -50,7 +50,7 @@ final class FormDbColumnExposureRule extends AbstractFormRule
 
     public function defaultSeverity(): Severity
     {
-        return Severity::High;
+        return Severity::high();
     }
 
     public function cwe(): ?string
@@ -94,19 +94,20 @@ final class FormDbColumnExposureRule extends AbstractFormRule
 
                 // 1. Privileged / sensitive DB columns exposed in client form
                 if (in_array($baseName, $privilegedColumns, true)) {
-                    $severity = $input->isHidden() ? Severity::Critical : Severity::High;
+                    $severity = $input->isHidden() ? Severity::critical() : Severity::high();
                     $findings[] = $this->finding(
-                        target: $target,
-                        description: sprintf(
+                        $target,
+                        sprintf(
                             'Form includes privileged/internal database field "%s" (type="%s"). Clients can modify this value in transit (mass-assignment / privilege escalation).',
                             $input->name,
                             $input->type
                         ),
-                        remediation: 'Remove sensitive fields from client forms and set authorization/role/pricing/status fields exclusively on the server using explicit allowlists ($request->validated()).',
-                        line: $input->line ?? $form->line,
-                        snippet: $input->rawSnippet,
-                        severity: $severity,
-                        metadata: [
+                        'Remove sensitive fields from client forms and set authorization/role/pricing/status fields exclusively on the server using explicit allowlists ($request->validated()).',
+                        $input->line ?? $form->line,
+                        $input->rawSnippet,
+                        $severity,
+                        null,
+                        [
                             'column' => $baseName,
                             'hidden' => $input->isHidden(),
                         ],
@@ -117,16 +118,17 @@ final class FormDbColumnExposureRule extends AbstractFormRule
                 // 2. Hidden ownership IDs (IDOR risk: hidden user_id / tenant_id / account_id)
                 if ($input->isHidden() && in_array($baseName, self::OWNERSHIP_HIDDEN_COLUMNS, true)) {
                     $findings[] = $this->finding(
-                        target: $target,
-                        description: sprintf(
+                        $target,
+                        sprintf(
                             'Hidden ownership identifier "%s" is submitted from the client. Attackers can alter this ID to act on behalf of another user or tenant (IDOR).',
                             $input->name
                         ),
-                        remediation: 'Derive the acting user/tenant ID from the authenticated server session (e.g. auth()->id()) rather than trusting a hidden form field.',
-                        line: $input->line ?? $form->line,
-                        snippet: $input->rawSnippet,
-                        severity: Severity::High,
-                        metadata: [
+                        'Derive the acting user/tenant ID from the authenticated server session (e.g. auth()->id()) rather than trusting a hidden form field.',
+                        $input->line ?? $form->line,
+                        $input->rawSnippet,
+                        Severity::high(),
+                        null,
+                        [
                             'column' => $baseName,
                             'idor_risk' => true,
                         ],
@@ -142,17 +144,18 @@ final class FormDbColumnExposureRule extends AbstractFormRule
                 )));
 
                 $findings[] = $this->finding(
-                    target: $target,
-                    description: sprintf(
+                    $target,
+                    sprintf(
                         'Form combines a database action/table control field with %d inputs matching discovered database column names (%s), indicating a direct client-to-database insert/update pattern.',
                         count($colNames),
                         implode(', ', array_slice($colNames, 0, 8))
                     ),
-                    remediation: 'Replace generic table/column form submission with purpose-built endpoints, explicit DTO/FormRequest validation, and server-side column allowlists.',
-                    line: $form->line,
-                    snippet: $form->rawSnippet,
-                    severity: Severity::Critical,
-                    metadata: [
+                    'Replace generic table/column form submission with purpose-built endpoints, explicit DTO/FormRequest validation, and server-side column allowlists.',
+                    $form->line,
+                    $form->rawSnippet,
+                    Severity::critical(),
+                    null,
+                    [
                         'matched_columns' => $colNames,
                     ],
                 );

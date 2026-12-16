@@ -38,12 +38,12 @@ final class JsInsecureTransportRule extends AbstractRule
 
     public function category(): Category
     {
-        return Category::VueFrontend;
+        return Category::vueFrontend();
     }
 
     public function defaultSeverity(): Severity
     {
-        return Severity::Medium;
+        return Severity::medium();
     }
 
     public function cwe(): ?string
@@ -58,7 +58,11 @@ final class JsInsecureTransportRule extends AbstractRule
 
     public function supports(ScanTarget $target): bool
     {
-        return in_array($target->language, ['vue', 'javascript', 'typescript', 'html', 'blade'], true) || $target->isLive();
+        if (in_array($target->language, ['vue', 'javascript', 'typescript', 'html', 'blade'], true) || $target->isLive()) {
+            return true;
+        }
+
+        return $target->language === 'php' && stripos($target->content, '<script') !== false;
     }
 
     public function analyze(ScanTarget $target, ScanContext $context): array
@@ -81,16 +85,16 @@ final class JsInsecureTransportRule extends AbstractRule
                     if ($isHttp || !$hasIntegrity) {
                         $line = $target->lineFromOffset((int) $m[0][1]);
                         $findings[] = $this->finding(
-                            target: $target,
-                            description: sprintf(
+                            $target,
+                            sprintf(
                                 'External third-party script "%s" is loaded %s (CWE-829). A compromised CDN or MITM attacker can execute arbitrary JS.',
                                 $url,
                                 $isHttp ? 'over cleartext HTTP without Subresource Integrity (SRI)' : 'without a Subresource Integrity (integrity="sha384-...") hash'
                             ),
-                            remediation: 'Load external scripts exclusively over HTTPS with an integrity="sha384-..." attribute and crossorigin="anonymous", or self-host bundled dependencies.',
-                            line: $line,
-                            snippet: $m[0][0],
-                            severity: $isHttp ? Severity::Medium : Severity::Low,
+                            'Load external scripts exclusively over HTTPS with an integrity="sha384-..." attribute and crossorigin="anonymous", or self-host bundled dependencies.',
+                            $line,
+                            $m[0][0],
+                            $isHttp ? Severity::medium() : Severity::low(),
                         );
                     }
                 }
@@ -122,12 +126,12 @@ final class JsInsecureTransportRule extends AbstractRule
                 }
                 $line = substr_count(substr($code, 0, (int) $m[0][1]), "\n") + 1 + $lineOffset;
                 $findings[] = $this->finding(
-                    target: $target,
-                    description: sprintf('Cleartext HTTP endpoint "%s" transmits API traffic without TLS encryption (CWE-319).', $url),
-                    remediation: 'Use HTTPS (https://) for all API and external network requests.',
-                    line: $line,
-                    snippet: $target->lineAt($line) ?? $m[0][0],
-                    severity: Severity::Medium,
+                    $target,
+                    sprintf('Cleartext HTTP endpoint "%s" transmits API traffic without TLS encryption (CWE-319).', $url),
+                    'Use HTTPS (https://) for all API and external network requests.',
+                    $line,
+                    $target->lineAt($line) ?? $m[0][0],
+                    Severity::medium(),
                 );
             }
         }
@@ -138,15 +142,15 @@ final class JsInsecureTransportRule extends AbstractRule
                 $line = substr_count(substr($code, 0, (int) $m[0][1]), "\n") + 1 + $lineOffset;
                 $hasToken = preg_match('/token|auth|secret|key/i', $m[1][0]) === 1;
                 $findings[] = $this->finding(
-                    target: $target,
-                    description: sprintf(
+                    $target,
+                    sprintf(
                         'WebSocket connects over unencrypted ws://%s (CWE-319).',
                         $hasToken ? ' while passing an authentication token in the query string' : ''
                     ),
-                    remediation: 'Use encrypted wss:// WebSockets and authenticate via HttpOnly cookies or post-handshake messages rather than URL query parameters.',
-                    line: $line,
-                    snippet: $target->lineAt($line) ?? $m[0][0],
-                    severity: Severity::Medium,
+                    'Use encrypted wss:// WebSockets and authenticate via HttpOnly cookies or post-handshake messages rather than URL query parameters.',
+                    $line,
+                    $target->lineAt($line) ?? $m[0][0],
+                    Severity::medium(),
                 );
             }
         }
@@ -156,12 +160,12 @@ final class JsInsecureTransportRule extends AbstractRule
             foreach ($matches[0] as $m) {
                 $line = substr_count(substr($code, 0, (int) $m[1]), "\n") + 1 + $lineOffset;
                 $findings[] = $this->finding(
-                    target: $target,
-                    description: 'Sensitive credential (password/token/secret) is sent in a URL query string via fetch(), exposing it in server logs, proxies, and browser history (CWE-598).',
-                    remediation: 'Send credentials in an HTTPS POST request body (JSON) or Authorization header instead of URL query parameters.',
-                    line: $line,
-                    snippet: $target->lineAt($line) ?? $m[0],
-                    severity: Severity::High,
+                    $target,
+                    'Sensitive credential (password/token/secret) is sent in a URL query string via fetch(), exposing it in server logs, proxies, and browser history (CWE-598).',
+                    'Send credentials in an HTTPS POST request body (JSON) or Authorization header instead of URL query parameters.',
+                    $line,
+                    $target->lineAt($line) ?? $m[0],
+                    Severity::high(),
                 );
             }
         }
@@ -197,12 +201,12 @@ final class JsInsecureTransportRule extends AbstractRule
                         }
                         $line = substr_count(substr($code, 0, (int) $m[0][1]), "\n") + 1 + $lineOffset;
                         $findings[] = $this->finding(
-                            target: $target,
-                            description: sprintf('Unencoded variable "${%s}" is interpolated directly into a fetch() query string, allowing parameter injection via "&" or "#" characters (CWE-74).', $trimmedExpr),
-                            remediation: 'Encode query values with encodeURIComponent() or build query strings using new URLSearchParams({ ... }).',
-                            line: $line,
-                            snippet: $target->lineAt($line) ?? $m[0][0],
-                            severity: Severity::Low,
+                            $target,
+                            sprintf('Unencoded variable "${%s}" is interpolated directly into a fetch() query string, allowing parameter injection via "&" or "#" characters (CWE-74).', $trimmedExpr),
+                            'Encode query values with encodeURIComponent() or build query strings using new URLSearchParams({ ... }).',
+                            $line,
+                            $target->lineAt($line) ?? $m[0][0],
+                            Severity::low(),
                         );
                         break;
                     }
@@ -215,12 +219,12 @@ final class JsInsecureTransportRule extends AbstractRule
             foreach ($matches[0] as $m) {
                 $line = substr_count(substr($code, 0, (int) $m[1]), "\n") + 1 + $lineOffset;
                 $findings[] = $this->finding(
-                    target: $target,
-                    description: 'Destructive endpoint (delete/remove) is invoked via HTTP GET with credentials, exposing it to CSRF attacks (CWE-352).',
-                    remediation: 'Use HTTP DELETE or POST with an explicit anti-CSRF header/token on the backend.',
-                    line: $line,
-                    snippet: $target->lineAt($line) ?? $m[0],
-                    severity: Severity::High,
+                    $target,
+                    'Destructive endpoint (delete/remove) is invoked via HTTP GET with credentials, exposing it to CSRF attacks (CWE-352).',
+                    'Use HTTP DELETE or POST with an explicit anti-CSRF header/token on the backend.',
+                    $line,
+                    $target->lineAt($line) ?? $m[0],
+                    Severity::high(),
                 );
             }
         }

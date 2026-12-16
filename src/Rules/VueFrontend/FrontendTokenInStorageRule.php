@@ -29,12 +29,12 @@ final class FrontendTokenInStorageRule extends AbstractRule
 
     public function category(): Category
     {
-        return Category::VueFrontend;
+        return Category::vueFrontend();
     }
 
     public function defaultSeverity(): Severity
     {
-        return Severity::Medium;
+        return Severity::medium();
     }
 
     public function cwe(): ?string
@@ -49,23 +49,63 @@ final class FrontendTokenInStorageRule extends AbstractRule
 
     public function supports(ScanTarget $target): bool
     {
-        return in_array($target->language, ['vue', 'javascript', 'typescript'], true);
+        if (in_array($target->language, ['vue', 'javascript', 'typescript'], true)) {
+            return true;
+        }
+
+        return in_array($target->language, ['html', 'blade', 'php'], true)
+            && stripos($target->content, '<script') !== false;
     }
 
     public function analyze(ScanTarget $target, ScanContext $context): array
     {
-        $code = $target->content;
-        $lineOffset = 0;
-
-        if ($target->language === 'vue') {
-            $doc = $context->vueParser->parse($target->content);
-            if ($doc->script === null) {
-                return [];
-            }
-            $code = $doc->script;
-            $lineOffset = $doc->scriptStartLine - 1;
+        $blocks = $this->extractScriptBlocks($target, $context);
+        if ($blocks === []) {
+            return [];
         }
 
+        $findings = [];
+        foreach ($blocks as [$code, $lineOffset]) {
+            $findings = array_merge($findings, $this->analyzeScript($code, $lineOffset, $target, $context));
+        }
+
+        return $findings;
+    }
+
+    /**
+     * @return list<array{0: string, 1: int}>
+     */
+    private function extractScriptBlocks(ScanTarget $target, ScanContext $context): array
+    {
+        if ($target->language === 'vue') {
+            $doc = $context->vueParser->parse($target->content);
+
+            return $doc->script !== null ? [[$doc->script, $doc->scriptStartLine - 1]] : [];
+        }
+
+        if (in_array($target->language, ['javascript', 'typescript'], true)) {
+            return [[$target->content, 0]];
+        }
+
+        $blocks = [];
+        if (preg_match_all('/<script\b[^>]*>(.*?)<\/script>/is', $target->content, $matches, PREG_OFFSET_CAPTURE)) {
+            foreach ($matches[1] as $match) {
+                if (trim($match[0]) === '') {
+                    continue;
+                }
+                $lineOffset = substr_count(substr($target->content, 0, (int) $match[1]), "\n");
+                $blocks[] = [$match[0], $lineOffset];
+            }
+        }
+
+        return $blocks;
+    }
+
+    /**
+     * @return list<\SentinelAudit\Core\Finding>
+     */
+    private function analyzeScript(string $code, int $lineOffset, ScanTarget $target, ScanContext $context): array
+    {
         $findings = [];
         $jsInfo = $context->jsAnalyzer->analyze($code, $lineOffset);
 
@@ -86,18 +126,18 @@ final class FrontendTokenInStorageRule extends AbstractRule
                 $isPayment = preg_match('/card_?number|credit_?card|cvv|ssn|pan/i', $keyName) === 1;
 
                 $findings[] = $this->finding(
-                    target: $target,
-                    description: sprintf(
+                    $target,
+                    sprintf(
                         'Sensitive %s key "%s" is persisted in browser Web Storage, making it readable by any script on the origin.',
                         $isPayment ? 'payment/PII' : 'auth',
                         $keyName
                     ),
-                    remediation: $isPayment
+                    $isPayment
                         ? 'Never persist raw payment card details or PII in browser storage; use PCI-compliant tokenized payment elements.'
                         : 'Store session identifiers or tokens in HttpOnly, Secure, SameSite cookies (e.g. Laravel Sanctum SPA cookie authentication) instead of localStorage/sessionStorage.',
-                    line: $line,
-                    snippet: $target->lineAt($line) ?? $match[0][0],
-                    severity: $isPayment ? Severity::Critical : Severity::Medium,
+                    $line,
+                    $target->lineAt($line) ?? $match[0][0],
+                    $isPayment ? Severity::critical() : Severity::medium(),
                 );
             }
         }
@@ -117,12 +157,12 @@ final class FrontendTokenInStorageRule extends AbstractRule
                 }
 
                 $findings[] = $this->finding(
-                    target: $target,
-                    description: sprintf('Authentication cookie is written from client-side JavaScript via document.cookie (missing: %s) (CWE-1004).', implode(', ', $missing)),
-                    remediation: 'Issue session/auth cookies exclusively from the server Set-Cookie header with HttpOnly, Secure, and SameSite=Lax/Strict.',
-                    line: $line,
-                    snippet: $target->lineAt($line) ?? $snippet,
-                    severity: Severity::Medium,
+                    $target,
+                    sprintf('Authentication cookie is written from client-side JavaScript via document.cookie (missing: %s) (CWE-1004).', implode(', ', $missing)),
+                    'Issue session/auth cookies exclusively from the server Set-Cookie header with HttpOnly, Secure, and SameSite=Lax/Strict.',
+                    $line,
+                    $target->lineAt($line) ?? $snippet,
+                    Severity::medium(),
                 );
             }
         }
