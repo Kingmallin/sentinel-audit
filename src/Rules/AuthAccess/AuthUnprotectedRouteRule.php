@@ -947,7 +947,7 @@ final class AuthUnprotectedRouteRule extends AbstractRule
                             $httpMethods = $attrName === 'route' ? ['GET'] : [strtoupper($attrName)];
 
                             foreach ($attr->args as $idx => $arg) {
-                                $argName = $arg->name?->toString();
+                                $argName = $arg->name !== null ? $arg->name->toString() : null;
                                 if (($argName === 'path' || $argName === 'uri' || ($argName === null && $idx === 0)) && $arg->value instanceof String_) {
                                     $path = $arg->value->value;
                                 } elseif ($argName === 'methods') {
