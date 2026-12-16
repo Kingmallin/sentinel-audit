@@ -1,0 +1,314 @@
+<?php
+
+declare(strict_types=1);
+
+namespace SentinelAudit\Rules\SecretsConfig;
+
+use SentinelAudit\Core\AbstractRule;
+use SentinelAudit\Core\Category;
+use SentinelAudit\Core\ScanContext;
+use SentinelAudit\Core\ScanTarget;
+use SentinelAudit\Core\Severity;
+
+final class SecretWeakLengthRule extends AbstractRule
+{
+    private const SECRET_KEY_REGEX = '/(?:^|_)(?:APP_KEY|JWT_SECRET|AUTH_SECRET|SECRET|SECRET_KEY|API_SECRET|SIGNING_KEY|ENCRYPTION_KEY|PRIVATE_KEY|CLIENT_SECRET|WEBHOOK_SECRET|SESSION_SECRET|TOKEN_SECRET|HMAC_KEY)$/i';
+    private const PASSWORD_KEY_REGEX = '/(?:^|_)(?:PASSWORD|PASSWD|DB_PASS|REDIS_PASS|MAIL_PASS|SMTP_PASS)$/i';
+
+    private const WEAK_DEFAULTS = [
+        'secret', 'password', 'passwd', 'changeme', 'change_me', 'default', 'admin', 'root',
+        '123456', '12345678', '123456789', 'qwerty', 'test', 'testing', 'laravel', 'supersecret',
+        'mysecret', 'your-secret', 'your_secret', 'replace_me', 'placeholder', 'example',
+    ];
+
+    public function id(): string
+    {
+        return 'SECRET_WEAK_LENGTH';
+    }
+
+    public function title(): string
+    {
+        return 'Weak, short, or default secret/password configured';
+    }
+
+    public function description(): string
+    {
+        return 'Validates minimum length and rejects weak/default values for APP_KEY, JWT secrets, signing keys, API secrets, and passwords in .env, config/*.php, and Laravel runtime.';
+    }
+
+    public function category(): Category
+    {
+        return Category::SecretsConfig;
+    }
+
+    public function defaultSeverity(): Severity
+    {
+        return Severity::High;
+    }
+
+    public function cwe(): ?string
+    {
+        return 'CWE-326';
+    }
+
+    public function owasp(): ?string
+    {
+        return 'A02:2021';
+    }
+
+    public function supports(ScanTarget $target): bool
+    {
+        if ($target->isLaravelRuntime()) {
+            return true;
+        }
+
+        if ($target->language === 'env') {
+            return true;
+        }
+
+        $path = str_replace('\\', '/', strtolower($target->relativePath));
+
+        return $target->language === 'php' && preg_match('#(^|/)config/#', $path) === 1;
+    }
+
+    public function analyze(ScanTarget $target, ScanContext $context): array
+    {
+        $minSecretLen = (int) $this->option($context, 'min_secret_length', 32);
+        $minPasswordLen = (int) $this->option($context, 'min_password_length', 12);
+        $includeExample = (bool) $this->option($context, 'include_example_files', false);
+
+        if ($target->isLaravelRuntime()) {
+            return $this->analyzeRuntime($target, $minSecretLen, $minPasswordLen);
+        }
+
+        if ($target->language === 'env') {
+            $basename = strtolower(basename($target->relativePath));
+            if (!$includeExample && (str_ends_with($basename, '.example') || str_ends_with($basename, '.sample') || str_ends_with($basename, '.dist'))) {
+                return [];
+            }
+
+            return $this->analyzeEnv($target, $context, $minSecretLen, $minPasswordLen);
+        }
+
+        return $this->analyzePhpConfig($target, $context, $minSecretLen, $minPasswordLen);
+    }
+
+    /**
+     * @return list<\SentinelAudit\Core\Finding>
+     */
+    private function analyzeRuntime(ScanTarget $target, int $minSecretLen, int $minPasswordLen): array
+    {
+        $secrets = $target->metadata['secrets'] ?? [];
+        if (!is_array($secrets)) {
+            return [];
+        }
+
+        $findings = [];
+        foreach ($secrets as $name => $value) {
+            if (!is_string($value)) {
+                continue;
+            }
+            $isPassword = preg_match(self::PASSWORD_KEY_REGEX, (string) $name) === 1;
+            $required = $isPassword ? $minPasswordLen : $minSecretLen;
+            $finding = $this->evaluateSecret($target, (string) $name, $value, $required, null, $name . '=***');
+            if ($finding !== null) {
+                $findings[] = $finding;
+            }
+        }
+
+        return $findings;
+    }
+
+    /**
+     * @return list<\SentinelAudit\Core\Finding>
+     */
+    private function analyzeEnv(ScanTarget $target, ScanContext $context, int $minSecretLen, int $minPasswordLen): array
+    {
+        $findings = [];
+
+        foreach ($context->envParser->parse($target->content) as $entry) {
+            $isSecret = preg_match(self::SECRET_KEY_REGEX, $entry->key) === 1;
+            $isPassword = !$isSecret && preg_match(self::PASSWORD_KEY_REGEX, $entry->key) === 1;
+
+            if (!$isSecret && !$isPassword) {
+                continue;
+            }
+
+            // Skip empty optional passwords (e.g. REDIS_PASSWORD=null or blank MAIL_PASSWORD), but NEVER skip empty APP_KEY or JWT_SECRET
+            $valLower = strtolower(trim($entry->value));
+            if ($entry->value === '' || $valLower === 'null') {
+                if (in_array(strtoupper($entry->key), ['APP_KEY', 'JWT_SECRET', 'AUTH_SECRET', 'ENCRYPTION_KEY', 'SESSION_SECRET'], true)) {
+                    $findings[] = $this->finding(
+                        target: $target,
+                        description: sprintf('Critical security key "%s" is empty or null.', $entry->key),
+                        remediation: sprintf('Generate a cryptographically random secret of at least %d bytes (e.g. php artisan key:generate or openssl rand -base64 32).', $minSecretLen),
+                        line: $entry->line,
+                        snippet: $entry->key . '=(empty)',
+                        severity: Severity::Critical,
+                    );
+                }
+                continue;
+            }
+
+            $required = $isPassword ? $minPasswordLen : $minSecretLen;
+            $finding = $this->evaluateSecret($target, $entry->key, $entry->value, $required, $entry->line, $entry->key . '=' . $this->mask($entry->value));
+            if ($finding !== null) {
+                $findings[] = $finding;
+            }
+        }
+
+        return $findings;
+    }
+
+    /**
+     * Inspects config/*.php for insecure hardcoded fallbacks in env('SECRET_KEY', 'weak_default').
+     *
+     * @return list<\SentinelAudit\Core\Finding>
+     */
+    private function analyzePhpConfig(ScanTarget $target, ScanContext $context, int $minSecretLen, int $minPasswordLen): array
+    {
+        $ast = $context->phpParser->parse($target->content, $target->identifier);
+        if ($ast === null) {
+            return [];
+        }
+
+        $findings = [];
+        $finder = new \PhpParser\NodeFinder();
+
+        foreach ($finder->findInstanceOf($ast, \PhpParser\Node\Expr\FuncCall::class) as $call) {
+            if (!$call->name instanceof \PhpParser\Node\Name || strtolower($call->name->toString()) !== 'env') {
+                continue;
+            }
+            $args = $call->getArgs();
+            if (count($args) < 2) {
+                continue;
+            }
+            if (!$args[0]->value instanceof \PhpParser\Node\Scalar\String_ || !$args[1]->value instanceof \PhpParser\Node\Scalar\String_) {
+                continue;
+            }
+
+            $key = $args[0]->value->value;
+            $fallback = $args[1]->value->value;
+
+            $isSecret = preg_match(self::SECRET_KEY_REGEX, $key) === 1;
+            $isPassword = !$isSecret && preg_match(self::PASSWORD_KEY_REGEX, $key) === 1;
+            if (!$isSecret && !$isPassword) {
+                continue;
+            }
+
+            $line = $call->getStartLine();
+            $required = $isPassword ? $minPasswordLen : $minSecretLen;
+
+            if ($fallback === '') {
+                if (!$isSecret) {
+                    continue;
+                }
+                $findings[] = $this->finding(
+                    target: $target,
+                    description: sprintf(
+                        'Configuration defaults security secret "%s" to an empty string "". If the environment variable is unset, HMAC signatures or encryption can be trivially forged with an empty key.',
+                        $key
+                    ),
+                    remediation: sprintf('Remove the empty-string fallback for env("%s") and fail closed if the secret is missing or shorter than %d bytes.', $key, $required),
+                    line: $line,
+                    snippet: sprintf("env('%s', '')", $key),
+                    severity: Severity::Critical,
+                );
+                continue;
+            }
+
+            $effectiveLen = $this->effectiveByteLength($fallback);
+
+            $findings[] = $this->finding(
+                target: $target,
+                description: sprintf(
+                    'Configuration provides a hardcoded fallback value for "%s" (length %d, required >= %d). Hardcoded secret defaults weaken deployments when env vars are missing.',
+                    $key,
+                    $effectiveLen,
+                    $required
+                ),
+                remediation: sprintf('Remove the hardcoded fallback for env("%s") and fail fast if the environment variable is unset.', $key),
+                line: $line,
+                snippet: sprintf("env('%s', '%s')", $key, $this->mask($fallback)),
+                severity: $effectiveLen < $required ? Severity::High : Severity::Medium,
+            );
+        }
+
+        return $findings;
+    }
+
+    private function evaluateSecret(
+        ScanTarget $target,
+        string $key,
+        string $value,
+        int $requiredLength,
+        ?int $line,
+        string $maskedSnippet,
+    ): ?\SentinelAudit\Core\Finding {
+        // Ignore env variable interpolation references like ${OTHER_KEY}
+        if (preg_match('/^\$\{[A-Za-z0-9_]+\}$/', trim($value)) === 1) {
+            return null;
+        }
+
+        $lower = strtolower(trim($value));
+        foreach (self::WEAK_DEFAULTS as $weak) {
+            if ($lower === $weak || str_contains($lower, 'your-secret') || str_contains($lower, 'changeme')) {
+                return $this->finding(
+                    target: $target,
+                    description: sprintf('Security secret "%s" uses a weak or default placeholder value.', $key),
+                    remediation: sprintf('Replace "%s" with a unique cryptographically random value of at least %d bytes.', $key, $requiredLength),
+                    line: $line,
+                    snippet: $maskedSnippet,
+                    severity: Severity::Critical,
+                    metadata: ['key' => $key, 'reason' => 'weak_default'],
+                );
+            }
+        }
+
+        $effectiveLen = $this->effectiveByteLength($value);
+        if ($effectiveLen < $requiredLength) {
+            return $this->finding(
+                target: $target,
+                description: sprintf(
+                    'Security secret "%s" is too short (%d bytes/chars; minimum required is %d). Short secrets are vulnerable to brute-force and offline cracking.',
+                    $key,
+                    $effectiveLen,
+                    $requiredLength
+                ),
+                remediation: sprintf('Rotate "%s" to a cryptographically strong value of at least %d bytes (e.g. openssl rand -base64 32).', $key, $requiredLength),
+                line: $line,
+                snippet: $maskedSnippet,
+                severity: $effectiveLen < (int) ($requiredLength / 2) ? Severity::Critical : Severity::High,
+                metadata: [
+                    'key' => $key,
+                    'actual_length' => $effectiveLen,
+                    'required_length' => $requiredLength,
+                ],
+            );
+        }
+
+        return null;
+    }
+
+    private function effectiveByteLength(string $value): int
+    {
+        if (str_starts_with($value, 'base64:')) {
+            $decoded = base64_decode(substr($value, 7), true);
+            if ($decoded !== false) {
+                return strlen($decoded);
+            }
+        }
+
+        return strlen($value);
+    }
+
+    private function mask(string $value): string
+    {
+        $len = strlen($value);
+        if ($len <= 4) {
+            return str_repeat('*', $len);
+        }
+
+        return substr($value, 0, 2) . str_repeat('*', min(12, $len - 4)) . substr($value, -2);
+    }
+}

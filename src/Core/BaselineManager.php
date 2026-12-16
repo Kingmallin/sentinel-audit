@@ -1,0 +1,71 @@
+<?php
+
+declare(strict_types=1);
+
+namespace SentinelAudit\Core;
+
+final class BaselineManager
+{
+    /**
+     * @return array<string, bool> Map of fingerprint => true
+     */
+    public function load(string $path): array
+    {
+        if (!is_file($path)) {
+            return [];
+        }
+
+        $raw = file_get_contents($path);
+        if ($raw === false) {
+            return [];
+        }
+
+        try {
+            $data = json_decode($raw, true, 512, JSON_THROW_ON_ERROR);
+        } catch (\JsonException) {
+            return [];
+        }
+
+        $fingerprints = [];
+        if (isset($data['entries']) && is_array($data['entries'])) {
+            foreach ($data['entries'] as $entry) {
+                if (is_array($entry) && isset($entry['fingerprint']) && is_string($entry['fingerprint'])) {
+                    $fingerprints[$entry['fingerprint']] = true;
+                }
+            }
+        }
+
+        return $fingerprints;
+    }
+
+    /**
+     * @param list<Finding> $findings
+     */
+    public function save(string $path, array $findings): void
+    {
+        $entries = [];
+        foreach ($findings as $finding) {
+            $entries[] = [
+                'fingerprint' => $finding->fingerprint(),
+                'rule_id' => $finding->ruleId,
+                'target' => $finding->target,
+                'line' => $finding->line,
+                'severity' => $finding->severity->value,
+            ];
+        }
+
+        $payload = [
+            'version' => '1.0',
+            'generated_at' => gmdate('c'),
+            'count' => count($entries),
+            'entries' => $entries,
+        ];
+
+        $dir = dirname($path);
+        if (!is_dir($dir)) {
+            mkdir($dir, 0775, true);
+        }
+
+        file_put_contents($path, json_encode($payload, JSON_PRETTY_PRINT | JSON_UNESCAPED_SLASHES) . "\n");
+    }
+}

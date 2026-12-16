@@ -1,0 +1,7 @@
+/vendor/
+/.phpunit.cache/
+/composer.lock
+/.idea/
+/.vscode/
+*.sarif
+sentinel-baseline.json

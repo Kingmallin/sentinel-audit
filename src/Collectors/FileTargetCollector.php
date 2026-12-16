@@ -1,0 +1,162 @@
+<?php
+
+declare(strict_types=1);
+
+namespace SentinelAudit\Collectors;
+
+use SentinelAudit\Config\Config;
+use SentinelAudit\Core\ScanTarget;
+use SentinelAudit\Core\TargetType;
+use SentinelAudit\Parsers\LanguageDetector;
+use Symfony\Component\Finder\Finder;
+
+final class FileTargetCollector
+{
+    private LanguageDetector $detector;
+
+    public function __construct(?LanguageDetector $detector = null)
+    {
+        $this->detector = $detector ?? new LanguageDetector();
+    }
+
+    /**
+     * @param list<string> $paths
+     * @return array{targets: list<ScanTarget>, errors: list<string>, rootDir: string}
+     */
+    public function collect(array $paths, Config $config): array
+    {
+        $targets = [];
+        $errors = [];
+        $seen = [];
+
+        $firstPath = $paths[0] ?? (getcwd() ?: '.');
+        $rootDir = is_dir($firstPath)
+            ? (realpath($firstPath) ?: $firstPath)
+            : (realpath(dirname($firstPath)) ?: dirname($firstPath));
+
+        foreach ($paths as $inputPath) {
+            if (!file_exists($inputPath)) {
+                $errors[] = sprintf('Target path does not exist: %s', $inputPath);
+                continue;
+            }
+
+            if (is_file($inputPath)) {
+                $real = realpath($inputPath) ?: $inputPath;
+                if (isset($seen[$real])) {
+                    continue;
+                }
+                $seen[$real] = true;
+
+                $relative = $this->relativePath($real, $rootDir);
+                $target = $this->buildFileTarget($real, $relative, $config);
+                if ($target !== null) {
+                    $targets[] = $target;
+                }
+                continue;
+            }
+
+            $baseReal = realpath($inputPath) ?: $inputPath;
+            $finder = (new Finder())
+                ->files()
+                ->in($baseReal)
+                ->ignoreDotFiles(false)
+                ->ignoreVCS(true)
+                ->ignoreUnreadableDirs()
+                ->exclude(['vendor', 'node_modules', '.git', '.phpunit.cache']);
+
+            foreach ($finder as $file) {
+                $real = $file->getRealPath();
+                if ($real === false || isset($seen[$real])) {
+                    continue;
+                }
+                $seen[$real] = true;
+
+                $relative = $this->relativePath($real, $rootDir);
+                if ($config->isPathExcluded($relative)) {
+                    continue;
+                }
+
+                $target = $this->buildFileTarget($real, $relative, $config);
+                if ($target !== null) {
+                    $targets[] = $target;
+                }
+            }
+        }
+
+        return [
+            'targets' => $targets,
+            'errors' => $errors,
+            'rootDir' => $rootDir,
+        ];
+    }
+
+    private function buildFileTarget(string $absolutePath, string $relativePath, Config $config): ?ScanTarget
+    {
+        $detected = $this->detector->detect($relativePath);
+        if ($detected === null) {
+            return null;
+        }
+
+        if (!$config->includeCompiled && $detected['targetType'] === TargetType::CompiledAsset) {
+            return null;
+        }
+
+        $size = @filesize($absolutePath);
+        $lowerBase = strtolower(basename($relativePath));
+
+        // For binary sensitive artifacts (.sqlite, .pem, .key, .map) we still emit a target even without reading huge binary blobs
+        $isMetadataOnlyArtifact = str_ends_with($lowerBase, '.sqlite')
+            || str_ends_with($lowerBase, '.sqlite3')
+            || $detected['language'] === 'sourcemap';
+
+        if ($isMetadataOnlyArtifact) {
+            return new ScanTarget(
+                identifier: $absolutePath,
+                relativePath: $relativePath,
+                type: $detected['targetType'],
+                language: $detected['language'],
+                content: '',
+                metadata: ['size' => $size ?: 0],
+            );
+        }
+
+        if ($size === false || $size > $config->maxFileSizeBytes) {
+            return null;
+        }
+
+        $content = @file_get_contents($absolutePath);
+        if ($content === false) {
+            return null;
+        }
+
+        // Skip binary files containing null bytes
+        if (str_contains($content, "\0")) {
+            return null;
+        }
+
+        return new ScanTarget(
+            identifier: $absolutePath,
+            relativePath: $relativePath,
+            type: $detected['targetType'],
+            language: $detected['language'],
+            content: $content,
+            metadata: ['size' => strlen($content)],
+        );
+    }
+
+    private function relativePath(string $absolutePath, string $rootDir): string
+    {
+        $normAbs = str_replace('\\', '/', $absolutePath);
+        $normRoot = rtrim(str_replace('\\', '/', $rootDir), '/');
+
+        if ($normAbs === $normRoot) {
+            return basename($normAbs);
+        }
+
+        if (str_starts_with($normAbs, $normRoot . '/')) {
+            return substr($normAbs, strlen($normRoot) + 1);
+        }
+
+        return $normAbs;
+    }
+}

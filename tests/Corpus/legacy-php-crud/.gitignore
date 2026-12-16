@@ -1,0 +1,3 @@
+# Intentionally missing .env ignore entry!
+/vendor/
+*.log

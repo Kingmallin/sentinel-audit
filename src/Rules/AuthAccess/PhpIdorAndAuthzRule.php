@@ -1,0 +1,241 @@
+<?php
+
+declare(strict_types=1);
+
+namespace SentinelAudit\Rules\AuthAccess;
+
+use PhpParser\Node;
+use PhpParser\Node\Expr\MethodCall;
+use PhpParser\Node\Expr\StaticCall;
+use PhpParser\Node\Expr\Variable;
+use PhpParser\Node\Identifier;
+use PhpParser\Node\Name;
+use PhpParser\Node\Stmt\ClassMethod;
+use PhpParser\Node\Stmt\Function_;
+use PhpParser\NodeFinder;
+use SentinelAudit\Core\AbstractRule;
+use SentinelAudit\Core\Category;
+use SentinelAudit\Core\ScanContext;
+use SentinelAudit\Core\ScanTarget;
+use SentinelAudit\Core\Severity;
+
+/**
+ * Detects Insecure Direct Object Reference (IDOR / CWE-639), Missing Authorization (CWE-862),
+ * and non-atomic balance/credit check-then-update TOCTOU race conditions (CWE-362)
+ * in PHP handlers and Laravel controllers.
+ */
+final class PhpIdorAndAuthzRule extends AbstractRule
+{
+    private const AUTHZ_SIGNAL_REGEX = '/->authorize\s*\(|Gate::(?:authorize|allows|denies)|->can\s*\(|->cannot\s*\(|abort_if\s*\(|abort_unless\s*\(|policy\s*\(|->where\s*\(\s*[\'"](?:user_id|owner_id|tenant_id|author_id|account_id)[\'"]|\$_SESSION\s*\[\s*[\'"]user_id[\'"]\s*\]|auth\(\)->id\(\)|->user\(\)->id\b|->user\(\)->tenant_id\b/i';
+
+    private const MODEL_LOOKUP_METHODS = ['find', 'findorfail', 'destroy'];
+
+    public function id(): string
+    {
+        return 'PHP_IDOR_MISSING_AUTHZ';
+    }
+
+    public function title(): string
+    {
+        return 'Potential IDOR / missing object-level authorization or balance TOCTOU race';
+    }
+
+    public function description(): string
+    {
+        return 'Flags controller/handler methods fetching, updating, or deleting records directly by ID without ownership/policy checks, and non-atomic balance check-then-update mutations.';
+    }
+
+    public function category(): Category
+    {
+        return Category::AuthAccess;
+    }
+
+    public function defaultSeverity(): Severity
+    {
+        return Severity::High;
+    }
+
+    public function cwe(): ?string
+    {
+        return 'CWE-639';
+    }
+
+    public function owasp(): ?string
+    {
+        return 'A01:2021';
+    }
+
+    public function supports(ScanTarget $target): bool
+    {
+        return $target->language === 'php';
+    }
+
+    public function analyze(ScanTarget $target, ScanContext $context): array
+    {
+        $ast = $context->phpParser->parse($target->content, $target->identifier);
+        if ($ast === null) {
+            return [];
+        }
+
+        $finder = new NodeFinder();
+        $findings = [];
+
+        foreach ($context->taintAnalyzer->analyzeScopes($ast) as $scope) {
+            $node = $scope['node'];
+            if (!$node instanceof ClassMethod && !$node instanceof Function_) {
+                continue;
+            }
+
+            $stmts = $scope['stmts'];
+            $tainted = $scope['taintedVars'];
+            $scopeText = $this->scopeSlice($target, $node);
+            $hasAuthz = preg_match(self::AUTHZ_SIGNAL_REGEX, $scopeText) === 1;
+
+            // 1. Non-atomic balance/credit TOCTOU check-then-update (CWE-362)
+            if (
+                preg_match('/->balance\s*>=?\s*\$\w+/i', $scopeText) === 1
+                && preg_match('/->update\s*\(\s*\[[^\]]*[\'"]balance[\'"]\s*=>/i', $scopeText) === 1
+                && preg_match('/DB::transaction|lockForUpdate|sharedLock|->decrement\s*\(/i', $scopeText) !== 1
+            ) {
+                foreach ($finder->findInstanceOf($stmts, Node\Stmt\If_::class) as $ifStmt) {
+                    $line = $ifStmt->getStartLine();
+                    if (stripos((string) $target->lineAt($line), 'balance') !== false) {
+                        $findings[] = $this->finding(
+                            target: $target,
+                            description: 'Check-then-update on account balance runs without a database transaction, row lock (lockForUpdate), or positive-amount validation (TOCTOU race condition & negative-amount exploit, CWE-362).',
+                            remediation: 'Validate amount > 0 and perform balance changes atomically inside DB::transaction() with ->lockForUpdate() or a conditional atomic UPDATE WHERE balance >= ?.',
+                            line: $line,
+                            snippet: $target->lineAt($line),
+                            severity: Severity::High,
+                        );
+                        break;
+                    }
+                }
+            }
+
+            if ($hasAuthz) {
+                continue;
+            }
+
+            // 2. Direct Model::findOrFail($id) / Model::destroy($id) without ownership or Policy check
+            $flaggedInScope = false;
+            foreach ($finder->findInstanceOf($stmts, StaticCall::class) as $call) {
+                if (!$call->class instanceof Name || !$call->name instanceof Identifier) {
+                    continue;
+                }
+                $cls = $call->class->getLast();
+                $method = strtolower($call->name->toString());
+                if (!in_array($method, self::MODEL_LOOKUP_METHODS, true)) {
+                    continue;
+                }
+                if (in_array(strtolower($cls), ['db', 'cache', 'config', 'route', 'log', 'auth', 'http', 'blade', 'schema', 'redirect', 'process'], true)) {
+                    continue;
+                }
+                $args = $call->getArgs();
+                if ($args === []) {
+                    continue;
+                }
+
+                $arg = $args[0]->value;
+                $isUserIdOrRouteId = $context->taintAnalyzer->taintSource($arg, $tainted) !== null
+                    || ($arg instanceof Variable && is_string($arg->name) && in_array($arg->name, $scope['params'], true));
+
+                if ($isUserIdOrRouteId) {
+                    $line = $call->getStartLine();
+                    $isDestructive = $method === 'destroy' || preg_match('/->(?:update|delete|save|forceFill)\s*\(/i', $scopeText) === 1;
+                    $findings[] = $this->finding(
+                        target: $target,
+                        description: sprintf(
+                            '%s::%s() accesses or mutates a record directly by ID without verifying ownership or authorization policy (IDOR / CWE-639).',
+                            $cls,
+                            $call->name->toString()
+                        ),
+                        remediation: 'Enforce object-level authorization using $this->authorize("view"|"update"|"delete", $model), Laravel Policies/Gates, or scope queries to the authenticated user/tenant.',
+                        line: $line,
+                        snippet: $target->lineAt($line),
+                        severity: $isDestructive ? Severity::Critical : Severity::High,
+                    );
+                    $flaggedInScope = true;
+                    break;
+                }
+            }
+
+            if ($flaggedInScope) {
+                continue;
+            }
+
+            // 3. Route-model-bound Eloquent mutation ($article->delete() / $comment->update(...)) without policy/ownership check (CWE-862 / CWE-639)
+            $modelParamNames = [];
+            foreach ($node->getParams() as $param) {
+                if ($param->type instanceof Name && $param->var instanceof Variable && is_string($param->var->name)) {
+                    $typeName = $param->type->getLast();
+                    if (!in_array(strtolower($typeName), ['request', 'pdo', 'mysqli', 'closure', 'string', 'int', 'array', 'bool'], true)) {
+                        $modelParamNames[] = $param->var->name;
+                    }
+                }
+            }
+
+            if ($modelParamNames !== []) {
+                foreach ($finder->findInstanceOf($stmts, MethodCall::class) as $call) {
+                    if (!$call->name instanceof Identifier || !$call->var instanceof Variable || !is_string($call->var->name)) {
+                        continue;
+                    }
+                    $method = strtolower($call->name->toString());
+                    if (in_array($call->var->name, $modelParamNames, true) && in_array($method, ['update', 'delete', 'forceDelete', 'save'], true)) {
+                        $line = $call->getStartLine();
+                        $findings[] = $this->finding(
+                            target: $target,
+                            description: sprintf(
+                                'Route-bound model "$%s->%s()" modifies or deletes a record without an authorization or ownership check (CWE-639 / CWE-862).',
+                                $call->var->name,
+                                $call->name->toString()
+                            ),
+                            remediation: 'Authorize the action with $this->authorize(...) / Gate::authorize(...) or route ->can(...) middleware before mutating or deleting the model.',
+                            line: $line,
+                            snippet: $target->lineAt($line),
+                            severity: Severity::High,
+                        );
+                        $flaggedInScope = true;
+                        break;
+                    }
+                }
+            }
+
+            if ($flaggedInScope) {
+                continue;
+            }
+
+            // 4. Procedural PDO lookup by GET/POST ID without user/session scoping: SELECT * FROM invoices WHERE id = ? -> execute([$_GET['invoice_id']])
+            if (
+                preg_match('/SELECT\s+.*?\s+FROM\s+\w+\s+WHERE\s+id\s*=\s*\?/i', $scopeText) === 1
+                && preg_match('/->execute\s*\(\s*\[[^\]]*\$_(?:GET|POST|REQUEST)\s*\[/i', $scopeText) === 1
+            ) {
+                foreach ($finder->findInstanceOf($stmts, MethodCall::class) as $call) {
+                    if ($call->name instanceof Identifier && strtolower($call->name->toString()) === 'execute') {
+                        $line = $call->getStartLine();
+                        $findings[] = $this->finding(
+                            target: $target,
+                            description: 'Database query fetches a record solely by client-supplied ID without filtering by the authenticated user or tenant (IDOR, CWE-639).',
+                            remediation: 'Include an ownership predicate (e.g. WHERE id = ? AND user_id = ?) bound to the server-side authenticated session user ID.',
+                            line: $line,
+                            snippet: $target->lineAt($line),
+                            severity: Severity::High,
+                        );
+                        break;
+                    }
+                }
+            }
+        }
+
+        return $findings;
+    }
+
+    private function scopeSlice(ScanTarget $target, Node $node): string
+    {
+        $lines = $target->lines();
+        $start = max(0, $node->getStartLine() - 1);
+        $end = max($start, $node->getEndLine() - 1);
+
+        return implode("\n", array_slice($lines, $start, $end - $start + 1));
+    }
+}

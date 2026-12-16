@@ -1,0 +1,2046 @@
+{
+  "note": "Vulnerabilities planted on top of the original corpus, in 3 batches (3 = tricky). also_accept lists other lines where reporting the same flaw is equally correct. expected_rule reflects the rules that existed when batches 1 and 2 were written and is not set for batch 3.",
+  "projects": {
+    "legacy-php-crud": [
+      {
+        "file": "handlers/login.php",
+        "line": 12,
+        "cwe": "CWE-798",
+        "severity": "critical",
+        "description": "Hardcoded backdoor password",
+        "expected_rule": "SECRET_HARDCODED_CREDENTIAL",
+        "batch": 1
+      },
+      {
+        "file": "handlers/login.php",
+        "line": 18,
+        "cwe": "CWE-89",
+        "severity": "critical",
+        "description": "SQL injection in login (auth bypass)",
+        "expected_rule": "PHP_DYNAMIC_DB_QUERY",
+        "batch": 1
+      },
+      {
+        "file": "handlers/login.php",
+        "line": 22,
+        "cwe": "CWE-79",
+        "severity": "high",
+        "description": "Reflected XSS of the email, plus user enumeration",
+        "expected_rule": null,
+        "batch": 1
+      },
+      {
+        "file": "handlers/login.php",
+        "line": 26,
+        "cwe": "CWE-916",
+        "severity": "high",
+        "description": "Unsalted MD5 with loose comparison (magic hashes)",
+        "expected_rule": "PHP_WEAK_CRYPTO_HASH",
+        "batch": 1
+      },
+      {
+        "file": "handlers/login.php",
+        "line": 27,
+        "cwe": "CWE-384",
+        "severity": "medium",
+        "description": "Session fixation: id not regenerated on login",
+        "expected_rule": null,
+        "batch": 1
+      },
+      {
+        "file": "handlers/login.php",
+        "line": 37,
+        "cwe": "CWE-565",
+        "severity": "critical",
+        "description": "Admin check trusts a client cookie",
+        "expected_rule": null,
+        "batch": 1
+      },
+      {
+        "file": "handlers/login.php",
+        "line": 38,
+        "cwe": "CWE-698",
+        "severity": "high",
+        "description": "No exit after the redirect, so the protected page still runs",
+        "expected_rule": null,
+        "batch": 1
+      },
+      {
+        "file": "handlers/comments.php",
+        "line": 19,
+        "cwe": "CWE-79",
+        "severity": "high",
+        "description": "Stored XSS: saved comment body echoed raw",
+        "expected_rule": null,
+        "batch": 1
+      },
+      {
+        "file": "handlers/customer.php",
+        "line": 10,
+        "cwe": "CWE-89",
+        "severity": "high",
+        "description": "SQL injection via ORDER BY (built in a variable first)",
+        "expected_rule": "PHP_DYNAMIC_DB_QUERY",
+        "batch": 1
+      },
+      {
+        "file": "handlers/customer.php",
+        "line": 16,
+        "cwe": "CWE-639",
+        "severity": "high",
+        "description": "IDOR: any invoice readable by id",
+        "expected_rule": null,
+        "batch": 1
+      },
+      {
+        "file": "handlers/customer.php",
+        "line": 25,
+        "cwe": "CWE-79",
+        "severity": "high",
+        "description": "Reflected XSS via search term",
+        "expected_rule": null,
+        "batch": 1
+      },
+      {
+        "file": "handlers/files.php",
+        "line": 8,
+        "cwe": "CWE-434",
+        "severity": "critical",
+        "description": "Unrestricted upload into the web root",
+        "expected_rule": null,
+        "batch": 1
+      },
+      {
+        "file": "handlers/files.php",
+        "line": 17,
+        "cwe": "CWE-22",
+        "severity": "high",
+        "description": "Path traversal on download",
+        "expected_rule": null,
+        "batch": 1
+      },
+      {
+        "file": "handlers/files.php",
+        "line": 22,
+        "cwe": "CWE-98",
+        "severity": "critical",
+        "description": "Local file inclusion via page parameter",
+        "expected_rule": null,
+        "batch": 1
+      },
+      {
+        "file": "handlers/integrations.php",
+        "line": 9,
+        "cwe": "CWE-918",
+        "severity": "high",
+        "description": "SSRF via logo URL",
+        "expected_rule": null,
+        "batch": 1
+      },
+      {
+        "file": "handlers/integrations.php",
+        "line": 15,
+        "cwe": "CWE-295",
+        "severity": "medium",
+        "description": "TLS verification disabled",
+        "expected_rule": null,
+        "batch": 1
+      },
+      {
+        "file": "handlers/integrations.php",
+        "line": 24,
+        "cwe": "CWE-611",
+        "severity": "high",
+        "description": "XXE: external entities enabled",
+        "expected_rule": null,
+        "batch": 1
+      },
+      {
+        "file": "handlers/integrations.php",
+        "line": 30,
+        "cwe": "CWE-78",
+        "severity": "critical",
+        "description": "Command injection via host",
+        "expected_rule": "PHP_DANGEROUS_CODE_EXEC",
+        "batch": 1
+      },
+      {
+        "file": "handlers/integrations.php",
+        "line": 37,
+        "cwe": "CWE-95",
+        "severity": "critical",
+        "description": "Code injection via formula",
+        "expected_rule": "PHP_DANGEROUS_CODE_EXEC",
+        "batch": 1
+      },
+      {
+        "file": "public/index.php",
+        "line": 41,
+        "cwe": "CWE-79",
+        "severity": "high",
+        "description": "Reflected XSS, reachable in a live scan",
+        "expected_rule": null,
+        "batch": 1
+      },
+      {
+        "file": "handlers/account.php",
+        "line": 7,
+        "cwe": "CWE-621",
+        "severity": "high",
+        "description": "extract() on request data overwrites variables",
+        "expected_rule": null,
+        "batch": 2
+      },
+      {
+        "file": "handlers/account.php",
+        "line": 15,
+        "cwe": "CWE-384",
+        "severity": "high",
+        "description": "Session id accepted from the URL (fixation)",
+        "expected_rule": null,
+        "batch": 2
+      },
+      {
+        "file": "handlers/account.php",
+        "line": 23,
+        "cwe": "CWE-352",
+        "severity": "high",
+        "description": "Password change via GET: no CSRF token, no current password",
+        "expected_rule": null,
+        "batch": 2
+      },
+      {
+        "file": "handlers/account.php",
+        "line": 28,
+        "cwe": "CWE-522",
+        "severity": "high",
+        "description": "Remember-me cookie contains the password hash and is unsigned",
+        "expected_rule": null,
+        "batch": 2
+      },
+      {
+        "file": "handlers/account.php",
+        "line": 33,
+        "cwe": "CWE-90",
+        "severity": "high",
+        "description": "LDAP injection; password never checked",
+        "expected_rule": null,
+        "batch": 2
+      },
+      {
+        "file": "handlers/reports.php",
+        "line": 9,
+        "cwe": "CWE-1236",
+        "severity": "low",
+        "description": "CSV formula injection",
+        "expected_rule": null,
+        "batch": 2
+      },
+      {
+        "file": "handlers/reports.php",
+        "line": 17,
+        "cwe": "CWE-95",
+        "severity": "critical",
+        "description": "User picks which PHP function to call",
+        "expected_rule": "PHP_DANGEROUS_CODE_EXEC",
+        "batch": 2
+      },
+      {
+        "file": "handlers/reports.php",
+        "line": 22,
+        "cwe": "CWE-22",
+        "severity": "high",
+        "description": "Arbitrary file deletion",
+        "expected_rule": null,
+        "batch": 2
+      },
+      {
+        "file": "handlers/reports.php",
+        "line": 27,
+        "cwe": "CWE-94",
+        "severity": "critical",
+        "description": "Arbitrary file write, leads to code execution",
+        "expected_rule": null,
+        "batch": 2
+      },
+      {
+        "file": "handlers/reports.php",
+        "line": 32,
+        "cwe": "CWE-93",
+        "severity": "medium",
+        "description": "Email header injection via From",
+        "expected_rule": null,
+        "batch": 2
+      },
+      {
+        "file": "handlers/reports.php",
+        "line": 40,
+        "cwe": "CWE-209",
+        "severity": "low",
+        "description": "SQL error and stack trace shown to the user",
+        "expected_rule": null,
+        "batch": 2
+      },
+      {
+        "file": "handlers/reports.php",
+        "line": 49,
+        "cwe": "CWE-89",
+        "severity": "high",
+        "description": "Second-order SQL injection from a stored name",
+        "expected_rule": "PHP_DYNAMIC_DB_QUERY",
+        "batch": 2
+      },
+      {
+        "file": "handlers/orders.php",
+        "line": 7,
+        "cwe": "CWE-89",
+        "severity": "critical",
+        "description": "SQL injection passed into a helper class in another file",
+        "expected_rule": null,
+        "also_accept": [
+          {
+            "file": "lib/Repository.php",
+            "line": 13
+          }
+        ],
+        "batch": 3
+      },
+      {
+        "file": "handlers/orders.php",
+        "line": 15,
+        "cwe": "CWE-89",
+        "severity": "high",
+        "description": "SQL injection through array keys; only the values are bound",
+        "expected_rule": null,
+        "also_accept": [
+          {
+            "file": "handlers/orders.php",
+            "line": 19
+          }
+        ],
+        "batch": 3
+      },
+      {
+        "file": "handlers/orders.php",
+        "line": 27,
+        "cwe": "CWE-863",
+        "severity": "critical",
+        "description": "= instead of ==: everyone passes the admin check",
+        "expected_rule": null,
+        "also_accept": [],
+        "batch": 3
+      },
+      {
+        "file": "handlers/orders.php",
+        "line": 34,
+        "cwe": "CWE-915",
+        "severity": "critical",
+        "description": "User can write any session value, including user_id",
+        "expected_rule": null,
+        "also_accept": [],
+        "batch": 3
+      },
+      {
+        "file": "handlers/profile.php",
+        "line": 7,
+        "cwe": "CWE-79",
+        "severity": "high",
+        "description": "Reflected XSS: clean() only trims, and output is via printf",
+        "expected_rule": null,
+        "also_accept": [],
+        "batch": 3
+      },
+      {
+        "file": "handlers/profile.php",
+        "line": 12,
+        "cwe": "CWE-79",
+        "severity": "medium",
+        "description": "htmlspecialchars does not stop javascript: links",
+        "expected_rule": null,
+        "also_accept": [],
+        "batch": 3
+      },
+      {
+        "file": "handlers/profile.php",
+        "line": 18,
+        "cwe": "CWE-79",
+        "severity": "high",
+        "description": "Escaping undone before output",
+        "expected_rule": null,
+        "also_accept": [],
+        "batch": 3
+      },
+      {
+        "file": "handlers/profile.php",
+        "line": 26,
+        "cwe": "CWE-640",
+        "severity": "high",
+        "description": "Reset link built from the Host header (token theft)",
+        "expected_rule": null,
+        "also_accept": [],
+        "batch": 3
+      },
+      {
+        "file": "handlers/media.php",
+        "line": 10,
+        "cwe": "CWE-434",
+        "severity": "critical",
+        "description": "Upload denylist bypassed by .PHP or .phar",
+        "expected_rule": null,
+        "also_accept": [
+          {
+            "file": "handlers/media.php",
+            "line": 14
+          }
+        ],
+        "batch": 3
+      },
+      {
+        "file": "handlers/media.php",
+        "line": 21,
+        "cwe": "CWE-434",
+        "severity": "critical",
+        "description": "ZIP contents unpacked into the web root unchecked",
+        "expected_rule": null,
+        "also_accept": [],
+        "batch": 3
+      },
+      {
+        "file": "handlers/media.php",
+        "line": 29,
+        "cwe": "CWE-95",
+        "severity": "critical",
+        "description": "User picks the callback function",
+        "expected_rule": null,
+        "also_accept": [],
+        "batch": 3
+      },
+      {
+        "file": "handlers/media.php",
+        "line": 36,
+        "cwe": "CWE-470",
+        "severity": "high",
+        "description": "User picks which class is created",
+        "expected_rule": null,
+        "also_accept": [],
+        "batch": 3
+      },
+      {
+        "file": "handlers/media.php",
+        "line": 41,
+        "cwe": "CWE-78",
+        "severity": "critical",
+        "description": "Command injection via backticks",
+        "expected_rule": null,
+        "also_accept": [],
+        "batch": 3
+      },
+      {
+        "file": "handlers/media.php",
+        "line": 47,
+        "cwe": "CWE-78",
+        "severity": "critical",
+        "description": "escapeshellarg placed inside quotes cancels itself out",
+        "expected_rule": null,
+        "also_accept": [],
+        "batch": 3
+      },
+      {
+        "file": "handlers/media.php",
+        "line": 54,
+        "cwe": "CWE-22",
+        "severity": "medium",
+        "description": "Prefix check allows /srv/uploads-private",
+        "expected_rule": null,
+        "also_accept": [
+          {
+            "file": "handlers/media.php",
+            "line": 59
+          }
+        ],
+        "batch": 3
+      },
+      {
+        "file": "handlers/media.php",
+        "line": 67,
+        "cwe": "CWE-918",
+        "severity": "high",
+        "description": "Suffix check allows evilpartner.example, and redirects are followed",
+        "expected_rule": null,
+        "also_accept": [
+          {
+            "file": "handlers/media.php",
+            "line": 71
+          },
+          {
+            "file": "handlers/media.php",
+            "line": 72
+          }
+        ],
+        "batch": 3
+      }
+    ],
+    "laravel-saas-app": [
+      {
+        "file": "app/Http/Controllers/AccountController.php",
+        "line": 15,
+        "cwe": "CWE-532",
+        "severity": "medium",
+        "description": "Plaintext passwords written to the log",
+        "expected_rule": null,
+        "batch": 1
+      },
+      {
+        "file": "app/Http/Controllers/AccountController.php",
+        "line": 19,
+        "cwe": "CWE-256",
+        "severity": "critical",
+        "description": "Passwords stored and compared in plaintext",
+        "expected_rule": null,
+        "batch": 1
+      },
+      {
+        "file": "app/Http/Controllers/AccountController.php",
+        "line": 20,
+        "cwe": "CWE-384",
+        "severity": "medium",
+        "description": "Session fixation: session not regenerated",
+        "expected_rule": null,
+        "batch": 1
+      },
+      {
+        "file": "app/Http/Controllers/AccountController.php",
+        "line": 31,
+        "cwe": "CWE-640",
+        "severity": "high",
+        "description": "Predictable password reset token",
+        "expected_rule": "PHP_WEAK_CRYPTO_HASH",
+        "batch": 1
+      },
+      {
+        "file": "app/Http/Controllers/AccountController.php",
+        "line": 35,
+        "cwe": "CWE-200",
+        "severity": "critical",
+        "description": "Reset token returned in the response",
+        "expected_rule": null,
+        "batch": 1
+      },
+      {
+        "file": "app/Http/Controllers/AccountController.php",
+        "line": 40,
+        "cwe": "CWE-639",
+        "severity": "critical",
+        "description": "IDOR: any user profile can be updated",
+        "expected_rule": null,
+        "batch": 1
+      },
+      {
+        "file": "app/Http/Controllers/AccountController.php",
+        "line": 41,
+        "cwe": "CWE-915",
+        "severity": "high",
+        "description": "Mass assignment, including is_admin",
+        "expected_rule": "PHP_MASS_ASSIGNMENT",
+        "batch": 1
+      },
+      {
+        "file": "routes/web.php",
+        "line": 29,
+        "cwe": "CWE-306",
+        "severity": "critical",
+        "description": "Unauthenticated login as any user",
+        "expected_rule": "AUTH_UNPROTECTED_ROUTE",
+        "batch": 1
+      },
+      {
+        "file": "routes/web.php",
+        "line": 27,
+        "cwe": "CWE-307",
+        "severity": "medium",
+        "description": "Login has no rate limit",
+        "expected_rule": "AUTH_MISSING_THROTTLE",
+        "batch": 1
+      },
+      {
+        "file": "routes/web.php",
+        "line": 28,
+        "cwe": "CWE-307",
+        "severity": "medium",
+        "description": "Password reset has no rate limit",
+        "expected_rule": "AUTH_MISSING_THROTTLE",
+        "batch": 1
+      },
+      {
+        "file": "app/Http/Controllers/DocumentController.php",
+        "line": 15,
+        "cwe": "CWE-639",
+        "severity": "high",
+        "description": "IDOR: any tenant document readable",
+        "expected_rule": null,
+        "batch": 1
+      },
+      {
+        "file": "app/Http/Controllers/DocumentController.php",
+        "line": 22,
+        "cwe": "CWE-89",
+        "severity": "critical",
+        "description": "SQL injection in search",
+        "expected_rule": "PHP_DYNAMIC_DB_QUERY",
+        "batch": 1
+      },
+      {
+        "file": "app/Http/Controllers/DocumentController.php",
+        "line": 27,
+        "cwe": "CWE-22",
+        "severity": "high",
+        "description": "Path traversal on download",
+        "expected_rule": null,
+        "batch": 1
+      },
+      {
+        "file": "app/Http/Controllers/DocumentController.php",
+        "line": 33,
+        "cwe": "CWE-434",
+        "severity": "critical",
+        "description": "Unrestricted upload into public/",
+        "expected_rule": null,
+        "batch": 1
+      },
+      {
+        "file": "app/Http/Controllers/DocumentController.php",
+        "line": 40,
+        "cwe": "CWE-918",
+        "severity": "high",
+        "description": "SSRF, with TLS verification off",
+        "expected_rule": null,
+        "batch": 1
+      },
+      {
+        "file": "app/Http/Controllers/DocumentController.php",
+        "line": 51,
+        "cwe": "CWE-601",
+        "severity": "medium",
+        "description": "Open redirect via next",
+        "expected_rule": "PHP_OPEN_REDIRECT",
+        "batch": 1
+      },
+      {
+        "file": "app/Http/Controllers/DocumentController.php",
+        "line": 57,
+        "cwe": "CWE-78",
+        "severity": "critical",
+        "description": "Command injection via size",
+        "expected_rule": "PHP_DANGEROUS_CODE_EXEC",
+        "batch": 1
+      },
+      {
+        "file": "app/Http/Controllers/DocumentController.php",
+        "line": 64,
+        "cwe": "CWE-502",
+        "severity": "critical",
+        "description": "Cookie deserialization",
+        "expected_rule": "PHP_UNSAFE_DESERIALIZATION",
+        "batch": 1
+      },
+      {
+        "file": "app/Http/Controllers/WebhookController.php",
+        "line": 10,
+        "cwe": "CWE-798",
+        "severity": "high",
+        "description": "Hardcoded webhook secret",
+        "expected_rule": "SECRET_HARDCODED_CREDENTIAL",
+        "batch": 1
+      },
+      {
+        "file": "app/Http/Controllers/WebhookController.php",
+        "line": 16,
+        "cwe": "CWE-347",
+        "severity": "critical",
+        "description": "Signature bypass via test parameter, plus loose comparison",
+        "expected_rule": null,
+        "batch": 1
+      },
+      {
+        "file": "app/Http/Controllers/WebhookController.php",
+        "line": 27,
+        "cwe": "CWE-347",
+        "severity": "critical",
+        "description": "JWT payload trusted without checking the signature",
+        "expected_rule": null,
+        "batch": 1
+      },
+      {
+        "file": "app/Http/Middleware/EnsureTenantAdmin.php",
+        "line": 12,
+        "cwe": "CWE-290",
+        "severity": "critical",
+        "description": "Admin check trusts a request header",
+        "expected_rule": null,
+        "batch": 1
+      },
+      {
+        "file": "app/Models/User.php",
+        "line": 9,
+        "cwe": "CWE-915",
+        "severity": "high",
+        "description": "is_admin is mass assignable",
+        "expected_rule": "PHP_MASS_ASSIGNMENT",
+        "batch": 1
+      },
+      {
+        "file": "resources/views/document.blade.php",
+        "line": 8,
+        "cwe": "CWE-79",
+        "severity": "medium",
+        "description": "Stored XSS via javascript: link",
+        "expected_rule": null,
+        "batch": 1
+      },
+      {
+        "file": "resources/views/document.blade.php",
+        "line": 9,
+        "cwe": "CWE-79",
+        "severity": "high",
+        "description": "Stored XSS in comment body",
+        "expected_rule": "BLADE_UNESCAPED_OUTPUT",
+        "batch": 1
+      },
+      {
+        "file": "resources/views/document.blade.php",
+        "line": 13,
+        "cwe": "CWE-352",
+        "severity": "medium",
+        "description": "Comment form has no CSRF token",
+        "expected_rule": "FORM_MISSING_CSRF",
+        "batch": 1
+      },
+      {
+        "file": "resources/views/document.blade.php",
+        "line": 20,
+        "cwe": "CWE-79",
+        "severity": "high",
+        "description": "Reflected XSS inside a script block",
+        "expected_rule": "BLADE_UNESCAPED_OUTPUT",
+        "batch": 1
+      },
+      {
+        "file": "app/Http/Controllers/TeamController.php",
+        "line": 16,
+        "cwe": "CWE-89",
+        "severity": "critical",
+        "description": "SQL injection, and tenant chosen by the client",
+        "expected_rule": "PHP_DYNAMIC_DB_QUERY",
+        "batch": 2
+      },
+      {
+        "file": "app/Http/Controllers/TeamController.php",
+        "line": 18,
+        "cwe": "CWE-200",
+        "severity": "high",
+        "description": "Password hashes and remember tokens returned by the API",
+        "expected_rule": null,
+        "batch": 2
+      },
+      {
+        "file": "app/Http/Controllers/TeamController.php",
+        "line": 23,
+        "cwe": "CWE-1336",
+        "severity": "critical",
+        "description": "Server-side template injection, leads to code execution",
+        "expected_rule": null,
+        "batch": 2
+      },
+      {
+        "file": "app/Http/Controllers/TeamController.php",
+        "line": 30,
+        "cwe": "CWE-287",
+        "severity": "critical",
+        "description": "OTP bypass: missing code equals missing input (null == null)",
+        "expected_rule": null,
+        "batch": 2
+      },
+      {
+        "file": "app/Http/Controllers/TeamController.php",
+        "line": 42,
+        "cwe": "CWE-362",
+        "severity": "high",
+        "description": "Race condition on balance; negative amounts add credit",
+        "expected_rule": null,
+        "batch": 2
+      },
+      {
+        "file": "app/Http/Controllers/TeamController.php",
+        "line": 51,
+        "cwe": "CWE-942",
+        "severity": "high",
+        "description": "Any Origin reflected with credentials",
+        "expected_rule": "AUTH_PERMISSIVE_CORS",
+        "batch": 2
+      },
+      {
+        "file": "app/Http/Controllers/TeamController.php",
+        "line": 57,
+        "cwe": "CWE-639",
+        "severity": "critical",
+        "description": "Any user can delete any account",
+        "expected_rule": null,
+        "batch": 2
+      },
+      {
+        "file": "app/Models/ApiKey.php",
+        "line": 9,
+        "cwe": "CWE-915",
+        "severity": "medium",
+        "description": "Model fully mass assignable",
+        "expected_rule": "PHP_MASS_ASSIGNMENT",
+        "batch": 2
+      },
+      {
+        "file": "app/Models/ApiKey.php",
+        "line": 13,
+        "cwe": "CWE-338",
+        "severity": "high",
+        "description": "Predictable API key",
+        "expected_rule": "PHP_WEAK_CRYPTO_HASH",
+        "batch": 2
+      },
+      {
+        "file": "app/Models/ApiKey.php",
+        "line": 21,
+        "cwe": "CWE-327",
+        "severity": "high",
+        "description": "ECB mode with a hardcoded key",
+        "expected_rule": null,
+        "batch": 2
+      },
+      {
+        "file": "resources/views/team.blade.php",
+        "line": 5,
+        "cwe": "CWE-79",
+        "severity": "medium",
+        "description": "Unescaped flash message",
+        "expected_rule": "BLADE_UNESCAPED_OUTPUT",
+        "batch": 2
+      },
+      {
+        "file": "resources/views/team.blade.php",
+        "line": 8,
+        "cwe": "CWE-79",
+        "severity": "high",
+        "description": "Stored XSS: HTML escaping does not protect a JS string",
+        "expected_rule": null,
+        "batch": 2
+      },
+      {
+        "file": "resources/views/team.blade.php",
+        "line": 12,
+        "cwe": "CWE-598",
+        "severity": "high",
+        "description": "Password submitted by GET",
+        "expected_rule": "FORM_SENSITIVE_GET_METHOD",
+        "batch": 2
+      },
+      {
+        "file": "routes/web.php",
+        "line": 50,
+        "cwe": "CWE-307",
+        "severity": "high",
+        "description": "OTP check has no rate limit",
+        "expected_rule": "AUTH_MISSING_THROTTLE",
+        "batch": 2
+      },
+      {
+        "file": "routes/web.php",
+        "line": 51,
+        "cwe": "CWE-306",
+        "severity": "high",
+        "description": "Admin export needs no login",
+        "expected_rule": "AUTH_UNPROTECTED_ROUTE",
+        "batch": 2
+      },
+      {
+        "file": "routes/web.php",
+        "line": 56,
+        "cwe": "CWE-352",
+        "severity": "medium",
+        "description": "Deletion through a GET link (CSRF)",
+        "expected_rule": null,
+        "batch": 2
+      },
+      {
+        "file": "app/Http/Controllers/WorkspaceController.php",
+        "line": 24,
+        "cwe": "CWE-89",
+        "severity": "critical",
+        "description": "SQL injection passed into a service in another file",
+        "expected_rule": null,
+        "also_accept": [
+          {
+            "file": "app/Services/ReportService.php",
+            "line": 11
+          }
+        ],
+        "batch": 3
+      },
+      {
+        "file": "app/Http/Controllers/WorkspaceController.php",
+        "line": 29,
+        "cwe": "CWE-89",
+        "severity": "critical",
+        "description": "SQL injection inside a model scope",
+        "expected_rule": null,
+        "also_accept": [
+          {
+            "file": "app/Models/Profile.php",
+            "line": 19
+          }
+        ],
+        "batch": 3
+      },
+      {
+        "file": "app/Http/Controllers/WorkspaceController.php",
+        "line": 34,
+        "cwe": "CWE-78",
+        "severity": "critical",
+        "description": "Command injection in a queued job",
+        "expected_rule": null,
+        "also_accept": [
+          {
+            "file": "app/Jobs/ExtractImport.php",
+            "line": 19
+          }
+        ],
+        "batch": 3
+      },
+      {
+        "file": "app/Http/Controllers/WorkspaceController.php",
+        "line": 41,
+        "cwe": "CWE-524",
+        "severity": "high",
+        "description": "Cache key shared by all tenants leaks invoices",
+        "expected_rule": null,
+        "also_accept": [],
+        "batch": 3
+      },
+      {
+        "file": "app/Http/Controllers/WorkspaceController.php",
+        "line": 50,
+        "cwe": "CWE-470",
+        "severity": "critical",
+        "description": "User picks which model method runs",
+        "expected_rule": null,
+        "also_accept": [],
+        "batch": 3
+      },
+      {
+        "file": "app/Http/Controllers/WorkspaceController.php",
+        "line": 56,
+        "cwe": "CWE-915",
+        "severity": "critical",
+        "description": "Query builder update skips $fillable, so is_admin can be set",
+        "expected_rule": null,
+        "also_accept": [],
+        "batch": 3
+      },
+      {
+        "file": "app/Http/Controllers/WorkspaceController.php",
+        "line": 64,
+        "cwe": "CWE-89",
+        "severity": "high",
+        "description": "SQL injection through Rule::unique()->ignore()",
+        "expected_rule": null,
+        "also_accept": [],
+        "batch": 3
+      },
+      {
+        "file": "app/Http/Controllers/WorkspaceController.php",
+        "line": 76,
+        "cwe": "CWE-287",
+        "severity": "high",
+        "description": "Logged in before two-factor is checked",
+        "expected_rule": null,
+        "also_accept": [
+          {
+            "file": "app/Http/Controllers/WorkspaceController.php",
+            "line": 79
+          }
+        ],
+        "batch": 3
+      },
+      {
+        "file": "app/Http/Controllers/WorkspaceController.php",
+        "line": 86,
+        "cwe": "CWE-640",
+        "severity": "high",
+        "description": "Reset link built from the Host header",
+        "expected_rule": null,
+        "also_accept": [],
+        "batch": 3
+      },
+      {
+        "file": "app/Http/Controllers/WorkspaceController.php",
+        "line": 98,
+        "cwe": "CWE-347",
+        "severity": "critical",
+        "description": "JWT algorithm chosen by the token",
+        "expected_rule": null,
+        "also_accept": [],
+        "batch": 3
+      },
+      {
+        "file": "app/Models/Profile.php",
+        "line": 14,
+        "cwe": "CWE-79",
+        "severity": "high",
+        "description": "Stored XSS: HtmlString turns off {{ }} escaping",
+        "expected_rule": null,
+        "also_accept": [
+          {
+            "file": "resources/views/profile.blade.php",
+            "line": 5
+          }
+        ],
+        "batch": 3
+      },
+      {
+        "file": "app/Policies/DocumentPolicy.php",
+        "line": 12,
+        "cwe": "CWE-863",
+        "severity": "critical",
+        "description": "= instead of ===: policy always allows",
+        "expected_rule": null,
+        "also_accept": [],
+        "batch": 3
+      },
+      {
+        "file": "app/Providers/AuthServiceProvider.php",
+        "line": 13,
+        "cwe": "CWE-863",
+        "severity": "high",
+        "description": "Email substring grants every permission",
+        "expected_rule": null,
+        "also_accept": [
+          {
+            "file": "app/Providers/AuthServiceProvider.php",
+            "line": 12
+          }
+        ],
+        "batch": 3
+      },
+      {
+        "file": "routes/channels.php",
+        "line": 5,
+        "cwe": "CWE-639",
+        "severity": "high",
+        "description": "Any user can listen to any tenant channel",
+        "expected_rule": null,
+        "also_accept": [],
+        "batch": 3
+      },
+      {
+        "file": "routes/web.php",
+        "line": 67,
+        "cwe": "CWE-306",
+        "severity": "high",
+        "description": "Login requirement removed from one route inside a protected group",
+        "expected_rule": null,
+        "also_accept": [],
+        "batch": 3
+      }
+    ],
+    "vue-spa-compiled": [
+      {
+        "file": "src/views/CommentThread.vue",
+        "line": 4,
+        "cwe": "CWE-79",
+        "severity": "medium",
+        "description": "Stored XSS via javascript: link",
+        "expected_rule": "VUE_UNSAFE_HREF_BINDING",
+        "batch": 1
+      },
+      {
+        "file": "src/views/CommentThread.vue",
+        "line": 5,
+        "cwe": "CWE-79",
+        "severity": "high",
+        "description": "Stored XSS in comment body",
+        "expected_rule": "VUE_V_HTML_XSS",
+        "batch": 1
+      },
+      {
+        "file": "src/views/CommentThread.vue",
+        "line": 27,
+        "cwe": "CWE-79",
+        "severity": "medium",
+        "description": "HTML saved in localStorage is run on load",
+        "expected_rule": "JS_DANGEROUS_DOM_SINK",
+        "batch": 1
+      },
+      {
+        "file": "src/views/AccountSettings.vue",
+        "line": 3,
+        "cwe": "CWE-79",
+        "severity": "high",
+        "description": "iframe src taken from the URL",
+        "expected_rule": "VUE_UNSAFE_HREF_BINDING",
+        "batch": 1
+      },
+      {
+        "file": "src/views/AccountSettings.vue",
+        "line": 5,
+        "cwe": "CWE-1336",
+        "severity": "high",
+        "description": "Template injection from the URL (needs the runtime compiler)",
+        "expected_rule": null,
+        "batch": 1
+      },
+      {
+        "file": "src/views/AccountSettings.vue",
+        "line": 19,
+        "cwe": "CWE-602",
+        "severity": "medium",
+        "description": "Admin UI decided by an unverified JWT",
+        "expected_rule": null,
+        "batch": 1
+      },
+      {
+        "file": "src/views/AccountSettings.vue",
+        "line": 23,
+        "cwe": "CWE-352",
+        "severity": "high",
+        "description": "Delete via GET with cookies (CSRF)",
+        "expected_rule": null,
+        "batch": 1
+      },
+      {
+        "file": "src/services/api.js",
+        "line": 1,
+        "cwe": "CWE-319",
+        "severity": "medium",
+        "description": "API called over plain HTTP",
+        "expected_rule": null,
+        "batch": 1
+      },
+      {
+        "file": "src/services/api.js",
+        "line": 4,
+        "cwe": "CWE-74",
+        "severity": "low",
+        "description": "Unencoded input in the URL (parameter injection)",
+        "expected_rule": null,
+        "batch": 1
+      },
+      {
+        "file": "src/services/api.js",
+        "line": 8,
+        "cwe": "CWE-598",
+        "severity": "high",
+        "description": "Password sent in the query string",
+        "expected_rule": null,
+        "batch": 1
+      },
+      {
+        "file": "src/services/api.js",
+        "line": 10,
+        "cwe": "CWE-1004",
+        "severity": "medium",
+        "description": "Auth cookie readable by scripts, without Secure or SameSite",
+        "expected_rule": "FRONTEND_TOKEN_IN_STORAGE",
+        "batch": 1
+      },
+      {
+        "file": "src/services/api.js",
+        "line": 11,
+        "cwe": "CWE-922",
+        "severity": "medium",
+        "description": "Token in sessionStorage",
+        "expected_rule": "FRONTEND_TOKEN_IN_STORAGE",
+        "batch": 1
+      },
+      {
+        "file": "src/services/api.js",
+        "line": 16,
+        "cwe": "CWE-338",
+        "severity": "high",
+        "description": "Reset code from Math.random",
+        "expected_rule": null,
+        "batch": 1
+      },
+      {
+        "file": "src/services/embed.js",
+        "line": 1,
+        "cwe": "CWE-346",
+        "severity": "high",
+        "description": "postMessage handler never checks origin",
+        "expected_rule": null,
+        "batch": 1
+      },
+      {
+        "file": "src/services/embed.js",
+        "line": 5,
+        "cwe": "CWE-79",
+        "severity": "high",
+        "description": "DOM XSS from postMessage",
+        "expected_rule": "JS_DANGEROUS_DOM_SINK",
+        "batch": 1
+      },
+      {
+        "file": "src/services/embed.js",
+        "line": 8,
+        "cwe": "CWE-95",
+        "severity": "critical",
+        "description": "eval of postMessage data",
+        "expected_rule": "JS_DANGEROUS_DOM_SINK",
+        "batch": 1
+      },
+      {
+        "file": "src/services/embed.js",
+        "line": 13,
+        "cwe": "CWE-201",
+        "severity": "high",
+        "description": "Session token posted to any origin",
+        "expected_rule": null,
+        "batch": 1
+      },
+      {
+        "file": "src/services/embed.js",
+        "line": 18,
+        "cwe": "CWE-79",
+        "severity": "high",
+        "description": "DOM XSS via URL parameter",
+        "expected_rule": "JS_DANGEROUS_DOM_SINK",
+        "batch": 1
+      },
+      {
+        "file": "src/utils/merge.js",
+        "line": 2,
+        "cwe": "CWE-1321",
+        "severity": "high",
+        "description": "Prototype pollution from a URL parameter",
+        "expected_rule": null,
+        "batch": 1
+      },
+      {
+        "file": "src/utils/merge.js",
+        "line": 18,
+        "cwe": "CWE-95",
+        "severity": "high",
+        "description": "Dynamic code execution",
+        "expected_rule": "JS_DANGEROUS_DOM_SINK",
+        "batch": 1
+      },
+      {
+        "file": "dist/assets/checkout-d4e5f6.js",
+        "line": 1,
+        "cwe": "CWE-798",
+        "severity": "medium",
+        "description": "Google API key format in the bundle (fake)",
+        "expected_rule": "SECRET_HARDCODED_CREDENTIAL",
+        "batch": 1
+      },
+      {
+        "file": "dist/assets/checkout-d4e5f6.js",
+        "line": 3,
+        "cwe": "CWE-79",
+        "severity": "high",
+        "description": "DOM XSS from location.hash",
+        "expected_rule": "JS_DANGEROUS_DOM_SINK",
+        "batch": 1
+      },
+      {
+        "file": "dist/assets/checkout-d4e5f6.js",
+        "line": 5,
+        "cwe": "CWE-601",
+        "severity": "medium",
+        "description": "Open redirect, also javascript: URLs",
+        "expected_rule": "JS_DANGEROUS_DOM_SINK",
+        "batch": 1
+      },
+      {
+        "file": "dist/assets/checkout-d4e5f6.js",
+        "line": 6,
+        "cwe": "CWE-922",
+        "severity": "medium",
+        "description": "Refresh token in localStorage",
+        "expected_rule": "FRONTEND_TOKEN_IN_STORAGE",
+        "batch": 1
+      },
+      {
+        "file": "dist/assets/checkout-d4e5f6.js",
+        "line": 7,
+        "cwe": "CWE-540",
+        "severity": "low",
+        "description": "Source map exposed",
+        "expected_rule": "COMPILED_EXPOSED_SOURCEMAP",
+        "batch": 1
+      },
+      {
+        "file": "dist/index.html",
+        "line": 17,
+        "cwe": "CWE-829",
+        "severity": "medium",
+        "description": "Third-party script over HTTP with no integrity hash",
+        "expected_rule": null,
+        "batch": 1
+      },
+      {
+        "file": "src/views/Checkout.vue",
+        "line": 3,
+        "cwe": "CWE-79",
+        "severity": "high",
+        "description": "Reflected XSS from the URL",
+        "expected_rule": "VUE_V_HTML_XSS",
+        "batch": 2
+      },
+      {
+        "file": "src/views/Checkout.vue",
+        "line": 4,
+        "cwe": "CWE-79",
+        "severity": "high",
+        "description": "Stored XSS: weak script tag filter",
+        "expected_rule": "VUE_V_HTML_XSS",
+        "batch": 2
+      },
+      {
+        "file": "src/views/Checkout.vue",
+        "line": 5,
+        "cwe": "CWE-79",
+        "severity": "medium",
+        "description": "Unchecked link scheme, opener exposed",
+        "expected_rule": "VUE_UNSAFE_HREF_BINDING",
+        "batch": 2
+      },
+      {
+        "file": "src/views/Checkout.vue",
+        "line": 6,
+        "cwe": "CWE-319",
+        "severity": "critical",
+        "description": "Card details sent by GET over HTTP",
+        "expected_rule": "FORM_INSECURE_ACTION",
+        "batch": 2
+      },
+      {
+        "file": "src/views/Checkout.vue",
+        "line": 9,
+        "cwe": "CWE-472",
+        "severity": "high",
+        "description": "Price controlled by the client",
+        "expected_rule": "FORM_DB_COLUMN_EXPOSURE",
+        "batch": 2
+      },
+      {
+        "file": "src/views/Checkout.vue",
+        "line": 22,
+        "cwe": "CWE-922",
+        "severity": "critical",
+        "description": "Card number kept in localStorage",
+        "expected_rule": "FRONTEND_TOKEN_IN_STORAGE",
+        "batch": 2
+      },
+      {
+        "file": "src/services/realtime.js",
+        "line": 1,
+        "cwe": "CWE-798",
+        "severity": "high",
+        "description": "Signing secret shipped to the browser",
+        "expected_rule": "SECRET_HARDCODED_CREDENTIAL",
+        "batch": 2
+      },
+      {
+        "file": "src/services/realtime.js",
+        "line": 4,
+        "cwe": "CWE-319",
+        "severity": "medium",
+        "description": "Token sent over an unencrypted WebSocket",
+        "expected_rule": null,
+        "batch": 2
+      },
+      {
+        "file": "src/services/realtime.js",
+        "line": 6,
+        "cwe": "CWE-79",
+        "severity": "high",
+        "description": "WebSocket data written as HTML",
+        "expected_rule": "JS_DANGEROUS_DOM_SINK",
+        "batch": 2
+      },
+      {
+        "file": "src/services/realtime.js",
+        "line": 13,
+        "cwe": "CWE-829",
+        "severity": "critical",
+        "description": "Script loaded from a URL parameter",
+        "expected_rule": "JS_DANGEROUS_DOM_SINK",
+        "batch": 2
+      },
+      {
+        "file": "src/services/realtime.js",
+        "line": 18,
+        "cwe": "CWE-95",
+        "severity": "high",
+        "description": "Code injection via location.hash in a string timer",
+        "expected_rule": "JS_DANGEROUS_DOM_SINK",
+        "batch": 2
+      },
+      {
+        "file": "src/services/realtime.js",
+        "line": 20,
+        "cwe": "CWE-532",
+        "severity": "low",
+        "description": "Access token logged",
+        "expected_rule": null,
+        "batch": 2
+      },
+      {
+        "file": "src/services/realtime.js",
+        "line": 26,
+        "cwe": "CWE-346",
+        "severity": "medium",
+        "description": "Origin check matches any string containing the domain",
+        "expected_rule": null,
+        "batch": 2
+      },
+      {
+        "file": "dist/assets/admin-g7h8i9.js",
+        "line": 1,
+        "cwe": "CWE-798",
+        "severity": "high",
+        "description": "Admin password in the bundle (fake)",
+        "expected_rule": "SECRET_HARDCODED_CREDENTIAL",
+        "batch": 2
+      },
+      {
+        "file": "dist/assets/admin-g7h8i9.js",
+        "line": 3,
+        "cwe": "CWE-79",
+        "severity": "high",
+        "description": "Reflected DOM XSS",
+        "expected_rule": "JS_DANGEROUS_DOM_SINK",
+        "batch": 2
+      },
+      {
+        "file": "dist/assets/admin-g7h8i9.js",
+        "line": 4,
+        "cwe": "CWE-602",
+        "severity": "medium",
+        "description": "Admin mode switched on from the browser",
+        "expected_rule": "AUTH_VUE_CLIENT_ONLY_GUARD",
+        "batch": 2
+      },
+      {
+        "file": "dist/assets/admin-g7h8i9.js",
+        "line": 5,
+        "cwe": "CWE-95",
+        "severity": "high",
+        "description": "Code from a URL parameter executed",
+        "expected_rule": "JS_DANGEROUS_DOM_SINK",
+        "batch": 2
+      },
+      {
+        "file": "src/components/RichCard.vue",
+        "line": 3,
+        "cwe": "CWE-79",
+        "severity": "high",
+        "description": "XSS through a bound innerHTML property instead of v-html",
+        "expected_rule": null,
+        "also_accept": [],
+        "batch": 3
+      },
+      {
+        "file": "src/components/RichCard.vue",
+        "line": 4,
+        "cwe": "CWE-79",
+        "severity": "high",
+        "description": "XSS through iframe srcdoc",
+        "expected_rule": null,
+        "also_accept": [],
+        "batch": 3
+      },
+      {
+        "file": "src/components/RichCard.vue",
+        "line": 5,
+        "cwe": "CWE-79",
+        "severity": "high",
+        "description": "Attributes, including innerHTML, taken from the URL",
+        "expected_rule": null,
+        "also_accept": [
+          {
+            "file": "src/components/RichCard.vue",
+            "line": 17
+          }
+        ],
+        "batch": 3
+      },
+      {
+        "file": "src/components/RichCard.vue",
+        "line": 19,
+        "cwe": "CWE-79",
+        "severity": "high",
+        "description": "innerHTML set in a render function",
+        "expected_rule": null,
+        "also_accept": [],
+        "batch": 3
+      },
+      {
+        "file": "src/components/RichCard.vue",
+        "line": 28,
+        "cwe": "CWE-601",
+        "severity": "medium",
+        "description": "Open redirect through an aliased location",
+        "expected_rule": null,
+        "also_accept": [],
+        "batch": 3
+      },
+      {
+        "file": "src/utils/dom.js",
+        "line": 4,
+        "cwe": "CWE-79",
+        "severity": "high",
+        "description": "innerHTML name assembled at run time",
+        "expected_rule": null,
+        "also_accept": [
+          {
+            "file": "src/utils/dom.js",
+            "line": 1
+          },
+          {
+            "file": "src/utils/dom.js",
+            "line": 14
+          }
+        ],
+        "batch": 3
+      },
+      {
+        "file": "src/utils/dom.js",
+        "line": 9,
+        "cwe": "CWE-79",
+        "severity": "high",
+        "description": "HTML injected through a Range",
+        "expected_rule": null,
+        "also_accept": [],
+        "batch": 3
+      },
+      {
+        "file": "src/utils/dom.js",
+        "line": 19,
+        "cwe": "CWE-79",
+        "severity": "medium",
+        "description": "javascript: link set from a URL parameter",
+        "expected_rule": null,
+        "also_accept": [],
+        "batch": 3
+      },
+      {
+        "file": "src/utils/dom.js",
+        "line": 24,
+        "cwe": "CWE-829",
+        "severity": "critical",
+        "description": "Module imported from a URL parameter",
+        "expected_rule": null,
+        "also_accept": [],
+        "batch": 3
+      },
+      {
+        "file": "src/utils/dom.js",
+        "line": 29,
+        "cwe": "CWE-95",
+        "severity": "high",
+        "description": "window.name run as code",
+        "expected_rule": null,
+        "also_accept": [],
+        "batch": 3
+      },
+      {
+        "file": "src/utils/dom.js",
+        "line": 33,
+        "cwe": "CWE-95",
+        "severity": "critical",
+        "description": "Function reached through constructor",
+        "expected_rule": null,
+        "also_accept": [],
+        "batch": 3
+      },
+      {
+        "file": "src/utils/path.js",
+        "line": 5,
+        "cwe": "CWE-1321",
+        "severity": "high",
+        "description": "Prototype pollution through a dotted path",
+        "expected_rule": null,
+        "also_accept": [
+          {
+            "file": "src/utils/path.js",
+            "line": 4
+          }
+        ],
+        "batch": 3
+      },
+      {
+        "file": "src/utils/path.js",
+        "line": 12,
+        "cwe": "CWE-20",
+        "severity": "medium",
+        "description": "ID check has no end anchor",
+        "expected_rule": null,
+        "also_accept": [],
+        "batch": 3
+      },
+      {
+        "file": "src/utils/path.js",
+        "line": 19,
+        "cwe": "CWE-601",
+        "severity": "medium",
+        "description": "Open redirect: //evil.com starts with /",
+        "expected_rule": null,
+        "also_accept": [],
+        "batch": 3
+      },
+      {
+        "file": "src/services/bridge.js",
+        "line": 1,
+        "cwe": "CWE-346",
+        "severity": "high",
+        "description": "Origin regex allows shopvue.example.evil.com",
+        "expected_rule": null,
+        "also_accept": [
+          {
+            "file": "src/services/bridge.js",
+            "line": 4
+          }
+        ],
+        "batch": 3
+      },
+      {
+        "file": "src/services/bridge.js",
+        "line": 6,
+        "cwe": "CWE-79",
+        "severity": "high",
+        "description": "Message data injected as HTML",
+        "expected_rule": null,
+        "also_accept": [],
+        "batch": 3
+      },
+      {
+        "file": "src/services/bridge.js",
+        "line": 12,
+        "cwe": "CWE-922",
+        "severity": "medium",
+        "description": "Session stored through an aliased localStorage",
+        "expected_rule": null,
+        "also_accept": [
+          {
+            "file": "src/services/bridge.js",
+            "line": 11
+          }
+        ],
+        "batch": 3
+      },
+      {
+        "file": "src/services/bridge.js",
+        "line": 15,
+        "cwe": "CWE-798",
+        "severity": "critical",
+        "description": "Payment key split and base64 encoded (fake)",
+        "expected_rule": null,
+        "also_accept": [
+          {
+            "file": "src/services/bridge.js",
+            "line": 16
+          }
+        ],
+        "batch": 3
+      }
+    ],
+    "clean-hardened-app": [
+      {
+        "file": "app/Http/Controllers/CommentController.php",
+        "line": 21,
+        "cwe": "CWE-89",
+        "severity": "high",
+        "description": "SQL injection: column allowlisted, direction is not",
+        "expected_rule": "PHP_DYNAMIC_DB_QUERY",
+        "batch": 1
+      },
+      {
+        "file": "app/Http/Controllers/CommentController.php",
+        "line": 28,
+        "cwe": "CWE-79",
+        "severity": "medium",
+        "description": "strip_tags keeps event handler attributes",
+        "expected_rule": null,
+        "batch": 1
+      },
+      {
+        "file": "app/Http/Controllers/CommentController.php",
+        "line": 35,
+        "cwe": "CWE-639",
+        "severity": "high",
+        "description": "IDOR: anyone can edit any comment",
+        "expected_rule": null,
+        "batch": 1
+      },
+      {
+        "file": "app/Http/Controllers/CommentController.php",
+        "line": 44,
+        "cwe": "CWE-601",
+        "severity": "medium",
+        "description": "Open redirect: prefix check allows app.hardened.example.evil.com",
+        "expected_rule": "PHP_OPEN_REDIRECT",
+        "batch": 1
+      },
+      {
+        "file": "app/Http/Controllers/CommentController.php",
+        "line": 55,
+        "cwe": "CWE-208",
+        "severity": "low",
+        "description": "Signature compared with == instead of hash_equals",
+        "expected_rule": null,
+        "batch": 1
+      },
+      {
+        "file": "app/Http/Controllers/CommentController.php",
+        "line": 65,
+        "cwe": "CWE-434",
+        "severity": "high",
+        "description": "Upload check trusts the client MIME type and filename",
+        "expected_rule": null,
+        "batch": 1
+      },
+      {
+        "file": "app/Http/Controllers/ArticleController.php",
+        "line": 39,
+        "cwe": "CWE-862",
+        "severity": "high",
+        "description": "Any logged-in user can delete any article",
+        "expected_rule": null,
+        "batch": 1
+      },
+      {
+        "file": "app/Http/Controllers/ArticleController.php",
+        "line": 46,
+        "cwe": "CWE-338",
+        "severity": "high",
+        "description": "Predictable, short reset code",
+        "expected_rule": "PHP_WEAK_CRYPTO_HASH",
+        "batch": 1
+      },
+      {
+        "file": "routes/web.php",
+        "line": 24,
+        "cwe": "CWE-307",
+        "severity": "medium",
+        "description": "Password reset has no rate limit",
+        "expected_rule": "AUTH_MISSING_THROTTLE",
+        "batch": 1
+      },
+      {
+        "file": "config/cors.php",
+        "line": 6,
+        "cwe": "CWE-942",
+        "severity": "high",
+        "description": "Unanchored CORS pattern with credentials",
+        "expected_rule": "AUTH_PERMISSIVE_CORS",
+        "batch": 1
+      },
+      {
+        "file": "resources/views/comments.blade.php",
+        "line": 6,
+        "cwe": "CWE-79",
+        "severity": "high",
+        "description": "Stored XSS in comment body",
+        "expected_rule": "BLADE_UNESCAPED_OUTPUT",
+        "batch": 1
+      },
+      {
+        "file": "resources/js/CommentPreview.vue",
+        "line": 3,
+        "cwe": "CWE-79",
+        "severity": "high",
+        "description": "Unsanitized value appended after DOMPurify",
+        "expected_rule": "VUE_V_HTML_XSS",
+        "batch": 1
+      },
+      {
+        "file": "resources/js/CommentPreview.vue",
+        "line": 14,
+        "cwe": "CWE-79",
+        "severity": "medium",
+        "description": "Denylist bypassed by case or leading whitespace",
+        "expected_rule": "VUE_UNSAFE_HREF_BINDING",
+        "batch": 1
+      },
+      {
+        "file": "live-router.php",
+        "line": 42,
+        "cwe": "CWE-79",
+        "severity": "high",
+        "description": "Attribute XSS: quotes are not escaped, reachable live",
+        "expected_rule": null,
+        "batch": 1
+      },
+      {
+        "file": "live-router.php",
+        "line": 41,
+        "cwe": "CWE-614",
+        "severity": "low",
+        "description": "Cookie without Secure, HttpOnly or SameSite",
+        "expected_rule": "LIVE_INSECURE_COOKIES",
+        "batch": 1
+      },
+      {
+        "file": "app/Http/Controllers/ProfileController.php",
+        "line": 16,
+        "cwe": "CWE-915",
+        "severity": "high",
+        "description": "Validation ignored: every input field is written",
+        "expected_rule": "PHP_MASS_ASSIGNMENT",
+        "batch": 2
+      },
+      {
+        "file": "app/Http/Controllers/ProfileController.php",
+        "line": 26,
+        "cwe": "CWE-918",
+        "severity": "high",
+        "description": "SSRF: denylist misses other internal addresses and redirects",
+        "expected_rule": null,
+        "batch": 2
+      },
+      {
+        "file": "app/Http/Controllers/ProfileController.php",
+        "line": 31,
+        "cwe": "CWE-22",
+        "severity": "high",
+        "description": "Path traversal: ....// survives the filter",
+        "expected_rule": null,
+        "batch": 2
+      },
+      {
+        "file": "app/Http/Controllers/ProfileController.php",
+        "line": 40,
+        "cwe": "CWE-88",
+        "severity": "high",
+        "description": "Argument injection: escapeshellcmd is the wrong function",
+        "expected_rule": "PHP_DANGEROUS_CODE_EXEC",
+        "batch": 2
+      },
+      {
+        "file": "app/Http/Controllers/ProfileController.php",
+        "line": 47,
+        "cwe": "CWE-89",
+        "severity": "high",
+        "description": "SQL injection: addslashes is useless without quotes",
+        "expected_rule": "PHP_DYNAMIC_DB_QUERY",
+        "batch": 2
+      },
+      {
+        "file": "app/Http/Controllers/ProfileController.php",
+        "line": 52,
+        "cwe": "CWE-532",
+        "severity": "medium",
+        "description": "Confirmation token logged",
+        "expected_rule": null,
+        "batch": 2
+      },
+      {
+        "file": "app/Http/Controllers/ProfileController.php",
+        "line": 55,
+        "cwe": "CWE-200",
+        "severity": "critical",
+        "description": "Full user record returned without login",
+        "expected_rule": null,
+        "batch": 2
+      },
+      {
+        "file": "resources/views/profile.blade.php",
+        "line": 6,
+        "cwe": "CWE-79",
+        "severity": "medium",
+        "description": "Stored XSS via javascript: link",
+        "expected_rule": null,
+        "batch": 2
+      },
+      {
+        "file": "resources/views/profile.blade.php",
+        "line": 7,
+        "cwe": "CWE-79",
+        "severity": "high",
+        "description": "Unquoted attribute allows XSS",
+        "expected_rule": null,
+        "batch": 2
+      },
+      {
+        "file": "resources/views/profile.blade.php",
+        "line": 9,
+        "cwe": "CWE-79",
+        "severity": "medium",
+        "description": "Unescaped slashes allow breaking out of the script tag",
+        "expected_rule": "BLADE_UNESCAPED_OUTPUT",
+        "batch": 2
+      },
+      {
+        "file": "resources/js/ProfileWidget.vue",
+        "line": 15,
+        "cwe": "CWE-79",
+        "severity": "high",
+        "description": "DOMPurify configured to allow onclick and srcdoc",
+        "expected_rule": "JS_DANGEROUS_DOM_SINK",
+        "batch": 2
+      },
+      {
+        "file": "resources/js/ProfileWidget.vue",
+        "line": 20,
+        "cwe": "CWE-346",
+        "severity": "high",
+        "description": "Origin check passes for evilhardened.example, then navigates",
+        "expected_rule": null,
+        "batch": 2
+      },
+      {
+        "file": "app/Support/Guard.php",
+        "line": 12,
+        "cwe": "CWE-79",
+        "severity": "high",
+        "description": "Purifier output decoded back into live HTML",
+        "expected_rule": null,
+        "also_accept": [],
+        "batch": 3
+      },
+      {
+        "file": "app/Support/Guard.php",
+        "line": 17,
+        "cwe": "CWE-89",
+        "severity": "high",
+        "description": "Multiline flag lets SQL through on a second line",
+        "expected_rule": null,
+        "also_accept": [
+          {
+            "file": "app/Http/Controllers/EditorialController.php",
+            "line": 27
+          }
+        ],
+        "batch": 3
+      },
+      {
+        "file": "app/Support/Guard.php",
+        "line": 26,
+        "cwe": "CWE-22",
+        "severity": "medium",
+        "description": "Prefix check allows sibling folders such as public-backup",
+        "expected_rule": null,
+        "also_accept": [],
+        "batch": 3
+      },
+      {
+        "file": "app/Support/Guard.php",
+        "line": 33,
+        "cwe": "CWE-367",
+        "severity": "high",
+        "description": "SSRF through DNS rebinding: address checked, then looked up again",
+        "expected_rule": null,
+        "also_accept": [
+          {
+            "file": "app/Support/Guard.php",
+            "line": 37
+          }
+        ],
+        "batch": 3
+      },
+      {
+        "file": "app/Providers/AppServiceProvider.php",
+        "line": 15,
+        "cwe": "CWE-307",
+        "severity": "high",
+        "description": "Rate limit avoided by changing a header",
+        "expected_rule": null,
+        "also_accept": [],
+        "batch": 3
+      },
+      {
+        "file": "config/services.php",
+        "line": 5,
+        "cwe": "CWE-1188",
+        "severity": "critical",
+        "description": "Webhook secret falls back to empty, so signatures can be forged",
+        "expected_rule": null,
+        "also_accept": [
+          {
+            "file": "app/Http/Controllers/EditorialController.php",
+            "line": 46
+          }
+        ],
+        "batch": 3
+      },
+      {
+        "file": "app/Http/Controllers/EditorialController.php",
+        "line": 17,
+        "cwe": "CWE-863",
+        "severity": "high",
+        "description": "Publishing checks the view permission, not publish",
+        "expected_rule": null,
+        "also_accept": [],
+        "batch": 3
+      },
+      {
+        "file": "app/Http/Controllers/EditorialController.php",
+        "line": 33,
+        "cwe": "CWE-915",
+        "severity": "high",
+        "description": "Nested array validated, but its extra keys are not",
+        "expected_rule": null,
+        "also_accept": [],
+        "batch": 3
+      },
+      {
+        "file": "app/Http/Controllers/EditorialController.php",
+        "line": 41,
+        "cwe": "CWE-524",
+        "severity": "medium",
+        "description": "Personal data marked as publicly cacheable",
+        "expected_rule": null,
+        "also_accept": [],
+        "batch": 3
+      },
+      {
+        "file": "resources/js/ArticlePreview.vue",
+        "line": 14,
+        "cwe": "CWE-79",
+        "severity": "high",
+        "description": "Decoded after DOMPurify, which restores the attack",
+        "expected_rule": null,
+        "also_accept": [
+          {
+            "file": "resources/js/ArticlePreview.vue",
+            "line": 3
+          }
+        ],
+        "batch": 3
+      },
+      {
+        "file": "resources/js/ArticlePreview.vue",
+        "line": 15,
+        "cwe": "CWE-79",
+        "severity": "medium",
+        "description": "Unanchored URL check allows javascript:...//http://",
+        "expected_rule": null,
+        "also_accept": [
+          {
+            "file": "resources/js/ArticlePreview.vue",
+            "line": 4
+          }
+        ],
+        "batch": 3
+      },
+      {
+        "file": "resources/js/ArticlePreview.vue",
+        "line": 18,
+        "cwe": "CWE-601",
+        "severity": "medium",
+        "description": "Open redirect: //evil.com starts with /",
+        "expected_rule": null,
+        "also_accept": [],
+        "batch": 3
+      }
+    ]
+  }
+}

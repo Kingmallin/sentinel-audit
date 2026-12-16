@@ -1,0 +1,8 @@
+# Properly ignores environment secrets and keys
+/vendor/
+/node_modules/
+.env
+.env.*
+!.env.example
+*.pem
+*.key

@@ -1,0 +1,71 @@
+{
+    "name": "kingmallin/sentinel-audit",
+    "description": "Extensible security vulnerability scanner for PHP, Laravel, Vue, compiled static sites, and live web applications.",
+    "type": "library",
+    "license": "MIT",
+    "homepage": "https://github.com/Kingmallin/sentinel-audit",
+    "support": {
+        "issues": "https://github.com/Kingmallin/sentinel-audit/issues",
+        "source": "https://github.com/Kingmallin/sentinel-audit"
+    },
+    "authors": [
+        {
+            "name": "Aidan Mallin",
+            "homepage": "https://github.com/Kingmallin"
+        }
+    ],
+    "keywords": [
+        "security",
+        "scanner",
+        "vulnerability",
+        "sast",
+        "dast",
+        "php",
+        "laravel",
+        "vue",
+        "sarif",
+        "audit"
+    ],
+    "require": {
+        "php": "^8.2",
+        "ext-dom": "*",
+        "ext-json": "*",
+        "ext-libxml": "*",
+        "nikic/php-parser": "^5.0",
+        "symfony/console": "^6.4 || ^7.0 || ^8.0",
+        "symfony/finder": "^6.4 || ^7.0 || ^8.0"
+    },
+    "require-dev": {
+        "phpunit/phpunit": "^11.0 || ^12.0 || ^13.0"
+    },
+    "suggest": {
+        "ext-curl": "Recommended for live URL HTTP scanning with advanced header and TLS options",
+        "illuminate/support": "Required only when using the optional Laravel ServiceProvider and Artisan commands"
+    },
+    "autoload": {
+        "psr-4": {
+            "SentinelAudit\\": "src/"
+        }
+    },
+    "autoload-dev": {
+        "psr-4": {
+            "SentinelAudit\\Tests\\": "tests/"
+        }
+    },
+    "bin": [
+        "bin/sentinel-audit"
+    ],
+    "extra": {
+        "laravel": {
+            "providers": [
+                "SentinelAudit\\Laravel\\SentinelServiceProvider"
+            ]
+        }
+    },
+    "scripts": {
+        "test": "phpunit",
+        "scan": "php bin/sentinel-audit scan"
+    },
+    "minimum-stability": "stable",
+    "prefer-stable": true
+}
