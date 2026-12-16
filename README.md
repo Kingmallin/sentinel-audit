@@ -204,15 +204,17 @@ vendor/bin/sentinel-audit scan . --baseline=sentinel-baseline.json
 
 ## Built-in Rule Packs (51 Rules + Declarative Custom Engine)
 
-| Pack | Focus | Example Rules |
+Browse the **[Complete Vulnerability Reference (all 51 rules with vulnerable & safe code examples)](docs/vulnerabilities/README.md)** or jump directly to a pack:
+
+| Pack | Focus | Guide & Examples |
 |---|---|---|
-| `forms-db` | HTML/Blade/Vue/Live forms & DB exposure | `FORM_DB_ACTION_INPUT`, `FORM_DB_COLUMN_EXPOSURE`, `FORM_MISSING_CSRF`, `FORM_INSECURE_ACTION`, `FORM_SENSITIVE_GET_METHOD` |
-| `auth-access` | Routes, middleware, CSRF, sessions, CORS, IDOR, validation, Laravel logic | `AUTH_UNPROTECTED_ROUTE`, `AUTH_CSRF_WILDCARD_EXCLUSION`, `AUTH_WEAK_SESSION_CONFIG`, `AUTH_PERMISSIVE_CORS`, `AUTH_MISSING_THROTTLE`, `AUTH_VUE_CLIENT_ONLY_GUARD`, `PHP_AUTH_SESSION_FLAW`, `PHP_IDOR_MISSING_AUTHZ`, `PHP_ASSIGNMENT_IN_CONDITION`, `AUTH_WEAK_VALIDATION_CHECK`, `LARAVEL_SECURITY_LOGIC` |
-| `secrets-config` | Key length, entropy, hardcoded keys, debug, data leaks | `SECRET_WEAK_LENGTH`, `SECRET_LOW_ENTROPY`, `SECRET_HARDCODED_CREDENTIAL`, `SECRET_FRONTEND_ENV_LEAK`, `CONFIG_DEBUG_ENABLED`, `CONFIG_SENSITIVE_FILE`, `PHP_SENSITIVE_DATA_EXPOSURE` |
-| `php-laravel` | PHP AST + intra/cross-file taint analysis & Blade security | `PHP_DYNAMIC_DB_QUERY`, `PHP_MASS_ASSIGNMENT`, `PHP_DANGEROUS_CODE_EXEC`, `PHP_UNSAFE_DESERIALIZATION`, `PHP_WEAK_CRYPTO_HASH`, `BLADE_UNESCAPED_OUTPUT`, `PHP_OPEN_REDIRECT`, `PHP_XSS_OUTPUT`, `PHP_PATH_TRAVERSAL_LFI`, `PHP_UNRESTRICTED_UPLOAD`, `PHP_SSRF_AND_TLS`, `PHP_XXE_ENABLED`, `PHP_DANGEROUS_INJECTION`, `PHP_CROSS_FILE_TAINT` |
-| `vue-frontend` | Vue SFCs, JS/TS & compiled static bundles | `VUE_V_HTML_XSS`, `JS_DANGEROUS_DOM_SINK`, `FRONTEND_TOKEN_IN_STORAGE`, `VUE_UNSAFE_HREF_BINDING`, `COMPILED_EXPOSED_SOURCEMAP`, `JS_POSTMESSAGE_ORIGIN_FLAW`, `JS_PROTOTYPE_POLLUTION`, `JS_INSECURE_TRANSPORT`, `JS_WEAK_RANDOM_AND_CLIENT_LOGIC` |
-| `live-http` | Live URL headers, cookies, reflected XSS, probes | `LIVE_SECURITY_HEADERS`, `LIVE_INSECURE_COOKIES`, `LIVE_EXPOSED_SENSITIVE_PATH`, `LIVE_DEBUG_ERROR_LEAK`, `LIVE_REFLECTED_XSS` |
-| `custom` | User-defined rules in config | `regex`, `html_input`, `env_policy`, `http_header` |
+| `forms-db` *(5 rules)* | Client-controlled DB actions/columns in HTML/Blade/Vue forms, CSRF, insecure actions, GET credentials | [Forms & Database Exposure](docs/vulnerabilities/forms-db.md) |
+| `auth-access` *(11 rules)* | Laravel routes, custom middleware, PHP 8 attributes, CSRF exclusions, sessions, CORS, throttling, IDOR (Eloquent & Doctrine), `=` in conditions, weak regex/path checks, Laravel logic | [Authentication & Access Control](docs/vulnerabilities/auth-access.md) |
+| `secrets-config` *(7 rules)* | Key length, Shannon entropy, hardcoded keys, public frontend env leaks, debug mode, sensitive files, credential logging | [Secrets & Configuration](docs/vulnerabilities/secrets-config.md) |
+| `php-laravel` *(14 rules)* | PHP AST + cross-file taint: SQLi (PDO/Eloquent/Doctrine ORM & DBAL), mass assignment, RCE, deserialization, crypto, Blade/PHP XSS, open redirect, LFI, uploads, SSRF/TLS, XXE, SSTI | [PHP, Laravel, Doctrine & Blade](docs/vulnerabilities/php-laravel.md) |
+| `vue-frontend` *(9 rules)* | Vue SFCs (`v-html`, `:innerHTML`, `:srcdoc`, `v-bind`, `h()`), JS DOM sinks, `import(var)`, token storage, `:href`, sourcemaps, `postMessage`, prototype pollution, insecure transport | [Vue, JavaScript & Compiled Bundles](docs/vulnerabilities/vue-frontend.md) |
+| `live-http` *(5 rules)* | Live site DAST: HTTP security headers, cookie flags, sensitive path probes, verbose error leaks, reflected XSS | [Live Site DAST](docs/vulnerabilities/live-http.md) |
+| `custom` *(∞)* | Declarative `regex`, `html_input`, `env_policy`, `http_header` rules & custom PHP `RuleInterface` classes | [Custom Rules & Suppressions](docs/custom-rules.md) |
 
 ---
 
