@@ -11,4 +11,5 @@ enum TargetType: string
     case ConfigFile = 'config-file';
     case LivePage = 'live-page';
     case LaravelRuntime = 'laravel-runtime';
+    case PhpRuntime = 'php-runtime';
 }

@@ -42,9 +42,14 @@ final class LanguageDetector
             return ['language' => 'blade', 'targetType' => TargetType::SourceFile];
         }
 
-        // Sensitive standalone files (pem, key, sqlite, etc.)
+        // Dockerfiles
+        if ($lowerBase === 'dockerfile' || str_starts_with($lowerBase, 'dockerfile.') || str_ends_with($lowerBase, '.dockerfile')) {
+            return ['language' => 'dockerfile', 'targetType' => TargetType::ConfigFile];
+        }
+
+        // Sensitive standalone files (pem, key, sqlite, php version pins, etc.)
         if (
-            in_array($lowerBase, ['.gitignore', '.htaccess', 'php.ini', '.user.ini', 'id_rsa', 'id_ed25519'], true)
+            in_array($lowerBase, ['.gitignore', '.htaccess', 'php.ini', '.user.ini', '.php-version', '.tool-versions', 'id_rsa', 'id_ed25519'], true)
             || str_ends_with($lowerBase, '.pem')
             || str_ends_with($lowerBase, '.key')
             || str_ends_with($lowerBase, '.sqlite')
@@ -84,6 +89,7 @@ final class LanguageDetector
             'json' => ['language' => 'json', 'targetType' => TargetType::ConfigFile],
             'yaml', 'yml' => ['language' => 'yaml', 'targetType' => TargetType::ConfigFile],
             'ini' => ['language' => 'ini', 'targetType' => TargetType::ConfigFile],
+            'conf' => ['language' => 'conf', 'targetType' => TargetType::ConfigFile],
             default => null,
         };
     }

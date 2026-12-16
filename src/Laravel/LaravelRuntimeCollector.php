@@ -94,6 +94,15 @@ final class LaravelRuntimeCollector
                 'config' => $configSnapshot,
                 'secrets' => $secretsSnapshot,
                 'models' => $this->inspectDeclaredModels(),
+                'php' => [
+                    'version' => PHP_VERSION,
+                    'sapi' => PHP_SAPI,
+                    'ini' => [
+                        'cgi.fix_pathinfo' => (string) ini_get('cgi.fix_pathinfo'),
+                        'session.upload_progress.enabled' => (string) ini_get('session.upload_progress.enabled'),
+                        'session.save_handler' => (string) ini_get('session.save_handler'),
+                    ],
+                ],
             ],
         );
     }

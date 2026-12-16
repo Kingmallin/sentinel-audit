@@ -172,3 +172,54 @@ catch (\Throwable $e) {
     return response()->json(['error' => 'Internal server error'], 500);
 }
 ```
+
+---
+
+## `PHP_RUNTIME_CVE`
+- **Severity:** Critical *(High for config/code mitigations)*
+- **CWE / OWASP:** CWE-1104 · A06:2021
+- **What it catches:** Vulnerable PHP runtime versions and CVE-enabling server/code configs across **active PHP runtime (`runtime://php` & `php artisan sentinel:scan --runtime`), Dockerfiles, Compose/CI YAML, `composer.json` (`config.platform.php` & EOL `require.php`), `.php-version`/`.tool-versions`, live HTTP `X-Powered-By`/`Server` headers, Nginx `.conf`, `php.ini`, and `php://input` partial reads**:
+  - **November 2026 Critical Wave** *(fixed in `8.2.36`, `8.3.37`, `8.4.28`, `8.5.13`, `8.6.0`)*: `CVE-2026-126714` (*phpAfterShell* file-session RCE), `CVE-2026-129289` (PHP-FPM FastCGI request smuggling), `CVE-2026-115560`, `CVE-2026-129474`, `CVE-2026-129182`, `CVE-2026-129291`, `CVE-2026-129496`, `CVE-2026-129538` (`php-cgi` OOB R/W with `cgi.fix_pathinfo=1`).
+  - **October 2026 Emergency RCE — "PHP2Shell" (CISA KEV)** *(fixed in `8.2.35`, `8.3.36`, `8.4.27`, `8.5.12`)*: `CVE-2026-109618` (OOM `longjmp` memory corruption RCE) & `CVE-2026-109619` (stale request state UAF RCE).
+  - **September 2026 Wave** *(fixed in `8.2.34`, `8.3.35`, `8.4.26`, `8.5.11`)*: `CVE-2025-14181`, `CVE-2026-91765`–`CVE-2026-91769`.
+  - **EOL PHP branches (`< 8.2`)** and **`CVE-2024-4577`** (Windows PHP-CGI argument injection).
+- **Forward-compatible config:** Bump minimum safe versions in `sentinel.json` immediately as new PHP security releases drop:
+  ```json
+  {
+    "rules": {
+      "PHP_RUNTIME_CVE": {
+        "enabled": true,
+        "options": {
+          "min_versions": { "8.2": "8.2.37", "8.3": "8.3.38", "8.4": "8.4.29", "8.5": "8.5.14", "8.6": "8.6.1" }
+        }
+      }
+    }
+  }
+  ```
+
+### Vulnerable
+```dockerfile
+FROM php:8.3.35-fpm
+```
+```nginx
+# Enables CVE-2026-129289 FastCGI request smuggling on unpatched PHP-FPM
+fastcgi_keep_conn on;
+```
+```php
+// Partial read on php://input without draining to EOF (CVE-2026-129289 trigger)
+$fh = fopen('php://input', 'rb');
+$prefix = fread($fh, 1024);
+fclose($fh);
+```
+
+### Safe
+```dockerfile
+FROM php:8.3.37-fpm
+```
+```nginx
+fastcgi_keep_conn off;
+```
+```php
+// Read or drain the full request body and run patched PHP (>= 8.2.36 / 8.3.37 / 8.4.28 / 8.5.13)
+$body = file_get_contents('php://input');
+```

@@ -44,6 +44,7 @@ use SentinelAudit\Rules\PhpLaravel\PhpXssRule;
 use SentinelAudit\Rules\PhpLaravel\PhpXxeRule;
 use SentinelAudit\Rules\SecretsConfig\ConfigDebugEnabledRule;
 use SentinelAudit\Rules\SecretsConfig\ConfigSensitiveFileRule;
+use SentinelAudit\Rules\SecretsConfig\PhpRuntimeCveRule;
 use SentinelAudit\Rules\SecretsConfig\PhpSensitiveDataExposureRule;
 use SentinelAudit\Rules\SecretsConfig\SecretFrontendEnvLeakRule;
 use SentinelAudit\Rules\SecretsConfig\SecretHardcodedCredentialRule;
@@ -92,6 +93,7 @@ final class DefaultRuleSet
             new ConfigDebugEnabledRule(),
             new ConfigSensitiveFileRule(),
             new PhpSensitiveDataExposureRule(),
+            new PhpRuntimeCveRule(),
 
             // Pack 4: PHP & Laravel Code Security
             new PhpDynamicDbQueryRule(),

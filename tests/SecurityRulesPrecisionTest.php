@@ -1279,6 +1279,111 @@ JS
         $this->assertCount(1, $this->scanTargets([$vulnJs], ['JS_PROTOTYPE_POLLUTION']));
     }
 
+    public function testPhpRuntimeCve2026WavesConfigsAndSafeCounterparts(): void
+    {
+        // 1. Runtime PHP version checks (PHP2Shell Oct 2026 + phpAfterShell/FPM Nov 2026 + EOL)
+        $vulnPhp2Shell = ScanTarget::phpRuntime('8.3.35', 'fpm-fcgi', [
+            'cgi.fix_pathinfo' => '0',
+            'session.upload_progress.enabled' => '0',
+            'session.save_handler' => 'files',
+        ]);
+        $vulnNov2026 = ScanTarget::phpRuntime('8.5.12', 'fpm-fcgi', [
+            'cgi.fix_pathinfo' => '0',
+            'session.upload_progress.enabled' => '0',
+            'session.save_handler' => 'files',
+        ]);
+        $vulnEol = ScanTarget::phpRuntime('8.1.31', 'fpm-fcgi', [
+            'cgi.fix_pathinfo' => '0',
+            'session.upload_progress.enabled' => '0',
+            'session.save_handler' => 'files',
+        ]);
+        $safePatched = [
+            ScanTarget::phpRuntime('8.2.36', 'fpm-fcgi', ['cgi.fix_pathinfo' => '0', 'session.upload_progress.enabled' => '1']),
+            ScanTarget::phpRuntime('8.3.37', 'fpm-fcgi', ['cgi.fix_pathinfo' => '0', 'session.upload_progress.enabled' => '1']),
+            ScanTarget::phpRuntime('8.4.28', 'fpm-fcgi', ['cgi.fix_pathinfo' => '0', 'session.upload_progress.enabled' => '1']),
+            ScanTarget::phpRuntime('8.5.13', 'fpm-fcgi', ['cgi.fix_pathinfo' => '0', 'session.upload_progress.enabled' => '1']),
+            ScanTarget::phpRuntime('8.6.0', 'fpm-fcgi', ['cgi.fix_pathinfo' => '0', 'session.upload_progress.enabled' => '1']),
+        ];
+
+        $f1 = $this->scanTargets([$vulnPhp2Shell], ['PHP_RUNTIME_CVE']);
+        $this->assertCount(1, $f1);
+        $this->assertContains('CVE-2026-109618', $f1[0]->metadata['cves'] ?? []);
+        $this->assertContains('CVE-2026-126714', $f1[0]->metadata['cves'] ?? []);
+        $this->assertContains('CVE-2026-129289', $f1[0]->metadata['cves'] ?? []);
+
+        $f2 = $this->scanTargets([$vulnNov2026], ['PHP_RUNTIME_CVE']);
+        $this->assertCount(1, $f2);
+        $this->assertContains('CVE-2026-126714', $f2[0]->metadata['cves'] ?? []);
+        $this->assertNotContains('CVE-2026-109618', $f2[0]->metadata['cves'] ?? []);
+
+        $this->assertCount(1, $this->scanTargets([$vulnEol], ['PHP_RUNTIME_CVE']));
+        $this->assertSame([], $this->scanTargets($safePatched, ['PHP_RUNTIME_CVE']));
+
+        // Configurable min_versions bump (forward-compatible for Dec 2026+ releases)
+        $bumpConfig = Config::fromArray([
+            'only_rules' => ['PHP_RUNTIME_CVE'],
+            'rules' => [
+                'PHP_RUNTIME_CVE' => [
+                    'enabled' => true,
+                    'options' => ['min_versions' => ['8.5' => '8.5.14']],
+                ],
+            ],
+        ]);
+        $bumpRegistry = DefaultRuleSet::createRegistry($bumpConfig);
+        $bumpFindings = (new ScannerEngine($bumpRegistry))->scan(
+            [ScanTarget::phpRuntime('8.5.13', 'fpm-fcgi', ['cgi.fix_pathinfo' => '0', 'session.upload_progress.enabled' => '0'])],
+            $bumpConfig
+        )->findings;
+        $this->assertCount(1, $bumpFindings);
+
+        // 2. Dockerfiles, Compose, composer.json, live headers, Nginx conf, php.ini, and php://input partial read
+        $vulnInfra = [
+            new ScanTarget('Dockerfile', 'Dockerfile', TargetType::ConfigFile, 'dockerfile', "FROM php:8.3.20-fpm\nFROM php:8.1-cli\n"),
+            new ScanTarget('composer.json', 'composer.json', TargetType::ConfigFile, 'json', '{"require":{"php":"^8.1"},"config":{"platform":{"php":"8.2.34"}}}'),
+            new ScanTarget('https://app.example/', 'https://app.example/', TargetType::LivePage, 'html', '<html></html>', [
+                'headers' => ['x-powered-by' => ['PHP/8.4.26']],
+            ]),
+            new ScanTarget('docker/nginx.conf', 'docker/nginx.conf', TargetType::ConfigFile, 'conf', "upstream php { keepalive 16; }\nfastcgi_keep_conn on;\n"),
+            new ScanTarget('docker/php.ini', 'docker/php.ini', TargetType::ConfigFile, 'ini', "cgi.fix_pathinfo = 1\nsession.upload_progress.enabled = On\n"),
+            new ScanTarget('app/WebhookStream.php', 'app/WebhookStream.php', TargetType::SourceFile, 'php', <<<'PHP'
+<?php
+function readPrefix(): string {
+    $fh = fopen('php://input', 'rb');
+    $chunk = fread($fh, 1024);
+    fclose($fh);
+    return $chunk;
+}
+PHP
+            ),
+        ];
+
+        $safeInfra = [
+            new ScanTarget('Dockerfile', 'Dockerfile', TargetType::ConfigFile, 'dockerfile', "FROM php:8.3.37-fpm\nFROM php:8.4-fpm\n"),
+            new ScanTarget('composer.json', 'composer.json', TargetType::ConfigFile, 'json', '{"require":{"php":"^8.2"},"config":{"platform":{"php":"8.4.28"}}}'),
+            new ScanTarget('https://app.example/', 'https://app.example/', TargetType::LivePage, 'html', '<html></html>', [
+                'headers' => ['x-powered-by' => ['PHP/8.4.28']],
+            ]),
+            new ScanTarget('docker/nginx.conf', 'docker/nginx.conf', TargetType::ConfigFile, 'conf', "fastcgi_keep_conn off;\n"),
+            new ScanTarget('docker/php.ini', 'docker/php.ini', TargetType::ConfigFile, 'ini', "cgi.fix_pathinfo = 0\nsession.upload_progress.enabled = 0\n"),
+            new ScanTarget('app/WebhookStreamSafe.php', 'app/WebhookStreamSafe.php', TargetType::SourceFile, 'php', <<<'PHP'
+<?php
+function readAll(): string {
+    $fh = fopen('php://input', 'rb');
+    $buf = '';
+    while (!feof($fh)) {
+        $buf .= (string) fread($fh, 8192);
+    }
+    fclose($fh);
+    return $buf;
+}
+PHP
+            ),
+        ];
+
+        $this->assertCount(9, $this->scanTargets($vulnInfra, ['PHP_RUNTIME_CVE']));
+        $this->assertSame([], $this->scanTargets($safeInfra, ['PHP_RUNTIME_CVE']));
+    }
+
     /**
      * @param list<ScanTarget> $targets
      * @param list<string> $onlyRules

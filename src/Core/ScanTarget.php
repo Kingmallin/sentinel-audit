@@ -38,6 +38,35 @@ final readonly class ScanTarget
         return $this->type === TargetType::LaravelRuntime;
     }
 
+    public function isPhpRuntime(): bool
+    {
+        return $this->type === TargetType::PhpRuntime;
+    }
+
+    public static function phpRuntime(?string $version = null, ?string $sapi = null, ?array $ini = null): self
+    {
+        $resolvedIni = $ini ?? [
+            'cgi.fix_pathinfo' => (string) ini_get('cgi.fix_pathinfo'),
+            'session.upload_progress.enabled' => (string) ini_get('session.upload_progress.enabled'),
+            'session.save_handler' => (string) ini_get('session.save_handler'),
+        ];
+
+        return new self(
+            identifier: 'runtime://php',
+            relativePath: 'runtime://php',
+            type: TargetType::PhpRuntime,
+            language: 'php-runtime',
+            content: '',
+            metadata: [
+                'php' => [
+                    'version' => $version ?? PHP_VERSION,
+                    'sapi' => $sapi ?? PHP_SAPI,
+                    'ini' => $resolvedIni,
+                ],
+            ],
+        );
+    }
+
     /**
      * @return list<string>
      */

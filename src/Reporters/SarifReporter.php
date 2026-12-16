@@ -105,7 +105,7 @@ final class SarifReporter implements ReporterInterface
                     'tool' => [
                         'driver' => [
                             'name' => 'Sentinel Audit',
-                            'version' => '1.1.0',
+                            'version' => '1.2.0',
                             'informationUri' => 'https://github.com/Kingmallin/sentinel-audit',
                             'rules' => $ruleDefs,
                         ],

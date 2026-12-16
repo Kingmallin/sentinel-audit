@@ -9,6 +9,7 @@ use SentinelAudit\Collectors\LiveHttpCollector;
 use SentinelAudit\Config\ConfigLoader;
 use SentinelAudit\Core\BaselineManager;
 use SentinelAudit\Core\ScannerEngine;
+use SentinelAudit\Core\ScanTarget;
 use SentinelAudit\Core\Severity;
 use SentinelAudit\Reporters\CliReporter;
 use SentinelAudit\Reporters\JsonReporter;
@@ -39,6 +40,7 @@ final class ScanCommand extends Command
             ->addOption('exclude-rule', null, InputOption::VALUE_REQUIRED | InputOption::VALUE_IS_ARRAY, 'Rule ID(s) to ignore for this run')
             ->addOption('no-compiled', null, InputOption::VALUE_NONE, 'Skip scanning compiled static build folders (dist/, build/, public/build/)')
             ->addOption('include-tests', null, InputOption::VALUE_NONE, 'Include tests/ and test/ directories (excluded by default)')
+            ->addOption('no-php-runtime', null, InputOption::VALUE_NONE, 'Skip auditing the local PHP interpreter version against known PHP CVEs')
             ->addOption('crawl-depth', null, InputOption::VALUE_REQUIRED, 'Maximum link crawl depth for live URL scanning')
             ->addOption('max-pages', null, InputOption::VALUE_REQUIRED, 'Maximum pages to crawl for live URL scanning')
             ->addOption('header', 'H', InputOption::VALUE_REQUIRED | InputOption::VALUE_IS_ARRAY, 'Custom HTTP header for live scan (e.g. "Authorization: Bearer ...")')
@@ -143,6 +145,10 @@ final class ScanCommand extends Command
             $targets = array_merge($targets, $collected['targets']);
             $collectorErrors = array_merge($collectorErrors, $collected['errors']);
             $rootDir = $collected['rootDir'];
+
+            if (!(bool) $input->getOption('no-php-runtime')) {
+                $targets[] = ScanTarget::phpRuntime();
+            }
         }
 
         if ($urls !== []) {

@@ -1,5 +1,6 @@
 # Sentinel Audit (`kingmallin/sentinel-audit`)
 
+[![Latest Version on Packagist](https://img.shields.io/packagist/v/kingmallin/sentinel-audit.svg)](https://packagist.org/packages/kingmallin/sentinel-audit)
 [![CI](https://github.com/Kingmallin/sentinel-audit/actions/workflows/ci.yml/badge.svg)](https://github.com/Kingmallin/sentinel-audit/actions/workflows/ci.yml)
 [![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](LICENSE)
 
@@ -18,28 +19,9 @@ An extensible Composer security scanner for **PHP, Laravel, Vue, compiled static
 
 ## Installation
 
-### From GitHub (VCS Repository — works immediately)
-
-Add the GitHub repository to your project's `composer.json`:
-
-```json
-{
-  "repositories": [
-    {
-      "type": "vcs",
-      "url": "https://github.com/Kingmallin/sentinel-audit"
-    }
-  ]
-}
-```
-
-Then require it as a dev dependency:
-
 ```bash
-composer require --dev kingmallin/sentinel-audit:^1.0
+composer require --dev kingmallin/sentinel-audit
 ```
-
-*(Once submitted to Packagist, `composer require --dev kingmallin/sentinel-audit` works directly without the `repositories` block.)*
 
 ### Laravel Setup (Optional)
 
@@ -202,15 +184,15 @@ vendor/bin/sentinel-audit scan . --baseline=sentinel-baseline.json
 
 ---
 
-## Built-in Rule Packs (51 Rules + Declarative Custom Engine)
+## Built-in Rule Packs (52 Rules + Declarative Custom Engine)
 
-Browse the **[Complete Vulnerability Reference (all 51 rules with vulnerable & safe code examples)](docs/vulnerabilities/README.md)** or jump directly to a pack:
+Browse the **[Complete Vulnerability Reference (all 52 rules with vulnerable & safe code examples)](docs/vulnerabilities/README.md)** or jump directly to a pack:
 
 | Pack | Focus | Guide & Examples |
 |---|---|---|
 | `forms-db` *(5 rules)* | Client-controlled DB actions/columns in HTML/Blade/Vue forms, CSRF, insecure actions, GET credentials | [Forms & Database Exposure](docs/vulnerabilities/forms-db.md) |
 | `auth-access` *(11 rules)* | Laravel routes, custom middleware, PHP 8 attributes, CSRF exclusions, sessions, CORS, throttling, IDOR (Eloquent & Doctrine), `=` in conditions, weak regex/path checks, Laravel logic | [Authentication & Access Control](docs/vulnerabilities/auth-access.md) |
-| `secrets-config` *(7 rules)* | Key length, Shannon entropy, hardcoded keys, public frontend env leaks, debug mode, sensitive files, credential logging | [Secrets & Configuration](docs/vulnerabilities/secrets-config.md) |
+| `secrets-config` *(8 rules)* | Key length, Shannon entropy, hardcoded keys, public frontend env leaks, debug mode, sensitive files, credential logging, **PHP runtime & server CVEs (PHP2Shell / phpAfterShell / FPM smuggling)** | [Secrets & Configuration](docs/vulnerabilities/secrets-config.md) |
 | `php-laravel` *(14 rules)* | PHP AST + cross-file taint: SQLi (PDO/Eloquent/Doctrine ORM & DBAL), mass assignment, RCE, deserialization, crypto, Blade/PHP XSS, open redirect, LFI, uploads, SSRF/TLS, XXE, SSTI | [PHP, Laravel, Doctrine & Blade](docs/vulnerabilities/php-laravel.md) |
 | `vue-frontend` *(9 rules)* | Vue SFCs (`v-html`, `:innerHTML`, `:srcdoc`, `v-bind`, `h()`), JS DOM sinks, `import(var)`, token storage, `:href`, sourcemaps, `postMessage`, prototype pollution, insecure transport | [Vue, JavaScript & Compiled Bundles](docs/vulnerabilities/vue-frontend.md) |
 | `live-http` *(5 rules)* | Live site DAST: HTTP security headers, cookie flags, sensitive path probes, verbose error leaks, reflected XSS | [Live Site DAST](docs/vulnerabilities/live-http.md) |

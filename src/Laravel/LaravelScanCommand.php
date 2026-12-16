@@ -11,6 +11,7 @@ use SentinelAudit\Config\Config;
 use SentinelAudit\Config\ConfigLoader;
 use SentinelAudit\Core\BaselineManager;
 use SentinelAudit\Core\ScannerEngine;
+use SentinelAudit\Core\ScanTarget;
 use SentinelAudit\Core\Severity;
 use SentinelAudit\Reporters\CliReporter;
 use SentinelAudit\Reporters\JsonReporter;
@@ -32,6 +33,7 @@ final class LaravelScanCommand extends Command
         {--exclude-rule=* : Rule IDs to skip for this run}
         {--no-compiled : Skip compiled static build folders (dist/, build/, public/build/)}
         {--include-tests : Include tests/ and test/ directories (excluded by default)}
+        {--no-php-runtime : Skip auditing the local PHP interpreter version against known PHP CVEs}
         {--baseline= : Path to baseline file of ignored findings}
         {--generate-baseline= : Save current findings as a new baseline JSON file}';
 
@@ -92,6 +94,8 @@ final class LaravelScanCommand extends Command
 
         if ((bool) $this->option('runtime')) {
             $targets[] = (new LaravelRuntimeCollector())->collect($this->laravel);
+        } elseif ($paths !== [] && !(bool) $this->option('no-php-runtime')) {
+            $targets[] = ScanTarget::phpRuntime();
         }
 
         if (is_string($url) && $url !== '') {

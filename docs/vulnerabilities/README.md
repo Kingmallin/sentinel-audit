@@ -1,6 +1,6 @@
 # Vulnerability Reference (`kingmallin/sentinel-audit`)
 
-Sentinel Audit ships with **51 built-in rules** across **6 rule packs**, plus a **declarative custom rule engine** (`custom`) so you can codify project-specific policies without writing PHP.
+Sentinel Audit ships with **52 built-in rules** across **6 rule packs**, plus a **declarative custom rule engine** (`custom`) so you can codify project-specific policies without writing PHP.
 
 Each guide below documents every rule in the pack with its **Rule ID**, **default severity**, **CWE / OWASP mapping**, **vulnerable example**, and **safe counterpart**.
 
@@ -12,7 +12,7 @@ Each guide below documents every rule in the pack with its **Rule ID**, **defaul
 |---|---:|---|---|
 | `forms-db` | 5 | Client-controlled DB actions/columns in HTML/Blade/Vue forms, CSRF, insecure actions, GET credentials | [Forms & Database Exposure](forms-db.md) |
 | `auth-access` | 11 | Route protection, custom middleware, attribute routes, CSRF exclusions, sessions, CORS, throttling, IDOR (Eloquent & Doctrine), `=` in conditions, weak regex/path checks, Laravel logic | [Authentication & Access Control](auth-access.md) |
-| `secrets-config` | 7 | Secret length & Shannon entropy, hardcoded keys/passwords, public frontend env leaks, debug mode, sensitive files, credential logging | [Secrets & Configuration](secrets-config.md) |
+| `secrets-config` | 8 | Secret length & Shannon entropy, hardcoded keys/passwords, public frontend env leaks, debug mode, sensitive files, credential logging, **PHP runtime & server CVE checks (PHP2Shell / phpAfterShell)** | [Secrets & Configuration](secrets-config.md) |
 | `php-laravel` | 14 | PHP AST & cross-file taint: SQLi (PDO/Eloquent/Doctrine ORM & DBAL), mass assignment, RCE/command exec, deserialization, crypto, Blade/PHP XSS, open redirect, LFI/traversal, uploads, SSRF/TLS, XXE, SSTI/LDAP/CSV | [PHP, Laravel, Doctrine & Blade](php-laravel.md) |
 | `vue-frontend` | 9 | Vue SFCs (`v-html`, `:innerHTML`, `:srcdoc`, `v-bind`, `h()`), JS DOM sinks, `import(var)`, token storage, `:href`/redirects, exposed sourcemaps, `postMessage`, prototype pollution, insecure transport, weak randomness | [Vue, JavaScript & Compiled Bundles](vue-frontend.md) |
 | `live-http` | 5 | Live site DAST: HTTP security headers, cookie flags, sensitive path probes (`/.env`, `/.git/HEAD`), verbose error leaks, reflected XSS | [Live Site DAST](live-http.md) |
@@ -20,7 +20,7 @@ Each guide below documents every rule in the pack with its **Rule ID**, **defaul
 
 ---
 
-## Complete Rule Index (51 Built-in Rules)
+## Complete Rule Index (52 Built-in Rules)
 
 ### Pack 1: `forms-db` ([details & examples](forms-db.md))
 | Rule ID | Severity | CWE | OWASP | Summary |
@@ -56,6 +56,7 @@ Each guide below documents every rule in the pack with its **Rule ID**, **defaul
 | [`CONFIG_DEBUG_ENABLED`](secrets-config.md#config_debug_enabled) | High | CWE-489 | A05:2021 | `APP_DEBUG=true`, debug fallback `true`, or `display_errors=On` |
 | [`CONFIG_SENSITIVE_FILE`](secrets-config.md#config_sensitive_file) | High | CWE-538 | A05:2021 | Private keys, `phpinfo()`, webroot SQLite DBs, or `.env` missing from `.gitignore` |
 | [`PHP_SENSITIVE_DATA_EXPOSURE`](secrets-config.md#php_sensitive_data_exposure) | High | CWE-200 | A02:2021 | Credential logging, `makeVisible('password')`, raw user/token exposure, stack trace echo |
+| [`PHP_RUNTIME_CVE`](secrets-config.md#php_runtime_cve) | Critical | CWE-1104 | A06:2021 | Vulnerable PHP versions (PHP2Shell, phpAfterShell, FPM smuggling, EOL) & CVE-enabling Nginx/INI/code configs |
 
 ### Pack 4: `php-laravel` ([details & examples](php-laravel.md))
 | Rule ID | Severity | CWE | OWASP | Summary |
