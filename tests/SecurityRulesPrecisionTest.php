@@ -871,6 +871,414 @@ PHP
         $this->assertSame([], $safeFindings);
     }
 
+    public function testCustomMiddlewareAliasesClassesControllerAndAttributeRouting(): void
+    {
+        $bootstrap = new ScanTarget(
+            'bootstrap/app.php',
+            'bootstrap/app.php',
+            TargetType::SourceFile,
+            'php',
+            <<<'PHP'
+<?php
+use App\Http\Middleware\TenantSessionGuard;
+use App\Http\Middleware\AuditLogOnly;
+
+$middleware->alias([
+    'tenant.guard' => TenantSessionGuard::class,
+    'audit.log' => AuditLogOnly::class,
+]);
+PHP
+        );
+
+        $guardMw = new ScanTarget(
+            'app/Http/Middleware/TenantSessionGuard.php',
+            'app/Http/Middleware/TenantSessionGuard.php',
+            TargetType::SourceFile,
+            'php',
+            <<<'PHP'
+<?php
+namespace App\Http\Middleware;
+class TenantSessionGuard {
+    public function handle($request, $next) {
+        if (!$request->session()->get('tenant_user_id')) {
+            abort(401, 'Unauthorized');
+        }
+        return $next($request);
+    }
+}
+PHP
+        );
+
+        $logMw = new ScanTarget(
+            'app/Http/Middleware/AuditLogOnly.php',
+            'app/Http/Middleware/AuditLogOnly.php',
+            TargetType::SourceFile,
+            'php',
+            <<<'PHP'
+<?php
+namespace App\Http\Middleware;
+class AuditLogOnly {
+    public function handle($request, $next) {
+        error_log($request->path());
+        return $next($request);
+    }
+}
+PHP
+        );
+
+        $billingController = new ScanTarget(
+            'app/Http/Controllers/BillingController.php',
+            'app/Http/Controllers/BillingController.php',
+            TargetType::SourceFile,
+            'php',
+            <<<'PHP'
+<?php
+namespace App\Http\Controllers;
+class BillingController {
+    public function __construct() {
+        $this->middleware('tenant.guard')->except(['unprotectedWebhook']);
+    }
+    public function charge() {}
+    public function unprotectedWebhook() {}
+}
+PHP
+        );
+
+        $routes = new ScanTarget(
+            'routes/web.php',
+            'routes/web.php',
+            TargetType::SourceFile,
+            'php',
+            <<<'PHP'
+<?php
+use Illuminate\Support\Facades\Route;
+use App\Http\Middleware\TenantSessionGuard;
+use App\Http\Middleware\AuditLogOnly;
+use App\Http\Controllers\BillingController;
+
+// SAFE: custom alias resolving to real auth middleware
+Route::post('/orders/create', fn () => 'ok')->middleware('tenant.guard');
+
+// SAFE: class-reference middleware inside array
+Route::post('/orders/refund', fn () => 'ok')->middleware([TenantSessionGuard::class, 'throttle:10,1']);
+
+// SAFE: Route::controller group with controller __construct() middleware
+Route::controller(BillingController::class)->group(function () {
+    Route::post('/billing/charge', 'charge');
+    // VULNERABLE: excluded from __construct middleware
+    Route::post('/billing/hook', 'unprotectedWebhook');
+});
+
+// VULNERABLE: custom middleware only logs, does not enforce auth
+Route::post('/admin/purge', fn () => 'ok')->middleware('audit.log');
+Route::delete('/admin/users/{id}', fn () => 'ok')->middleware([AuditLogOnly::class]);
+PHP
+        );
+
+        $attrController = new ScanTarget(
+            'app/Http/Controllers/AttributeAdminController.php',
+            'app/Http/Controllers/AttributeAdminController.php',
+            TargetType::SourceFile,
+            'php',
+            <<<'PHP'
+<?php
+namespace App\Http\Controllers;
+use App\Http\Middleware\TenantSessionGuard;
+
+#[Route('/admin')]
+class AttributeAdminController {
+    #[Route('/export', methods: ['POST'])]
+    public function exportUnprotected() {}
+
+    #[Route('/settings', methods: ['POST'])]
+    #[IsGranted('ROLE_ADMIN')]
+    public function saveProtected() {}
+
+    #[Post('/orders/cancel')]
+    #[Middleware(TenantSessionGuard::class)]
+    public function cancelProtected() {}
+}
+PHP
+        );
+
+        $findings = $this->scanTargets(
+            [$bootstrap, $guardMw, $logMw, $billingController, $routes, $attrController],
+            ['AUTH_UNPROTECTED_ROUTE']
+        );
+
+        $uris = array_map(static fn ($f): string => (string) ($f->metadata['uri'] ?? ''), $findings);
+        sort($uris);
+
+        $this->assertSame(['/admin/export', '/admin/purge', '/admin/users/{id}', '/billing/hook'], $uris);
+    }
+
+    public function testDoctrineOrmDbalQueryBuilderAndCrossFileTaint(): void
+    {
+        $vuln = new ScanTarget(
+            'app/Http/Controllers/DoctrineVulnController.php',
+            'app/Http/Controllers/DoctrineVulnController.php',
+            TargetType::SourceFile,
+            'php',
+            <<<'PHP'
+<?php
+use Illuminate\Http\Request;
+use LaravelDoctrine\ORM\Facades\EntityManager;
+
+class DoctrineVulnController {
+    public function search(Request $request, $em, $conn) {
+        $email = $request->query('email');
+        $sort = $request->query('sort');
+        $q1 = $em->createQuery("SELECT u FROM App\\User u WHERE u.email = '$email'");
+        $q2 = $em->createNativeQuery("SELECT * FROM users WHERE email = '" . $email . "'", $rsm);
+        $q3 = EntityManager::createQuery("SELECT o FROM App\\Order o WHERE o.ref = '$email'");
+        $q4 = $conn->executeQuery("SELECT * FROM orders WHERE email = '$email'");
+        $qb = $em->createQueryBuilder();
+        $qb->select('u')->from('App\\User', 'u')->where("u.email = '$email'")->orderBy($sort, 'ASC');
+        return [$q1, $q2, $q3, $q4, $qb];
+    }
+}
+PHP
+        );
+
+        $safe = new ScanTarget(
+            'app/Http/Controllers/DoctrineSafeController.php',
+            'app/Http/Controllers/DoctrineSafeController.php',
+            TargetType::SourceFile,
+            'php',
+            <<<'PHP'
+<?php
+use Illuminate\Http\Request;
+use LaravelDoctrine\ORM\Facades\EntityManager;
+
+class DoctrineSafeController {
+    public function search(Request $request, $em, $conn) {
+        $email = $request->query('email');
+        $sort = match ($request->query('sort')) {
+            'email' => 'u.email',
+            default => 'u.id',
+        };
+        $q1 = $em->createQuery('SELECT u FROM App\\User u WHERE u.email = :email')->setParameter('email', $email);
+        $q2 = $em->createNativeQuery('SELECT * FROM users WHERE email = ?', $rsm)->setParameter(1, $email);
+        $q3 = EntityManager::createQuery('SELECT o FROM App\\Order o WHERE o.ref = :ref')->setParameter('ref', $email);
+        $q4 = $conn->executeQuery('SELECT * FROM orders WHERE email = ?', [$email]);
+        $qb = $em->createQueryBuilder();
+        $qb->select('u')->from('App\\User', 'u')->where('u.email = :email')->setParameter('email', $email)->orderBy($sort, 'ASC');
+        return [$q1, $q2, $q3, $q4, $qb];
+    }
+}
+PHP
+        );
+
+        $this->assertCount(6, $this->scanTargets([$vuln], ['PHP_DYNAMIC_DB_QUERY']));
+        $this->assertSame([], $this->scanTargets([$safe], ['PHP_DYNAMIC_DB_QUERY']));
+
+        // Cross-file taint into a custom Doctrine repository package/wrapper
+        $customRepo = new ScanTarget(
+            'app/Repositories/CustomOrderRepository.php',
+            'app/Repositories/CustomOrderRepository.php',
+            TargetType::SourceFile,
+            'php',
+            <<<'PHP'
+<?php
+class CustomOrderRepository {
+    public function __construct(private $em) {}
+    public function findByRawStatus(string $status) {
+        return $this->em->createQuery("SELECT o FROM App\\Order o WHERE o.status = '$status'")->getResult();
+    }
+    public function findSafe(string $status) {
+        return $this->em->createQuery('SELECT o FROM App\\Order o WHERE o.status = :status')->setParameter('status', $status)->getResult();
+    }
+}
+PHP
+        );
+
+        $repoCallerVuln = new ScanTarget(
+            'app/Http/Controllers/OrderListVulnController.php',
+            'app/Http/Controllers/OrderListVulnController.php',
+            TargetType::SourceFile,
+            'php',
+            <<<'PHP'
+<?php
+class OrderListVulnController {
+    public function index($request, CustomOrderRepository $repo) {
+        return $repo->findByRawStatus($request->query('status'));
+    }
+}
+PHP
+        );
+
+        $repoCallerSafe = new ScanTarget(
+            'app/Http/Controllers/OrderListSafeController.php',
+            'app/Http/Controllers/OrderListSafeController.php',
+            TargetType::SourceFile,
+            'php',
+            <<<'PHP'
+<?php
+class OrderListSafeController {
+    public function index($request, CustomOrderRepository $repo) {
+        return $repo->findSafe($request->query('status'));
+    }
+}
+PHP
+        );
+
+        $this->assertCount(1, $this->scanTargets([$customRepo, $repoCallerVuln], ['PHP_CROSS_FILE_TAINT']));
+        $this->assertSame([], $this->scanTargets([$customRepo, $repoCallerSafe], ['PHP_CROSS_FILE_TAINT']));
+    }
+
+    public function testDoctrineIdorVulnerableVsTenantScopedSafe(): void
+    {
+        $vuln = new ScanTarget(
+            'app/Http/Controllers/DoctrineOrderVulnController.php',
+            'app/Http/Controllers/DoctrineOrderVulnController.php',
+            TargetType::SourceFile,
+            'php',
+            <<<'PHP'
+<?php
+class DoctrineOrderVulnController {
+    public function show($request, $em) {
+        $order = $em->find(Order::class, $request->query('id'));
+        return $order;
+    }
+    public function cancel(string $orderId, $orderRepository, $em) {
+        $order = $orderRepository->find($orderId);
+        $em->remove($order);
+        $em->flush();
+    }
+}
+PHP
+        );
+
+        $safe = new ScanTarget(
+            'app/Http/Controllers/DoctrineOrderSafeController.php',
+            'app/Http/Controllers/DoctrineOrderSafeController.php',
+            TargetType::SourceFile,
+            'php',
+            <<<'PHP'
+<?php
+class DoctrineOrderSafeController {
+    public function show($request, $em, $tenantId) {
+        $order = $em->getRepository(Order::class)->findOneBy(['id' => $request->query('id'), 'tenantId' => $tenantId]);
+        return $order;
+    }
+    public function cancel(string $orderId, $orderRepository, $ctx) {
+        $order = $orderRepository->find($orderId);
+        if ($order === null || $order->getTenantId() !== $ctx->tenantId) {
+            abort(403);
+        }
+        return $order;
+    }
+}
+PHP
+        );
+
+        $this->assertCount(2, $this->scanTargets([$vuln], ['PHP_IDOR_MISSING_AUTHZ']));
+        $this->assertSame([], $this->scanTargets([$safe], ['PHP_IDOR_MISSING_AUTHZ']));
+    }
+
+    public function testDoctrineSchemaAutoDiscoveryEnrichesFormDetection(): void
+    {
+        $entity = new ScanTarget(
+            'app/Domain/Entities/Order.php',
+            'app/Domain/Entities/Order.php',
+            TargetType::SourceFile,
+            'php',
+            <<<'PHP'
+<?php
+use Doctrine\ORM\Mapping as ORM;
+
+#[ORM\Entity]
+#[ORM\Table(name: 'orders')]
+class Order {
+    #[ORM\Column(name: 'total_pence', type: 'integer')]
+    private int $totalPence;
+
+    #[ORM\Column(type: 'string')]
+    private string $customerEmail;
+}
+PHP
+        );
+
+        $migration = new ScanTarget(
+            'database/migrations/Version20260401.php',
+            'database/migrations/Version20260401.php',
+            TargetType::SourceFile,
+            'php',
+            <<<'PHP'
+<?php
+class Version20260401 {
+    public function up($schema): void {
+        $this->addSql('CREATE TABLE payouts (id INT PRIMARY KEY, bank_iban VARCHAR(64));');
+        $tbl = $schema->createTable('audit_entries');
+        $tbl->addColumn('actor_role', 'string');
+    }
+}
+PHP
+        );
+
+        $schema = (new \SentinelAudit\Parsers\SchemaExtractor())->extract([$entity, $migration]);
+
+        $this->assertTrue($schema->hasTable('orders'));
+        $this->assertTrue($schema->hasTable('payouts'));
+        $this->assertTrue($schema->hasTable('audit_entries'));
+        $this->assertTrue($schema->hasColumn('total_pence'));
+        $this->assertTrue($schema->hasColumn('customer_email'));
+        $this->assertTrue($schema->hasColumn('bank_iban'));
+        $this->assertTrue($schema->hasColumn('actor_role'));
+
+        // Verify form rule automatically picks up Doctrine-discovered table & columns without manual known_tables config
+        $form = new ScanTarget(
+            'resources/views/legacy.html',
+            'resources/views/legacy.html',
+            TargetType::SourceFile,
+            'html',
+            '<form method="POST" action="/save"><input type="hidden" name="update" value="orders"><input name="total_pence"><input name="customer_email"></form>'
+        );
+
+        $findings = $this->scanTargets([$entity, $form], ['FORM_DB_ACTION_INPUT', 'FORM_DB_COLUMN_EXPOSURE']);
+        $ruleIds = array_map(static fn ($f): string => $f->ruleId, $findings);
+        $this->assertContains('FORM_DB_ACTION_INPUT', $ruleIds);
+        $this->assertContains('FORM_DB_COLUMN_EXPOSURE', $ruleIds);
+    }
+
+    public function testReactStateUpdaterNotFlaggedAsPrototypePollution(): void
+    {
+        $safeTsx = new ScanTarget(
+            'resources/js/Pages/ShopSettings.tsx',
+            'resources/js/Pages/ShopSettings.tsx',
+            TargetType::SourceFile,
+            'typescript',
+            <<<'TS'
+function applyCutoff(mins: number) {
+    setDays((prev) => {
+        const next: Record<string, DaySchedule> = {};
+        for (const [k, d] of Object.entries(prev)) {
+            next[k] = { ...d, deliveryClose: '21:00' };
+        }
+        return next;
+    });
+}
+TS
+        );
+
+        $vulnJs = new ScanTarget(
+            'resources/js/merge.js',
+            'resources/js/merge.js',
+            TargetType::SourceFile,
+            'javascript',
+            <<<'JS'
+function applyPatch(target, payload) {
+    for (const [k, v] of Object.entries(payload)) {
+        target[k] = v;
+    }
+}
+JS
+        );
+
+        $this->assertSame([], $this->scanTargets([$safeTsx], ['JS_PROTOTYPE_POLLUTION']));
+        $this->assertCount(1, $this->scanTargets([$vulnJs], ['JS_PROTOTYPE_POLLUTION']));
+    }
+
     /**
      * @param list<ScanTarget> $targets
      * @param list<string> $onlyRules

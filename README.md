@@ -7,7 +7,7 @@ An extensible Composer security scanner for **PHP, Laravel, Vue, compiled static
 
 ## Key Capabilities
 
-- **Repo-Level Static Analysis:** PHP AST scanning (`nikic/php-parser`), intra-procedural and cross-file taint tracking, Laravel routes/controllers/models/configs, Blade templates, HTML, Vue SFCs (`.vue`), JS/TS, `.env`, and auto-discovered DB tables/columns from migrations and `.sql` files.
+- **Repo-Level Static Analysis:** PHP AST scanning (`nikic/php-parser`), intra-procedural and cross-file taint tracking, Laravel routes/controllers/models/configs, **Doctrine ORM/DBAL & `laravel-doctrine/orm`** (DQL/native SQL/QueryBuilder sinks, repository cross-file taint, IDOR, and automatic `#[ORM\Entity]`/`#[ORM\Table]`/`#[ORM\Column]`/migration schema discovery), custom middleware resolution (`bootstrap/app.php`, `Kernel.php`, `::class`, controller `$this->middleware()`, PHP 8 `#[Route]`/`#[IsGranted]` attributes), Blade templates, HTML, Vue SFCs (`.vue`), JS/TS, `.env`, and auto-discovered DB tables/columns.
 - **Compiled / Static Site Scanning:** Inspects `dist/`, `build/`, and `public/build/` outputs for exposed sourcemaps (`.js.map`), baked-in secrets, insecure forms, and unsafe scripts.
 - **Laravel Runtime Introspection:** Auto-discovered `SentinelServiceProvider` and `php artisan sentinel:scan --runtime` audit live registered routes, middleware stacks, resolved `config()` values, secrets, and Eloquent models.
 - **Live Site DAST Scanning:** Crawls same-origin pages and linked JS bundles to catch client-controlled DB inputs (`<input name="delete" value="users">`), missing CSRF tokens, missing HTTP security headers, insecure cookies, debug stack-trace leaks, reflected XSS, and exposed sensitive paths (`/.env`, `/.git/HEAD`, `/phpinfo.php`, etc.).
@@ -70,6 +70,9 @@ vendor/bin/sentinel-audit scan dist/
 
 # Skip compiled build folders
 vendor/bin/sentinel-audit scan . --no-compiled
+
+# Include tests/ directories (excluded by default to avoid noise on test fixtures)
+vendor/bin/sentinel-audit scan . --include-tests
 
 # Output JSON or SARIF 2.1.0 for GitHub Code Scanning / CI
 vendor/bin/sentinel-audit scan . --format=sarif --output=sentinel.sarif

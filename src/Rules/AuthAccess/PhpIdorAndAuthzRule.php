@@ -26,7 +26,7 @@ use SentinelAudit\Core\Severity;
  */
 final class PhpIdorAndAuthzRule extends AbstractRule
 {
-    private const AUTHZ_SIGNAL_REGEX = '/->authorize\s*\(|Gate::(?:authorize|allows|denies)|->can\s*\(|->cannot\s*\(|abort_if\s*\(|abort_unless\s*\(|policy\s*\(|->where\s*\(\s*[\'"](?:user_id|owner_id|tenant_id|author_id|account_id)[\'"]|\$_SESSION\s*\[\s*[\'"]user_id[\'"]\s*\]|auth\(\)->id\(\)|->user\(\)->id\b|->user\(\)->tenant_id\b/i';
+    private const AUTHZ_SIGNAL_REGEX = '/->authorize\s*\(|Gate::(?:authorize|allows|denies)|->can\s*\(|->cannot\s*\(|abort_if\s*\(|abort_unless\s*\(|policy\s*\(|->where\s*\(\s*[\'"](?:user_id|owner_id|tenant_id|author_id|account_id)[\'"]|\$_SESSION\s*\[\s*[\'"]user_id[\'"]\s*\]|auth\(\)->id\(\)|->user\(\)->id\b|->user\(\)->tenant_id\b|->get(?:Tenant|User|Owner|Account|Customer)Id\s*\(|findOneBy\s*\(\s*\[[^\]]*[\'"](?:tenant|tenantId|user|userId|owner|ownerId|customer|customerId|account|accountId)[\'"]|AuthenticatedShopContext|TenantUnitOfWork|AccessDeniedException|AuthorizationException|->isOwnedBy\s*\(|->belongsTo\s*\(/i';
 
     private const MODEL_LOOKUP_METHODS = ['find', 'findorfail', 'destroy'];
 
@@ -223,6 +223,71 @@ final class PhpIdorAndAuthzRule extends AbstractRule
                         );
                         break;
                     }
+                }
+            }
+            // 5. Doctrine EntityManager/Repository ->find($id) without ownership/tenant/authorization check (IDOR, CWE-639)
+            foreach ($finder->findInstanceOf($stmts, MethodCall::class) as $call) {
+                if (!$call->name instanceof Identifier || strtolower($call->name->toString()) !== 'find') {
+                    continue;
+                }
+                $args = $call->getArgs();
+                $idArg = null;
+                $entityLabel = 'Doctrine entity';
+
+                // Pattern A: $em->find(Order::class, $id)
+                if (count($args) >= 2 && $args[0]->value instanceof Node\Expr\ClassConstFetch && $args[0]->value->class instanceof Name) {
+                    $entityLabel = $args[0]->value->class->getLast();
+                    $idArg = $args[1]->value;
+                }
+                // Pattern B: $em->getRepository(Order::class)->find($id)
+                elseif (
+                    count($args) === 1
+                    && $call->var instanceof MethodCall
+                    && $call->var->name instanceof Identifier
+                    && strtolower($call->var->name->toString()) === 'getrepository'
+                ) {
+                    $repoArgs = $call->var->getArgs();
+                    if (isset($repoArgs[0]) && $repoArgs[0]->value instanceof Node\Expr\ClassConstFetch && $repoArgs[0]->value->class instanceof Name) {
+                        $entityLabel = $repoArgs[0]->value->class->getLast();
+                    }
+                    $idArg = $args[0]->value;
+                }
+                // Pattern C: $orderRepository->find($id) / $this->orderRepo->find($id)
+                elseif (count($args) === 1) {
+                    $recvName = null;
+                    if ($call->var instanceof Variable && is_string($call->var->name)) {
+                        $recvName = $call->var->name;
+                    } elseif ($call->var instanceof Node\Expr\PropertyFetch && $call->var->name instanceof Identifier) {
+                        $recvName = $call->var->name->toString();
+                    }
+                    if ($recvName !== null && preg_match('/repo(?:sitory)?$/i', $recvName) === 1) {
+                        $entityLabel = $recvName;
+                        $idArg = $args[0]->value;
+                    }
+                }
+
+                if ($idArg === null) {
+                    continue;
+                }
+
+                $isUserIdOrRouteId = $context->taintAnalyzer->taintSource($idArg, $tainted) !== null
+                    || ($idArg instanceof Variable && is_string($idArg->name) && in_array($idArg->name, $scope['params'], true));
+
+                if ($isUserIdOrRouteId) {
+                    $line = $call->name->getStartLine();
+                    $isDestructive = preg_match('/->(?:remove|flush|delete|set\w+)\s*\(/i', $scopeText) === 1;
+                    $findings[] = $this->finding(
+                        target: $target,
+                        description: sprintf(
+                            'Doctrine ->find() on "%s" loads a record solely by client/route ID without verifying ownership, tenant scope, or authorization policy (IDOR / CWE-639).',
+                            $entityLabel
+                        ),
+                        remediation: 'Scope the lookup with findOneBy(["id" => $id, "tenantId" => $tenantId]) / userId filter or verify ownership via an authorization policy/voter before returning or mutating the entity.',
+                        line: $line,
+                        snippet: $target->lineAt($line),
+                        severity: $isDestructive ? Severity::Critical : Severity::High,
+                    );
+                    break;
                 }
             }
         }

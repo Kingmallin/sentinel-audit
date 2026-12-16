@@ -31,6 +31,7 @@ final class LaravelScanCommand extends Command
         {--only= : Comma-separated packs to run (e.g. forms-db,secrets-config)}
         {--exclude-rule=* : Rule IDs to skip for this run}
         {--no-compiled : Skip compiled static build folders (dist/, build/, public/build/)}
+        {--include-tests : Include tests/ and test/ directories (excluded by default)}
         {--baseline= : Path to baseline file of ignored findings}
         {--generate-baseline= : Save current findings as a new baseline JSON file}';
 
@@ -57,6 +58,12 @@ final class LaravelScanCommand extends Command
         }
         if ((bool) $this->option('no-compiled')) {
             $config->includeCompiled = false;
+        }
+        if ((bool) $this->option('include-tests')) {
+            $config->exclude = array_values(array_filter(
+                $config->exclude,
+                static fn (string $pattern): bool => !in_array($pattern, ['tests/**', 'test/**'], true)
+            ));
         }
         if (is_string($this->option('only')) && $this->option('only') !== '') {
             $config->onlyPacks = array_values(array_filter(array_map('trim', explode(',', strtolower((string) $this->option('only'))))));

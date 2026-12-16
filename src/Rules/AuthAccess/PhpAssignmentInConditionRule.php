@@ -156,6 +156,9 @@ final class PhpAssignmentInConditionRule extends AbstractRule
                 continue;
             }
             foreach ($this->extractDirectAssignments($ret->expr) as $assign) {
+                if ($this->isMemoizationCacheWrite($assign)) {
+                    continue;
+                }
                 $line = $assign->getStartLine();
                 if (isset($flaggedLines[$line])) {
                     continue;
@@ -225,6 +228,26 @@ final class PhpAssignmentInConditionRule extends AbstractRule
         }
 
         return [];
+    }
+
+    private function isMemoizationCacheWrite(Assign $assign): bool
+    {
+        $var = $assign->var;
+        if (!$var instanceof Expr\ArrayDimFetch) {
+            return false;
+        }
+        while ($var instanceof Expr\ArrayDimFetch) {
+            $var = $var->var;
+        }
+        if (
+            $var instanceof Expr\PropertyFetch
+            && $var->var instanceof Expr\Variable && $var->var->name === 'this'
+            && $var->name instanceof Node\Identifier
+        ) {
+            return preg_match('/cache|memo|resolved/i', $var->name->toString()) === 1;
+        }
+
+        return false;
     }
 
     private function isScalarOrBoolLiteral(Expr $expr): bool

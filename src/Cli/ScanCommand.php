@@ -38,6 +38,7 @@ final class ScanCommand extends Command
             ->addOption('only-rule', null, InputOption::VALUE_REQUIRED, 'Comma-separated specific rule IDs to run')
             ->addOption('exclude-rule', null, InputOption::VALUE_REQUIRED | InputOption::VALUE_IS_ARRAY, 'Rule ID(s) to ignore for this run')
             ->addOption('no-compiled', null, InputOption::VALUE_NONE, 'Skip scanning compiled static build folders (dist/, build/, public/build/)')
+            ->addOption('include-tests', null, InputOption::VALUE_NONE, 'Include tests/ and test/ directories (excluded by default)')
             ->addOption('crawl-depth', null, InputOption::VALUE_REQUIRED, 'Maximum link crawl depth for live URL scanning')
             ->addOption('max-pages', null, InputOption::VALUE_REQUIRED, 'Maximum pages to crawl for live URL scanning')
             ->addOption('header', 'H', InputOption::VALUE_REQUIRED | InputOption::VALUE_IS_ARRAY, 'Custom HTTP header for live scan (e.g. "Authorization: Bearer ...")')
@@ -86,6 +87,12 @@ final class ScanCommand extends Command
         }
         if ((bool) $input->getOption('no-compiled')) {
             $config->includeCompiled = false;
+        }
+        if ((bool) $input->getOption('include-tests')) {
+            $config->exclude = array_values(array_filter(
+                $config->exclude,
+                static fn (string $pattern): bool => !in_array($pattern, ['tests/**', 'test/**'], true)
+            ));
         }
         if (is_string($input->getOption('only')) && $input->getOption('only') !== '') {
             $config->onlyPacks = array_values(array_filter(array_map('trim', explode(',', strtolower((string) $input->getOption('only'))))));

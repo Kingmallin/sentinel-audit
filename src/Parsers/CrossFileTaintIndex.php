@@ -317,14 +317,34 @@ final class CrossFileTaintIndex
                 continue;
             }
 
-            if (in_array($m, ['whereraw', 'orwhereraw', 'selectraw', 'orderbyraw', 'groupbyraw', 'havingraw', 'query', 'exec'], true)) {
+            if (in_array($m, [
+                'whereraw', 'orwhereraw', 'selectraw', 'orderbyraw', 'groupbyraw', 'havingraw',
+                'query', 'exec',
+                'createquery', 'createnativequery',
+                'executequery', 'executestatement', 'executeupdate',
+                'fetchallassociative', 'fetchassociative', 'fetchone', 'fetchfirstcolumn', 'fetchnumeric',
+            ], true)) {
                 foreach ($this->allExprParamIndices($args[0]->value, $varToParam, $propIndices) as $pIdx) {
                     $sinks[$pIdx] ??= [
                         'kind' => 'sqli',
                         'cwe' => 'CWE-89',
                         'sinkFile' => $filePath,
                         'sinkLine' => $call->name->getStartLine(),
-                        'summary' => sprintf('SQL injection sink ->%s() at %s:%d', $call->name->toString(), $filePath, $call->name->getStartLine()),
+                        'summary' => sprintf('SQL/DQL injection sink ->%s() at %s:%d', $call->name->toString(), $filePath, $call->name->getStartLine()),
+                    ];
+                }
+            } elseif (
+                in_array($m, ['where', 'andwhere', 'orwhere', 'having', 'andhaving', 'orhaving'], true)
+                && count($args) === 1
+                && ($args[0]->value instanceof Expr\BinaryOp\Concat || $args[0]->value instanceof Node\Scalar\InterpolatedString)
+            ) {
+                foreach ($this->allExprParamIndices($args[0]->value, $varToParam, $propIndices) as $pIdx) {
+                    $sinks[$pIdx] ??= [
+                        'kind' => 'sqli',
+                        'cwe' => 'CWE-89',
+                        'sinkFile' => $filePath,
+                        'sinkLine' => $call->name->getStartLine(),
+                        'summary' => sprintf('Doctrine QueryBuilder injection sink ->%s() at %s:%d', $call->name->toString(), $filePath, $call->name->getStartLine()),
                     ];
                 }
             }

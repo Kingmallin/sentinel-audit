@@ -35,6 +35,8 @@ final class Config
             'vendor/**',
             'node_modules/**',
             '.git/**',
+            'tests/**',
+            'test/**',
             'storage/framework/**',
             'storage/logs/**',
             'bootstrap/cache/**',

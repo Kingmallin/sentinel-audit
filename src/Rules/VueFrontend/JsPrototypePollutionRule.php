@@ -95,6 +95,15 @@ final class JsPrototypePollutionRule extends AbstractRule
                     continue;
                 }
 
+                // Skip benign React/Vue local state updater loops: setDays((prev) => { ... Object.entries(prev) ... })
+                $preContext = substr($code, max(0, $offset - 180), min($offset, 180));
+                if (
+                    preg_match('/\bset[A-Z]\w*\s*\(\s*\(?\s*([a-zA-Z_$][\w$]*)\s*\)?\s*=>\s*\{/', $preContext, $stateMatch) === 1
+                    && preg_match('/Object\.(?:keys|entries)\s*\(\s*' . preg_quote($stateMatch[1], '/') . '\s*\)/', $m[0][0]) === 1
+                ) {
+                    continue;
+                }
+
                 $line = substr_count(substr($code, 0, $offset), "\n") + 1 + $lineOffset;
                 $findings[] = $this->finding(
                     target: $target,

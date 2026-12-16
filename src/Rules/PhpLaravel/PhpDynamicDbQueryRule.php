@@ -36,6 +36,17 @@ final class PhpDynamicDbQueryRule extends AbstractRule
 
     private const RAW_PDO_METHODS = ['query', 'exec'];
 
+    private const DOCTRINE_RAW_METHODS = [
+        'createquery', 'createnativequery',
+        'executequery', 'executestatement', 'executeupdate',
+        'fetchallassociative', 'fetchassociative', 'fetchone', 'fetchfirstcolumn',
+        'fetchnumeric', 'fetchallnumeric', 'fetchkeyvalue', 'fetchallkeyvalue',
+    ];
+
+    private const DOCTRINE_QB_CLAUSE_METHODS = [
+        'where', 'andwhere', 'orwhere', 'having', 'andhaving', 'orhaving',
+    ];
+
     private const RAW_SQL_FUNCTIONS = ['mysqli_query', 'mysql_query', 'pg_query', 'sqlite_query'];
 
     public function id(): string
@@ -113,6 +124,23 @@ final class PhpDynamicDbQueryRule extends AbstractRule
                             line: $line,
                             snippet: $target->lineAt($line),
                             severity: Severity::High,
+                        );
+                    }
+                    continue;
+                }
+
+                // Laravel-Doctrine facades: EntityManager::createQuery($dyn) / createNativeQuery($dyn)
+                if (in_array($cls, ['entitymanager', 'dbal'], true) && in_array($method, self::DOCTRINE_RAW_METHODS, true)) {
+                    $args = $call->getArgs();
+                    if ($args !== [] && $this->isDynamicSqlExpr($args[0]->value)) {
+                        $line = $call->getStartLine();
+                        $findings[] = $this->finding(
+                            target: $target,
+                            description: sprintf('Doctrine %s::%s() executes dynamically constructed DQL/SQL without bound parameters (SQL/DQL injection risk, CWE-89).', $call->class->getLast(), $call->name->toString()),
+                            remediation: 'Use named/positional placeholders (:param or ?) with ->setParameter() or a bindings array instead of interpolating or concatenating variables.',
+                            line: $line,
+                            snippet: $target->lineAt($line),
+                            severity: Severity::Critical,
                         );
                     }
                     continue;
@@ -197,6 +225,67 @@ final class PhpDynamicDbQueryRule extends AbstractRule
                         snippet: $target->lineAt($line),
                         severity: Severity::Critical,
                     );
+                    continue;
+                }
+
+                // Doctrine ORM & DBAL sinks: createQuery, createNativeQuery, executeQuery, executeStatement, fetch*
+                if (in_array($method, self::DOCTRINE_RAW_METHODS, true) && $this->isDynamicSqlExpr($firstArg)) {
+                    $isSqlOrTainted = $context->taintAnalyzer->expressionLooksLikeSql($firstArg, $sqlVars)
+                        || $context->taintAnalyzer->taintSource($firstArg, $tainted) !== null
+                        || $firstArg instanceof InterpolatedString
+                        || $firstArg instanceof Concat;
+                    if ($isSqlOrTainted) {
+                        $line = $call->name->getStartLine();
+                        $findings[] = $this->finding(
+                            target: $target,
+                            description: sprintf('Doctrine ->%s() executes dynamically constructed DQL/SQL instead of a static query with bound parameters (SQL/DQL injection risk, CWE-89).', $call->name->toString()),
+                            remediation: 'Use static DQL/SQL with parameter placeholders (:name or ?) and pass user input via ->setParameter() or DBAL parameter arrays.',
+                            line: $line,
+                            snippet: $target->lineAt($line),
+                            severity: Severity::Critical,
+                        );
+                    }
+                    continue;
+                }
+
+                // Doctrine QueryBuilder single-argument expression clauses: ->where("u.email = '$email'") / ->andWhere("u.id = " . $id)
+                if (in_array($method, self::DOCTRINE_QB_CLAUSE_METHODS, true) && count($args) === 1) {
+                    $isConcatOrInterp = $firstArg instanceof InterpolatedString || $firstArg instanceof Concat;
+                    $taintSrc = $context->taintAnalyzer->taintSource($firstArg, $tainted);
+                    if ($isConcatOrInterp || ($taintSrc !== null && $firstArg instanceof Node\Expr\Variable)) {
+                        $line = $call->name->getStartLine();
+                        $findings[] = $this->finding(
+                            target: $target,
+                            description: sprintf('QueryBuilder ->%s() receives a dynamically interpolated/concatenated predicate string instead of bound parameters (DQL/SQL injection risk, CWE-89).', $call->name->toString()),
+                            remediation: 'Pass a static expression with placeholders (e.g. ->where("u.email = :email")->setParameter("email", $email)) or use $qb->expr()->eq().',
+                            line: $line,
+                            snippet: $target->lineAt($line),
+                            severity: Severity::Critical,
+                        );
+                        continue;
+                    }
+                }
+
+                // QueryBuilder ->orderBy($taintedCol, $taintedDir) / ->addOrderBy(...) without allowlist
+                if (in_array($method, ['orderby', 'addorderby'], true)) {
+                    $colTainted = $context->taintAnalyzer->taintSource($firstArg, $tainted) !== null;
+                    $dirTainted = isset($args[1]) && $context->taintAnalyzer->taintSource($args[1]->value, $tainted) !== null;
+                    if ($colTainted || $dirTainted) {
+                        $scopeText = $this->scopeSlice($target, $scope['node']);
+                        $hasAllowlist = preg_match('/\b(?:in_array|array_key_exists|match\s*\(|switch\s*\()/i', $scopeText) === 1
+                            || preg_match('/\$\w+\s*\[\s*\$\w+\s*\]\s*\?\?/', $scopeText) === 1;
+                        if (!$hasAllowlist) {
+                            $line = $call->name->getStartLine();
+                            $findings[] = $this->finding(
+                                target: $target,
+                                description: sprintf('QueryBuilder ->%s() receives untrusted input for sort column or direction without a strict allowlist (SQL/DQL injection risk, CWE-89).', $call->name->toString()),
+                                remediation: 'Map user-provided sort columns and directions through an explicit allowlist (e.g. match($sort) { "name" => "u.name", default => "u.id" } and $dir === "DESC" ? "DESC" : "ASC").',
+                                line: $line,
+                                snippet: $target->lineAt($line),
+                                severity: Severity::High,
+                            );
+                        }
+                    }
                     continue;
                 }
 
