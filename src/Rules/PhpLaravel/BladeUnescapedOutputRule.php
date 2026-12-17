@@ -4,6 +4,19 @@ declare(strict_types=1);
 
 namespace SentinelAudit\Rules\PhpLaravel;
 
+use PhpParser\Node\Expr;
+use PhpParser\Node\Expr\Array_;
+use PhpParser\Node\Expr\BinaryOp\Concat;
+use PhpParser\Node\Expr\ClassConstFetch;
+use PhpParser\Node\Expr\ConstFetch;
+use PhpParser\Node\Expr\FuncCall;
+use PhpParser\Node\Expr\StaticCall;
+use PhpParser\Node\Identifier;
+use PhpParser\Node\Name;
+use PhpParser\Node\Scalar;
+use PhpParser\Node\Scalar\InterpolatedString;
+use PhpParser\Node\Scalar\String_;
+use PhpParser\Node\Stmt\Expression;
 use SentinelAudit\Core\AbstractRule;
 use SentinelAudit\Core\Category;
 use SentinelAudit\Core\ScanContext;
@@ -65,6 +78,19 @@ final class BladeUnescapedOutputRule extends AbstractRule
         return $target->language === 'blade';
     }
 
+    private const SAFE_JSON_VALUE_FUNCTIONS = [
+        'csrf_token',
+        'trans',
+        'trans_choice',
+        '__',
+        'config',
+        'route',
+        'url',
+        'asset',
+        'secure_asset',
+        'mix',
+    ];
+
     public function analyze(ScanTarget $target, ScanContext $context): array
     {
         $findings = [];
@@ -73,6 +99,8 @@ final class BladeUnescapedOutputRule extends AbstractRule
         if (!preg_match_all('/\{!!\s*(.+?)\s*!!\}/s', $target->content, $matches, PREG_SET_ORDER | PREG_OFFSET_CAPTURE)) {
             return [];
         }
+
+        $safeMarkdownConfigured = null;
 
         foreach ($matches as $match) {
             $expr = trim($match[1][0]);
@@ -86,6 +114,9 @@ final class BladeUnescapedOutputRule extends AbstractRule
 
             // Special handling for json_encode(...) inside <script> tags
             if (preg_match('/\bjson_encode\s*\(/i', $expr) === 1) {
+                if ($this->isSafeJsonEncodeExpr($expr, $context)) {
+                    continue;
+                }
                 $hasHexTag = stripos($expr, 'JSON_HEX_TAG') !== false;
                 $hasUnescapedSlashes = stripos($expr, 'JSON_UNESCAPED_SLASHES') !== false;
                 if (!$hasHexTag || $hasUnescapedSlashes) {
@@ -102,6 +133,19 @@ final class BladeUnescapedOutputRule extends AbstractRule
                     );
                 }
                 continue;
+            }
+
+            // Suppress safe Markdown rendering when Markdown provider/config enforces BOTH html_input => escape AND allow_unsafe_links => false
+            if (
+                preg_match('/\bmd_to_html\s*\(/i', $expr) === 1
+                || preg_match('/->\s*excerpt\s*\(/i', $expr) === 1
+            ) {
+                if ($safeMarkdownConfigured === null) {
+                    $safeMarkdownConfigured = $this->hasSafeMarkdownConfig($context);
+                }
+                if ($safeMarkdownConfigured) {
+                    continue;
+                }
             }
 
             $isAllowed = false;
@@ -141,5 +185,144 @@ final class BladeUnescapedOutputRule extends AbstractRule
         }
 
         return $findings;
+    }
+
+    /**
+     * Returns true when `{!! json_encode($arg, ...) !!}` only serializes safe literals
+     * or safe framework helpers (csrf_token(), trans(), __(), config(), route(), etc.).
+     */
+    private function isSafeJsonEncodeExpr(string $expr, ScanContext $context): bool
+    {
+        $ast = $context->phpParser->parse('<?php ' . $expr . ';', null);
+        if ($ast === null || count($ast) !== 1 || !$ast[0] instanceof Expression) {
+            return false;
+        }
+
+        $call = $ast[0]->expr;
+        if (!$call instanceof FuncCall || !$call->name instanceof Name) {
+            return false;
+        }
+        if (method_exists($call, 'isFirstClassCallable') && $call->isFirstClassCallable()) {
+            return false;
+        }
+        if (strtolower($call->name->toString()) !== 'json_encode') {
+            return false;
+        }
+
+        $args = $call->getArgs();
+        if ($args === []) {
+            return true;
+        }
+
+        return $this->isSafeJsonValueNode($args[0]->value, 0);
+    }
+
+    private function isSafeJsonValueNode(Expr $node, int $depth): bool
+    {
+        if ($depth > 8) {
+            return false;
+        }
+
+        if ($node instanceof String_) {
+            return stripos($node->value, '</script') === false;
+        }
+
+        if ($node instanceof Scalar && !$node instanceof InterpolatedString) {
+            return true;
+        }
+
+        if ($node instanceof ConstFetch || $node instanceof ClassConstFetch) {
+            return true;
+        }
+
+        if ($node instanceof Concat) {
+            return $this->isSafeJsonValueNode($node->left, $depth + 1)
+                && $this->isSafeJsonValueNode($node->right, $depth + 1);
+        }
+
+        if ($node instanceof Array_) {
+            foreach ($node->items as $item) {
+                if ($item === null) {
+                    continue;
+                }
+                if ($item->key instanceof Expr && !$this->isSafeJsonValueNode($item->key, $depth + 1)) {
+                    return false;
+                }
+                if (!$this->isSafeJsonValueNode($item->value, $depth + 1)) {
+                    return false;
+                }
+            }
+
+            return true;
+        }
+
+        if ($node instanceof FuncCall && $node->name instanceof Name) {
+            if (method_exists($node, 'isFirstClassCallable') && $node->isFirstClassCallable()) {
+                return false;
+            }
+            $fn = strtolower($node->name->toString());
+            if (!in_array($fn, self::SAFE_JSON_VALUE_FUNCTIONS, true)) {
+                return false;
+            }
+            foreach ($node->getArgs() as $arg) {
+                if (!$this->isSafeJsonValueNode($arg->value, $depth + 1)) {
+                    return false;
+                }
+            }
+
+            return true;
+        }
+
+        if ($node instanceof StaticCall && $node->class instanceof Name && $node->name instanceof Identifier) {
+            if (method_exists($node, 'isFirstClassCallable') && $node->isFirstClassCallable()) {
+                return false;
+            }
+            $cls = strtolower($node->class->getLast());
+            $m = strtolower($node->name->toString());
+            $safeStatic = ($cls === 'config' && $m === 'get')
+                || ($cls === 'lang' && in_array($m, ['get', 'choice'], true))
+                || ($cls === 'url' && in_array($m, ['route', 'to', 'asset', 'current'], true))
+                || ($cls === 'vite' && $m === 'asset');
+            if (!$safeStatic) {
+                return false;
+            }
+            foreach ($node->getArgs() as $arg) {
+                if (!$this->isSafeJsonValueNode($arg->value, $depth + 1)) {
+                    return false;
+                }
+            }
+
+            return true;
+        }
+
+        return false;
+    }
+
+    /**
+     * Checks whether the scanned project configures CommonMark/Markdown with BOTH
+     * `'html_input' => 'escape'` AND `'allow_unsafe_links' => false`.
+     */
+    private function hasSafeMarkdownConfig(ScanContext $context): bool
+    {
+        foreach ($context->targetsByPath as $relPath => $candidate) {
+            if ($candidate->language !== 'php') {
+                continue;
+            }
+            $norm = strtolower(str_replace('\\', '/', $relPath));
+            $base = basename($norm);
+            $isMarkdownConfig = str_contains($norm, 'markdownserviceprovider')
+                || $base === 'markdown.php'
+                || (str_contains($norm, 'markdown') && (str_contains($norm, 'provider') || str_contains($norm, 'config/')));
+            if (!$isMarkdownConfig) {
+                continue;
+            }
+            $hasEscapedHtmlInput = preg_match('/[\'"]html_input[\'"]\s*=>\s*[\'"]escape[\'"]/i', $candidate->content) === 1;
+            $hasDisallowUnsafeLinks = preg_match('/[\'"]allow_unsafe_links[\'"]\s*=>\s*false\b/i', $candidate->content) === 1;
+            if ($hasEscapedHtmlInput && $hasDisallowUnsafeLinks) {
+                return true;
+            }
+        }
+
+        return false;
     }
 }

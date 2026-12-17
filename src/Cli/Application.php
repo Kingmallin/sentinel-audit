@@ -8,13 +8,13 @@ use Symfony\Component\Console\Application as SymfonyApplication;
 
 final class Application extends SymfonyApplication
 {
-    public const VERSION = '1.2.1';
+    public const VERSION = '1.3.0';
 
     public function __construct()
     {
         parent::__construct('Sentinel Audit', self::VERSION);
 
-        foreach ([new ScanCommand(), new RulesCommand(), new InitCommand()] as $command) {
+        foreach ([new ScanCommand(), new RulesCommand(), new ExplainCommand(), new InitCommand()] as $command) {
             if (method_exists($this, 'addCommand')) {
                 $this->addCommand($command);
             } else {

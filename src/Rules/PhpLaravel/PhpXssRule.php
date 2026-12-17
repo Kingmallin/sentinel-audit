@@ -23,6 +23,7 @@ use SentinelAudit\Core\Category;
 use SentinelAudit\Core\ScanContext;
 use SentinelAudit\Core\ScanTarget;
 use SentinelAudit\Core\Severity;
+use SentinelAudit\Parsers\TaintState;
 
 /**
  * Detects reflected & stored XSS in PHP and Blade:
@@ -110,7 +111,6 @@ final class PhpXssRule extends AbstractRule
 
         foreach ($context->taintAnalyzer->analyzeScopes($ast) as $scope) {
             $stmts = $scope['stmts'];
-            $tainted = $scope['taintedVars'];
 
             // Track local variables that were escaped/sanitized earlier in this scope
             $escapedVars = [];
@@ -133,7 +133,7 @@ final class PhpXssRule extends AbstractRule
 
                 $flagged = false;
                 foreach ($exprs as $expr) {
-                    $unsafe = $this->findUnsafeOutputPart($expr, $tainted, $context);
+                    $unsafe = $this->findUnsafeOutputPart($expr, $scope, $context);
                     if ($unsafe !== null) {
                         $findings[] = $this->finding(
                             $target,
@@ -170,6 +170,9 @@ final class PhpXssRule extends AbstractRule
                 if (!$newNode->class instanceof Name) {
                     continue;
                 }
+                if (method_exists($newNode, 'isFirstClassCallable') && $newNode->isFirstClassCallable()) {
+                    continue;
+                }
                 if (strtolower($newNode->class->getLast()) !== 'htmlstring') {
                     continue;
                 }
@@ -197,6 +200,9 @@ final class PhpXssRule extends AbstractRule
                 if (!$call->name instanceof Name) {
                     continue;
                 }
+                if (method_exists($call, 'isFirstClassCallable') && $call->isFirstClassCallable()) {
+                    continue;
+                }
                 $fn = strtolower($call->name->toString());
                 $args = $call->getArgs();
                 $line = $call->getStartLine();
@@ -204,7 +210,7 @@ final class PhpXssRule extends AbstractRule
                 // 3a. printf / vprintf outputting unescaped tainted or HTML-embedded values
                 if (in_array($fn, ['printf', 'vprintf'], true) && $args !== []) {
                     $fmtExpr = $args[0]->value;
-                    $fmtSrc = $context->taintAnalyzer->taintSource($fmtExpr, $tainted);
+                    $fmtSrc = $context->taintAnalyzer->taintSourceForScope($fmtExpr, $scope, TaintState::HTML);
                     if ($fmtSrc !== null) {
                         $findings[] = $this->finding(
                             $target,
@@ -219,9 +225,14 @@ final class PhpXssRule extends AbstractRule
 
                     $fmtStr = $fmtExpr instanceof String_ ? $fmtExpr->value : '';
                     $hasHtml = preg_match('#<[a-z!/]#i', $fmtStr) === 1;
-                    // Extract positional format specifiers (ignoring literal %%) so %d/%f/%u/%i args are treated as numeric-safe
-                    preg_match_all('/%(?!%)(?:[0-9]+\$)?[-+ 0\'#]*(?:[0-9]+)?(?:\.[0-9]+)?([bcdeEfFgGhHosuxX])/', $fmtStr, $specMatches);
-                    $specifiers = $specMatches[1] ?? [];
+                    // Extract positional format specifiers (skipping literal %% pairs) so %d/%f/%u/%i args are treated as numeric-safe
+                    preg_match_all('/%%|%(?:[0-9]+\$)?[-+ 0\'#]*(?:[0-9]+)?(?:\.[0-9]+)?([bcdeEfFgGhHosuxX])/', $fmtStr, $specMatches);
+                    $specifiers = array_values(array_filter(
+                        $specMatches[1] ?? [],
+                        static function (string $s): bool {
+                            return $s !== '';
+                        }
+                    ));
 
                     if (count($args) >= 2) {
                         $valueArgs = array_slice($args, 1);
@@ -239,7 +250,7 @@ final class PhpXssRule extends AbstractRule
                             if ($context->taintAnalyzer->isHtmlEscaped($valExpr)) {
                                 continue;
                             }
-                            $unsafe = $this->findUnsafeOutputPart($valExpr, $tainted, $context);
+                            $unsafe = $this->findUnsafeOutputPart($valExpr, $scope, $context);
                             if ($unsafe !== null || ($hasHtml && !$valExpr instanceof String_)) {
                                 $findings[] = $this->finding(
                                     $target,
@@ -277,7 +288,7 @@ final class PhpXssRule extends AbstractRule
 
                     // Also flag bare htmlspecialchars_decode() on tainted input unless wrapped in an outer htmlspecialchars()
                     $isHtmlSpecialCharsDecodeOnTainted = $fn === 'htmlspecialchars_decode'
-                        && $context->taintAnalyzer->taintSource($inner, $tainted) !== null;
+                        && $context->taintAnalyzer->taintSourceForScope($inner, $scope, TaintState::HTML) !== null;
 
                     if ($decodesEscaped || $isHtmlSpecialCharsDecodeOnTainted) {
                         // Ensure this decode call is NOT safely wrapped inside an outer htmlspecialchars()/e() on the same line
@@ -317,24 +328,24 @@ final class PhpXssRule extends AbstractRule
     }
 
     /**
-     * @param array<string, string> $tainted
+     * @param array<string, mixed> $scope
      * @return array{label: string, kind: string}|null
      */
-    private function findUnsafeOutputPart(Expr $expr, array $tainted, ScanContext $context): ?array
+    private function findUnsafeOutputPart(Expr $expr, array $scope, ScanContext $context): ?array
     {
         if ($context->taintAnalyzer->isHtmlEscaped($expr)) {
             return null;
         }
 
         if ($expr instanceof Concat) {
-            return $this->findUnsafeOutputPart($expr->left, $tainted, $context)
-                ?? $this->findUnsafeOutputPart($expr->right, $tainted, $context);
+            return $this->findUnsafeOutputPart($expr->left, $scope, $context)
+                ?? $this->findUnsafeOutputPart($expr->right, $scope, $context);
         }
 
         if ($expr instanceof InterpolatedString) {
             foreach ($expr->parts as $part) {
                 if ($part instanceof Expr) {
-                    $found = $this->findUnsafeOutputPart($part, $tainted, $context);
+                    $found = $this->findUnsafeOutputPart($part, $scope, $context);
                     if ($found !== null) {
                         return $found;
                     }
@@ -348,7 +359,7 @@ final class PhpXssRule extends AbstractRule
             return null;
         }
 
-        $src = $context->taintAnalyzer->taintSource($expr, $tainted);
+        $src = $context->taintAnalyzer->taintSourceForScope($expr, $scope, TaintState::HTML);
         if ($src !== null) {
             return ['label' => 'untrusted input (' . $src . ')', 'kind' => 'reflected'];
         }
@@ -369,22 +380,40 @@ final class PhpXssRule extends AbstractRule
     private function analyzeBladeContexts(ScanTarget $target): array
     {
         $findings = [];
-        $content = $target->content;
+        $content = $this->maskBladeCommentsPreservingLines($target->content);
 
-        // 1. href="{{ $obj->website }}" / src="{{ $url }}"
-        if (preg_match_all('/\b(?:href|src|formaction)\s*=\s*["\']\s*\{\{\s*([^}]+)\s*\}\}\s*["\']/i', $content, $matches, PREG_SET_ORDER | PREG_OFFSET_CAPTURE)) {
+        // 1. href="{{ $obj->website }}" / src="{{ $url }}" / formaction="{{ $url }}"
+        if (preg_match_all('/\b(href|src|formaction)\s*=\s*["\']\s*\{\{\s*([^}]+)\s*\}\}\s*["\']/i', $content, $matches, PREG_SET_ORDER | PREG_OFFSET_CAPTURE)) {
             foreach ($matches as $match) {
-                $expr = trim($match[1][0]);
-                if (preg_match('/^(?:route|url|asset|action|mix|secure_url|secure_asset)\s*\(/i', $expr) === 1) {
+                $attrName = strtolower($match[1][0]);
+                $attrOffset = (int) $match[1][1];
+                $expr = trim($match[2][0]);
+                $exprOffset = (int) $match[2][1];
+
+                if ($this->isSafeBladeUrlExpr($expr)) {
                     continue;
                 }
                 if (preg_match('/\$(?:[a-zA-Z_]\w*(?:->\w+)?)/', $expr) !== 1) {
                     continue;
                 }
-                $line = $target->lineFromOffset((int) $match[0][1]);
+
+                $tagInfo = $this->extractEnclosingHtmlTag($content, $attrOffset);
+                if ($tagInfo !== null) {
+                    $tagName = $tagInfo['tag'];
+                    // Browsers do NOT execute javascript: URIs in <img>, <source>, <video>, <audio>, <track> src/poster,
+                    // nor in <link rel="canonical|icon|shortcut icon|apple-touch-icon|stylesheet|preload|alternate" href="...">
+                    if ($attrName === 'src' && in_array($tagName, ['img', 'source', 'video', 'audio', 'track'], true)) {
+                        continue;
+                    }
+                    if ($attrName === 'href' && $tagName === 'link' && $this->isSafeLinkTag($tagInfo['text'])) {
+                        continue;
+                    }
+                }
+
+                $line = $target->lineFromOffset($exprOffset);
                 $findings[] = $this->finding(
                     $target,
-                    sprintf('Blade expression "{{ %s }}" is placed directly in a URL attribute (href/src). HTML escaping does NOT block "javascript:" URI XSS.', $expr),
+                    sprintf('Blade expression "{{ %s }}" is placed directly in a URL attribute (%s). HTML escaping does NOT block "javascript:" URI XSS.', $expr, $attrName),
                     'Validate the URL scheme strictly (allow only https:// or http:// via parse_url()) before rendering it in href or src attributes.',
                     $line,
                     $target->lineAt($line) ?? $match[0][0],
@@ -394,12 +423,17 @@ final class PhpXssRule extends AbstractRule
         }
 
         // 2. Unquoted HTML attributes with Blade output: <div data-bio={{ $user->bio }}>
-        if (preg_match_all('/<[a-zA-Z][^>]*?\s[a-zA-Z_:][\w:.-]*\s*=\s*\{\{\s*([^}]+)\s*\}\}/i', $content, $matches, PREG_SET_ORDER | PREG_OFFSET_CAPTURE)) {
+        if (preg_match_all('/(?<=[\s])([a-zA-Z_:][\w:.-]*)\s*=\s*\{\{\s*([^}]+)\s*\}\}/i', $content, $matches, PREG_SET_ORDER | PREG_OFFSET_CAPTURE)) {
             foreach ($matches as $match) {
-                $line = $target->lineFromOffset((int) $match[0][1]);
+                $attrOffset = (int) $match[1][1];
+                $tagInfo = $this->extractEnclosingHtmlTag($content, $attrOffset);
+                if ($tagInfo === null || $tagInfo['inQuotes']) {
+                    continue;
+                }
+                $line = $target->lineFromOffset($attrOffset);
                 $findings[] = $this->finding(
                     $target,
-                    sprintf('Unquoted HTML attribute contains Blade interpolation "{{ %s }}". Spaces or event handlers break out of unquoted attributes even with HTML escaping.', trim($match[1][0])),
+                    sprintf('Unquoted HTML attribute contains Blade interpolation "{{ %s }}". Spaces or event handlers break out of unquoted attributes even with HTML escaping.', trim($match[2][0])),
                     'Always enclose dynamic HTML attribute values in double quotes: data-attr="{{ $value }}".',
                     $line,
                     $target->lineAt($line) ?? $match[0][0],
@@ -409,18 +443,45 @@ final class PhpXssRule extends AbstractRule
         }
 
         // 3. Blade {{ ... }} inside inline JS event handlers
-        if (preg_match_all('/\bon[a-z]+\s*=\s*(?:"[^"]*\{\{\s*([^}]+)\s*\}\}[^"]*"|\'[^\']*\{\{\s*([^}]+)\s*\}\}[^\']*\')/i', $content, $matches, PREG_SET_ORDER | PREG_OFFSET_CAPTURE)) {
+        $eventAttrPattern = '/\b(on[a-z]+)\s*=\s*(?:"((?:[^"{}]|\{\{[^}]*\}\}|\{(?!\{)|\}(?!\}))*)"|\'((?:[^\'{}]|\{\{[^}]*\}\}|\{(?!\{)|\}(?!\}))*)\')/i';
+        if (preg_match_all($eventAttrPattern, $content, $matches, PREG_SET_ORDER | PREG_OFFSET_CAPTURE)) {
             foreach ($matches as $match) {
-                $expr = trim(($match[1][0] ?? '') !== '' ? $match[1][0] : ($match[2][0] ?? ''));
-                $line = $target->lineFromOffset((int) $match[0][1]);
-                $findings[] = $this->finding(
-                    $target,
-                    sprintf('Blade HTML escaping "{{ %s }}" inside an inline JavaScript event handler does not safely escape JS string delimiters or backslashes (XSS).', $expr),
-                    'Pass data via quoted data-* attributes and bind event listeners in JS, or use @js($value) / Js::from($value).',
-                    $line,
-                    $target->lineAt($line) ?? $match[0][0],
-                    Severity::high(),
-                );
+                $attrName = strtolower($match[1][0]);
+                $attrOffset = (int) $match[1][1];
+                if (in_array($attrName, ['one', 'only', 'once', 'online', 'ongoing', 'onboard', 'onward', 'onto', 'onpage'], true)) {
+                    continue;
+                }
+
+                $tagInfo = $this->extractEnclosingHtmlTag($content, $attrOffset);
+                if ($tagInfo === null || $tagInfo['inQuotes']) {
+                    continue;
+                }
+
+                $hasDouble = isset($match[2]) && $match[2][1] !== -1;
+                $attrVal = $hasDouble ? $match[2][0] : ($match[3][0] ?? '');
+                $attrValOffset = $hasDouble ? (int) $match[2][1] : (int) ($match[3][1] ?? $attrOffset);
+                if ($attrVal === '' || !str_contains($attrVal, '{{')) {
+                    continue;
+                }
+
+                if (preg_match_all('/\{\{\s*([^}]+)\s*\}\}/', $attrVal, $innerMatches, PREG_SET_ORDER | PREG_OFFSET_CAPTURE)) {
+                    foreach ($innerMatches as $innerMatch) {
+                        $expr = trim($innerMatch[1][0]);
+                        if ($this->isSafeEventHandlerExpr($expr)) {
+                            continue;
+                        }
+                        $line = $target->lineFromOffset($attrValOffset + (int) $innerMatch[0][1]);
+                        $findings[] = $this->finding(
+                            $target,
+                            sprintf('Blade HTML escaping "{{ %s }}" inside an inline JavaScript event handler does not safely escape JS string delimiters or backslashes (XSS).', $expr),
+                            'Pass data via quoted data-* attributes and bind event listeners in JS, or use @js($value) / Js::from($value).',
+                            $line,
+                            $target->lineAt($line) ?? $innerMatch[0][0],
+                            Severity::high(),
+                        );
+                        break;
+                    }
+                }
             }
         }
 
@@ -444,6 +505,375 @@ final class PhpXssRule extends AbstractRule
         }
 
         return $findings;
+    }
+
+    /**
+     * Replaces Blade comments (`{{-- ... --}}`) with spaces while preserving newlines
+     * so byte offsets and line numbers remain identical.
+     */
+    private function maskBladeCommentsPreservingLines(string $content): string
+    {
+        if (!str_contains($content, '{{--')) {
+            return $content;
+        }
+
+        return (string) preg_replace_callback('/\{\{--.*?--\}\}/s', static function (array $m): string {
+            return (string) preg_replace('/[^\r\n]/', ' ', $m[0]);
+        }, $content);
+    }
+
+    /**
+     * Locates the enclosing HTML opening tag `<tagName ...>` containing byte offset `$offset`,
+     * skipping over Blade `{{ ... }}` blocks and PHP `->`/`=>` arrows, and reports whether
+     * `$offset` sits inside a quoted attribute value.
+     *
+     * @return array{tag: string, text: string, start: int, inQuotes: bool}|null
+     */
+    private function extractEnclosingHtmlTag(string $content, int $offset): ?array
+    {
+        $len = strlen($content);
+        if ($offset <= 0 || $offset >= $len) {
+            return null;
+        }
+
+        $minScan = max(0, $offset - 2500);
+        $tagStart = null;
+        $i = $offset - 1;
+
+        while ($i >= $minScan) {
+            $ch = $content[$i];
+
+            if ($ch === '}' && $i > $minScan && $content[$i - 1] === '}') {
+                $openPos = strrpos(substr($content, $minScan, $i - $minScan), '{{');
+                if ($openPos !== false) {
+                    $i = $minScan + $openPos - 1;
+                    continue;
+                }
+            }
+
+            if ($ch === '>') {
+                if ($i > 0 && ($content[$i - 1] === '-' || $content[$i - 1] === '=')) {
+                    $i -= 2;
+                    continue;
+                }
+
+                return null;
+            }
+
+            if ($ch === '<') {
+                if ($i + 1 < $len && ctype_alpha($content[$i + 1])) {
+                    $tagStart = $i;
+                    break;
+                }
+
+                return null;
+            }
+
+            $i--;
+        }
+
+        if ($tagStart === null) {
+            return null;
+        }
+
+        $headerSlice = substr($content, $tagStart, 64);
+        if (preg_match('/^<([a-zA-Z][a-zA-Z0-9:_-]*)(?=[\s\/>])/', $headerSlice, $tm) !== 1) {
+            return null;
+        }
+
+        // Scan forward from tagStart to find both quote state at $offset and the closing `>` of the opening tag
+        $maxScan = min($len, $tagStart + 4000);
+        $quote = null;
+        $inQuotesAtOffset = false;
+        $tagEnd = $maxScan;
+        $j = $tagStart + 1;
+
+        while ($j < $maxScan) {
+            if ($j === $offset) {
+                $inQuotesAtOffset = ($quote !== null);
+            }
+
+            $c = $content[$j];
+
+            if ($c === '{' && $j + 1 < $maxScan && ($content[$j + 1] === '{' || $content[$j + 1] === '!')) {
+                $closeSeq = $content[$j + 1] === '{' ? '}}' : '!!}';
+                $closePos = strpos($content, $closeSeq, $j + 2);
+                if ($closePos !== false && $closePos < $maxScan) {
+                    if ($offset > $j && $offset <= $closePos) {
+                        $inQuotesAtOffset = ($quote !== null);
+                    }
+                    $j = $closePos + strlen($closeSeq);
+                    continue;
+                }
+            }
+
+            if ($quote !== null) {
+                if ($c === '\\' && $j + 1 < $maxScan) {
+                    $j += 2;
+                    continue;
+                }
+                if ($c === $quote) {
+                    $quote = null;
+                }
+                $j++;
+                continue;
+            }
+
+            if ($c === '"' || $c === "'") {
+                $quote = $c;
+                $j++;
+                continue;
+            }
+
+            if (($c === '-' || $c === '=') && $j + 1 < $maxScan && $content[$j + 1] === '>') {
+                $j += 2;
+                continue;
+            }
+
+            if ($c === '>') {
+                $tagEnd = $j + 1;
+                break;
+            }
+
+            $j++;
+        }
+
+        if ($offset >= $tagEnd) {
+            return null;
+        }
+
+        return [
+            'tag' => strtolower($tm[1]),
+            'text' => substr($content, $tagStart, $tagEnd - $tagStart),
+            'start' => $tagStart,
+            'inQuotes' => $inQuotesAtOffset,
+        ];
+    }
+
+    private function isSafeLinkTag(string $tagText): bool
+    {
+        if (preg_match('/\brel\s*=\s*(?:"([^"]+)"|\'([^\']+)\'|([^\s>]+))/i', $tagText, $m) !== 1) {
+            return false;
+        }
+        $raw = ($m[1] ?? '') !== '' ? $m[1] : (($m[2] ?? '') !== '' ? $m[2] : ($m[3] ?? ''));
+        $rel = strtolower(trim((string) preg_replace('/\s+/', ' ', $raw)));
+
+        $safeRels = [
+            'canonical',
+            'icon',
+            'shortcut icon',
+            'apple-touch-icon',
+            'apple-touch-icon-precomposed',
+            'stylesheet',
+            'preload',
+            'prefetch',
+            'dns-prefetch',
+            'preconnect',
+            'alternate',
+            'manifest',
+            'mask-icon',
+            'modulepreload',
+            'prev',
+            'next',
+        ];
+
+        return in_array($rel, $safeRels, true);
+    }
+
+    private function isSafeBladeUrlExpr(string $expr, int $depth = 0): bool
+    {
+        if ($depth > 4) {
+            return false;
+        }
+
+        $trimmed = trim($expr);
+        if ($trimmed === '') {
+            return true;
+        }
+
+        // Static string literal without javascript:/vbscript:/data:
+        if (preg_match('/^([\'"])((?:(?!\1).)*)\1$/s', $trimmed, $sm) === 1) {
+            $lit = ltrim(strtolower($sm[2]));
+
+            return !str_starts_with($lit, 'javascript:') && !str_starts_with($lit, 'vbscript:') && !str_starts_with($lit, 'data:');
+        }
+
+        // Hardcoded safe scheme/relative prefix concatenation (e.g. 'https://' . $domain, '/' . $slug, '#' . $id, 'mailto:' . $email)
+        if (preg_match('/^[\'"](?:https?:\/\/|\/(?!\/)|#|mailto:|tel:)/i', $trimmed) === 1) {
+            return true;
+        }
+
+        // Safe URL/asset helpers & facades
+        if (preg_match('/^\\\\?(?:route|url|asset|action|mix|secure_url|secure_asset|config|vite_asset)\s*\(/i', $trimmed) === 1) {
+            return true;
+        }
+
+        if (preg_match('/^(?:\\\\?[A-Za-z_\\\\]*\\\\)?(?:Storage|Vite|URL|Request|Route|Config)::(?:url|temporaryUrl|disk|asset|route|to|signedRoute|temporarySignedRoute|current|full|previous|fullUrl|fullUrlWithQuery|fullUrlWithoutQuery|root|get)\s*\(/i', $trimmed) === 1) {
+            return true;
+        }
+
+        if (preg_match('/^\\\\?request\s*\(\s*\)\s*->\s*(?:url|fullUrl|fullUrlWithQuery|fullUrlWithoutQuery|root)\s*\(/i', $trimmed) === 1) {
+            return true;
+        }
+
+        // Explicitly scheme-guarded with Str::startsWith(..., ['http://', 'https://']) or str_starts_with(..., 'http')
+        if (
+            preg_match('/\bStr::startsWith\s*\([^;]*[\'"]https?:\/\//i', $trimmed) === 1
+            || preg_match('/\bstr_starts_with\s*\([^;]*[\'"]https?:\/\//i', $trimmed) === 1
+        ) {
+            return true;
+        }
+
+        // Ternary where BOTH output branches are safe URL expressions (e.g. $cond ? Storage::url($x) : asset('default.png'))
+        $ternary = $this->splitTopLevelTernary($trimmed);
+        if ($ternary !== null) {
+            if ($this->isSafeBladeUrlExpr($ternary[0], $depth + 1) && $this->isSafeBladeUrlExpr($ternary[1], $depth + 1)) {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    /**
+     * Splits a top-level PHP ternary `$cond ? $then : $else` into `[$then, $else]`,
+     * ignoring `?` / `:` inside quotes, parentheses, brackets, `??`, `?:`, `?->`, and `::`.
+     *
+     * @return array{0: string, 1: string}|null
+     */
+    private function splitTopLevelTernary(string $expr): ?array
+    {
+        $len = strlen($expr);
+        $paren = 0;
+        $bracket = 0;
+        $quote = null;
+        $qPos = null;
+        $colonPos = null;
+        $nestedTernary = 0;
+
+        for ($i = 0; $i < $len; $i++) {
+            $ch = $expr[$i];
+
+            if ($quote !== null) {
+                if ($ch === '\\' && $i + 1 < $len) {
+                    $i++;
+                    continue;
+                }
+                if ($ch === $quote) {
+                    $quote = null;
+                }
+                continue;
+            }
+
+            if ($ch === '"' || $ch === "'") {
+                $quote = $ch;
+                continue;
+            }
+            if ($ch === '(') {
+                $paren++;
+                continue;
+            }
+            if ($ch === ')') {
+                $paren = max(0, $paren - 1);
+                continue;
+            }
+            if ($ch === '[') {
+                $bracket++;
+                continue;
+            }
+            if ($ch === ']') {
+                $bracket = max(0, $bracket - 1);
+                continue;
+            }
+
+            if ($paren !== 0 || $bracket !== 0) {
+                continue;
+            }
+
+            // Skip `::` static operator
+            if ($ch === ':' && $i + 1 < $len && $expr[$i + 1] === ':') {
+                $i++;
+                continue;
+            }
+            // Skip `??` null-coalesce, `?:` elvis, and `?->` nullsafe operator
+            if ($ch === '?') {
+                if ($i + 1 < $len && ($expr[$i + 1] === '?' || $expr[$i + 1] === ':')) {
+                    $i++;
+                    continue;
+                }
+                if ($i + 2 < $len && $expr[$i + 1] === '-' && $expr[$i + 2] === '>') {
+                    $i += 2;
+                    continue;
+                }
+                if ($qPos === null) {
+                    $qPos = $i;
+                } else {
+                    $nestedTernary++;
+                }
+                continue;
+            }
+
+            if ($ch === ':' && $qPos !== null) {
+                if ($nestedTernary > 0) {
+                    $nestedTernary--;
+                    continue;
+                }
+                $colonPos = $i;
+                break;
+            }
+        }
+
+        if ($qPos === null || $colonPos === null) {
+            return null;
+        }
+
+        return [
+            substr($expr, $qPos + 1, $colonPos - $qPos - 1),
+            substr($expr, $colonPos + 1),
+        ];
+    }
+
+    private function isSafeEventHandlerExpr(string $expr): bool
+    {
+        $trimmed = trim($expr);
+        if ($trimmed === '') {
+            return true;
+        }
+
+        // Static asset('...') / secure_asset('...') / mix('...') / Vite::asset('...') calls with literal path
+        if (preg_match('/^\\\\?(?:secure_)?(?:asset|mix)\s*\(\s*([\'"])[^\'\"\$]*\1(?:\s*,\s*(?:true|false))?\s*\)$/i', $trimmed) === 1) {
+            return true;
+        }
+        if (preg_match('/^(?:\\\\?[A-Za-z_\\\\]*\\\\)?Vite::asset\s*\(\s*([\'"])[^\'\"\$]*\1\s*\)$/i', $trimmed) === 1) {
+            return true;
+        }
+
+        // Safe numeric/boolean casts, functions, literals, and Blade $loop counters
+        if (preg_match('/^\(\s*(?:int|integer|float|double|bool|boolean)\s*\)/i', $trimmed) === 1) {
+            return true;
+        }
+        if (preg_match('/^\\\\?(?:intval|floatval|doubleval|abs|count|sizeof|floor|ceil|round)\s*\(/i', $trimmed) === 1) {
+            return true;
+        }
+        if (preg_match('/^(?:\d+(?:\.\d+)?|true|false|null)$/i', $trimmed) === 1) {
+            return true;
+        }
+        if (preg_match('/^\$loop->(?:index|iteration|remaining|count|depth|first|last|even|odd)$/i', $trimmed) === 1) {
+            return true;
+        }
+
+        // Safe integer ID variables & properties ($id, $product_id, $item->id, $order->user_id, $row['id'])
+        if (preg_match('/^\$(?:id|[a-zA-Z0-9_]+_id)$/', $trimmed) === 1) {
+            return true;
+        }
+        if (preg_match('/^\$[a-zA-Z_]\w*(?:\??->[a-zA-Z_]\w*(?:\(\))?)*\??->(?:id|[a-zA-Z0-9_]+_id|getKey\(\))$/', $trimmed) === 1) {
+            return true;
+        }
+        if (preg_match('/^\$[a-zA-Z_]\w*\[\s*[\'"](?:id|[a-zA-Z0-9_]+_id)[\'"]\s*\]$/', $trimmed) === 1) {
+            return true;
+        }
+
+        return false;
     }
 
     private function scopeSlice(ScanTarget $target, ?Node $node): string

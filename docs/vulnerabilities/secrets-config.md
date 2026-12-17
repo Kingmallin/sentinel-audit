@@ -178,11 +178,11 @@ catch (\Throwable $e) {
 ## `PHP_RUNTIME_CVE`
 - **Severity:** Critical *(High for config/code mitigations)*
 - **CWE / OWASP:** CWE-1104 · A06:2021
-- **What it catches:** Vulnerable PHP runtime versions and CVE-enabling server/code configs across **active PHP runtime (`runtime://php` & `php artisan sentinel:scan --runtime`), Dockerfiles, Compose/CI YAML, `composer.json` (`config.platform.php` & EOL `require.php`), `.php-version`/`.tool-versions`, live HTTP `X-Powered-By`/`Server` headers, Nginx `.conf`, `php.ini`, and `php://input` partial reads**:
+- **What it catches:** Vulnerable PHP runtime versions and CVE-enabling server/code triggers across **active PHP runtime (`runtime://php` & `php artisan sentinel:scan --runtime`), Dockerfiles, Compose/CI YAML, `composer.json` (`config.platform.php` & EOL-locked `require.php`), `.php-version`/`.tool-versions`, live HTTP `X-Powered-By`/`Server` headers, Nginx/Apache `.conf`/`.htaccess`, `php.ini`, `config/database.php`, and PHP source code**:
+  - **December 17, 2026 Critical Release** *(fixed in `8.2.37` [EOL Dec 31, 2026], `8.3.38`, `8.4.29`, `8.5.14`, `8.6.1`)*: `CVE-2026-151113` (Apache `mod_php` internal-redirect UAF via PHP `ErrorDocument 4xx/5xx`), `CVE-2026-150630` (Apache `virtual()` memory corruption), `CVE-2026-150691` (OPcache JIT memory corruption when `opcache.jit` + non-zero `jit_buffer_size`), `CVE-2026-151070` (`mysqlnd` `gb18030` escaping bypass SQLi), `CVE-2026-128988` / `CVE-2026-150185` (multibyte `escapeshell*` / `mail()` 5th-arg bypass), `CVE-2026-150739` (`DateTimeZone::getTransitions()` DoS), and `CVE-2026-150387` (PHP-FPM sample `status.html` XSS).
   - **November 2026 Critical Wave** *(fixed in `8.2.36`, `8.3.37`, `8.4.28`, `8.5.13`, `8.6.0`)*: `CVE-2026-126714` (*phpAfterShell* file-session RCE), `CVE-2026-129289` (PHP-FPM FastCGI request smuggling), `CVE-2026-115560`, `CVE-2026-129474`, `CVE-2026-129182`, `CVE-2026-129291`, `CVE-2026-129496`, `CVE-2026-129538` (`php-cgi` OOB R/W with `cgi.fix_pathinfo=1`).
-  - **October 2026 Emergency RCE — "PHP2Shell" (CISA KEV)** *(fixed in `8.2.35`, `8.3.36`, `8.4.27`, `8.5.12`)*: `CVE-2026-109618` (OOM `longjmp` memory corruption RCE) & `CVE-2026-109619` (stale request state UAF RCE).
-  - **September 2026 Wave** *(fixed in `8.2.34`, `8.3.35`, `8.4.26`, `8.5.11`)*: `CVE-2025-14181`, `CVE-2026-91765`–`CVE-2026-91769`.
-  - **EOL PHP branches (`< 8.2`)** and **`CVE-2024-4577`** (Windows PHP-CGI argument injection).
+  - **October 2026 Emergency RCE — "PHP2Shell" (CISA KEV)** *(fixed in `8.2.35`, `8.3.36`, `8.4.27`, `8.5.12`)*: `CVE-2026-109618` & `CVE-2026-109619`.
+  - **September 2026 Wave** *(fixed in `8.2.34`, `8.3.35`, `8.4.26`, `8.5.11`)*, **EOL PHP branches (`< 8.2`)**, and **`CVE-2024-4577`**.
 - **Forward-compatible config:** Bump minimum safe versions in `sentinel.json` immediately as new PHP security releases drop:
   ```json
   {
@@ -199,27 +199,125 @@ catch (\Throwable $e) {
 
 ### Vulnerable
 ```dockerfile
-FROM php:8.3.35-fpm
+FROM php:8.3.37-fpm
 ```
-```nginx
-# Enables CVE-2026-129289 FastCGI request smuggling on unpatched PHP-FPM
-fastcgi_keep_conn on;
+```apache
+# Internal mod_php ErrorDocument redirect (CVE-2026-151113 trigger)
+ErrorDocument 404 /error.php
 ```
 ```php
-// Partial read on php://input without draining to EOF (CVE-2026-129289 trigger)
-$fh = fopen('php://input', 'rb');
-$prefix = fread($fh, 1024);
-fclose($fh);
+// gb18030 charset escaping bypass (CVE-2026-151070) & tainted getTransitions() DoS (CVE-2026-150739)
+mysqli_set_charset($conn, 'gb18030');
+$tz->getTransitions((int) $_GET['start'], (int) $_GET['end']);
 ```
 
 ### Safe
 ```dockerfile
-FROM php:8.3.37-fpm
+FROM php:8.3.38-fpm
 ```
-```nginx
-fastcgi_keep_conn off;
+```apache
+ErrorDocument 404 /errors/404.html
 ```
 ```php
-// Read or drain the full request body and run patched PHP (>= 8.2.36 / 8.3.37 / 8.4.28 / 8.5.13)
-$body = file_get_contents('php://input');
+mysqli_set_charset($conn, 'utf8mb4');
+$start = max(0, min((int) $_GET['start'], time() + 86400 * 365));
+$tz->getTransitions($start, $start + 86400);
+```
+
+---
+
+## `COMPOSER_DEPENDENCY_CVE`
+- **Severity:** High *(mapped from advisory CVSS: Critical / High / Medium / Low)*
+- **CWE / OWASP:** CWE-1395 · A06:2021
+- **What it catches:** Known security advisories in installed Composer dependencies when running with `--with-composer-audit` (or `"composer_audit": true` in `sentinel.json`), mapped to the exact package line in `composer.lock` with stable baseline fingerprints.
+
+### Vulnerable
+```bash
+# composer.lock contains a package with an active Packagist / GitHub security advisory
+vendor/bin/sentinel-audit scan . --with-composer-audit
+```
+
+### Safe
+```bash
+# Update affected packages to patched versions and re-verify
+composer update vendor/affected-package
+vendor/bin/sentinel-audit scan . --with-composer-audit
+```
+
+---
+
+## `DEPENDENCY_SUPPLY_CHAIN`
+- **Severity:** High
+- **CWE / OWASP:** CWE-1104 · A06:2021
+- **What it catches:** Supply-chain hygiene flaws and curated high-impact offline CVEs in `composer.json`, `composer.lock`, `package.json`, and `package-lock.json`:
+  - `composer.json` disabling TLS (`secure-http: false`, `disable-tls: true`), wildcard `allow-plugins: true`, non-localhost `http://` repositories, `minimum-stability: "dev"` without `prefer-stable: true`, `"*"`/`"dev-main"` in `require`, and remote `curl | sh` scripts.
+  - `composer.lock` dev-only debug/test tools (`phpunit`, `laravel-debugbar`, `ignition`) installed in production `packages`, insecure `http://` dist URLs, and offline curated critical PHP/Laravel CVEs.
+  - `package.json` / `package-lock.json` insecure `http://` resolved URLs, missing `integrity` hashes, malicious `postinstall` shell pipes, and curated critical JS CVEs (`axios`, `dompurify`, `vite`, `lodash`, `jsonwebtoken`).
+
+### Vulnerable
+```json
+{
+  "config": {
+    "secure-http": false,
+    "allow-plugins": true
+  },
+  "require": {
+    "vendor/pkg": "dev-main"
+  }
+}
+```
+
+### Safe
+```json
+{
+  "config": {
+    "secure-http": true,
+    "allow-plugins": {
+      "pestphp/pest-plugin": true
+    }
+  },
+  "require": {
+    "vendor/pkg": "^2.4"
+  }
+}
+```
+
+---
+
+## `INFRA_CONFIG_HARDENING`
+- **Severity:** High
+- **CWE / OWASP:** CWE-250 · A05:2021
+- **What it catches:** Deployment and web-server misconfigurations in `Dockerfile`, `docker-compose.yml`, Nginx `.conf`, and Apache `.htaccess`/`.conf`:
+  - **Dockerfile:** Final stage running as `USER root` / missing non-root `USER`, `RUN chmod -R 777`, `ADD https://...`, `curl | sh`, hardcoded secrets in `ENV`/`ARG`.
+  - **Docker Compose:** `privileged: true`, `/var/run/docker.sock` bind mounts, `SYS_ADMIN`/`ALL` capabilities, `0.0.0.0:3306`/`5432`/`6379` public database binds.
+  - **Nginx:** Off-by-slash `alias` path traversal (`location /static { alias /var/www/static/; }`), `autoindex on;`, `proxy_ssl_verify off;`, weak `ssl_protocols` (`TLSv1`/`TLSv1.1`), PHP execution in `/uploads`, missing dotfile deny in full `server` vhosts.
+  - **Apache:** `Options +Indexes`, `php_flag display_errors on`, PHP handlers mapped to image extensions, `.env`/`.git` explicitly allowed.
+
+### Vulnerable
+```dockerfile
+FROM php:8.3.38-fpm
+RUN chmod -R 777 /var/www/html
+USER root
+```
+```nginx
+location /static {
+    alias /var/www/static/;
+}
+autoindex on;
+```
+
+### Safe
+```dockerfile
+FROM php:8.3.38-fpm
+RUN chown -R www-data:www-data /var/www/html
+USER www-data
+```
+```nginx
+location /static/ {
+    alias /var/www/static/;
+}
+autoindex off;
+location ~ /\. {
+    deny all;
+}
 ```

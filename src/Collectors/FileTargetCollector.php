@@ -41,7 +41,16 @@ final class FileTargetCollector
             }
 
             if (is_file($inputPath)) {
-                $real = realpath($inputPath) ?: $inputPath;
+                $real = realpath($inputPath);
+                if ($real === false) {
+                    continue;
+                }
+                if (is_link($inputPath)) {
+                    $linkParent = realpath(dirname($inputPath));
+                    if ($linkParent !== false && !$this->isWithinDirectory($real, $linkParent)) {
+                        continue;
+                    }
+                }
                 if (isset($seen[$real])) {
                     continue;
                 }
@@ -55,7 +64,11 @@ final class FileTargetCollector
                 continue;
             }
 
-            $baseReal = realpath($inputPath) ?: $inputPath;
+            $baseReal = realpath($inputPath);
+            if ($baseReal === false) {
+                $errors[] = sprintf('Target directory could not be resolved: %s', $inputPath);
+                continue;
+            }
             $finder = (new Finder())
                 ->files()
                 ->in($baseReal)
@@ -67,6 +80,10 @@ final class FileTargetCollector
             foreach ($finder as $file) {
                 $real = $file->getRealPath();
                 if ($real === false || isset($seen[$real])) {
+                    continue;
+                }
+                // Reject symlinks whose target resolves outside the scanned root directory
+                if (!$this->isWithinDirectory($real, $baseReal)) {
                     continue;
                 }
                 $seen[$real] = true;
@@ -120,7 +137,11 @@ final class FileTargetCollector
             );
         }
 
-        if ($size === false || $size > $config->maxFileSizeBytes) {
+        $effectiveMaxBytes = in_array($lowerBase, ['composer.lock', 'package-lock.json'], true)
+            ? max($config->maxFileSizeBytes, 10485760)
+            : $config->maxFileSizeBytes;
+
+        if ($size === false || $size > $effectiveMaxBytes) {
             return null;
         }
 
@@ -148,6 +169,23 @@ final class FileTargetCollector
             $content,
             ['size' => strlen($content)]
         );
+    }
+
+    private function isWithinDirectory(string $realPath, string $realRoot): bool
+    {
+        $normRoot = rtrim($realRoot, DIRECTORY_SEPARATOR . '/\\');
+        $normPath = $realPath;
+
+        if (DIRECTORY_SEPARATOR === '\\') {
+            $normRoot = strtolower(str_replace('/', '\\', $normRoot));
+            $normPath = strtolower(str_replace('/', '\\', $normPath));
+        }
+
+        if ($normRoot === '') {
+            return str_starts_with($normPath, DIRECTORY_SEPARATOR);
+        }
+
+        return $normPath === $normRoot || str_starts_with($normPath, $normRoot . DIRECTORY_SEPARATOR);
     }
 
     private function relativePath(string $absolutePath, string $rootDir): string

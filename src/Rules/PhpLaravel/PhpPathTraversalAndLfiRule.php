@@ -4,9 +4,13 @@ declare(strict_types=1);
 
 namespace SentinelAudit\Rules\PhpLaravel;
 
+use PhpParser\Node\Expr;
 use PhpParser\Node\Expr\FuncCall;
 use PhpParser\Node\Expr\Include_;
 use PhpParser\Node\Expr\MethodCall;
+use PhpParser\Node\Expr\PropertyFetch;
+use PhpParser\Node\Expr\StaticCall;
+use PhpParser\Node\Expr\Variable;
 use PhpParser\Node\Identifier;
 use PhpParser\Node\Name;
 use PhpParser\Node\Scalar\String_;
@@ -16,6 +20,7 @@ use SentinelAudit\Core\Category;
 use SentinelAudit\Core\ScanContext;
 use SentinelAudit\Core\ScanTarget;
 use SentinelAudit\Core\Severity;
+use SentinelAudit\Parsers\TaintState;
 
 /**
  * AST + taint detector for Local File Inclusion (include/require), Path Traversal
@@ -76,11 +81,12 @@ final class PhpPathTraversalAndLfiRule extends AbstractRule
 
         foreach ($context->taintAnalyzer->analyzeScopes($ast) as $scope) {
             $stmts = $scope['stmts'];
-            $tainted = $scope['taintedVars'];
+            /** @var array<string, Expr> $varExprs */
+            $varExprs = $scope['varExprs'] ?? [];
 
             // 1. LFI / RFI: include / require with tainted path
             foreach ($finder->findInstanceOf($stmts, Include_::class) as $inc) {
-                $src = $context->taintAnalyzer->taintSource($inc->expr, $tainted);
+                $src = $context->taintAnalyzer->taintSourceForScope($inc->expr, $scope, TaintState::PATH);
                 if ($src !== null) {
                     $line = $inc->getStartLine();
                     $findings[] = $this->finding(
@@ -99,6 +105,9 @@ final class PhpPathTraversalAndLfiRule extends AbstractRule
                 if (!$call->name instanceof Name) {
                     continue;
                 }
+                if (method_exists($call, 'isFirstClassCallable') && $call->isFirstClassCallable()) {
+                    continue;
+                }
                 $fn = strtolower($call->name->toString());
                 $args = $call->getArgs();
                 if ($args === []) {
@@ -110,7 +119,7 @@ final class PhpPathTraversalAndLfiRule extends AbstractRule
                     if (
                         $args[0]->value instanceof String_
                         && str_contains($args[0]->value->value, '..')
-                        && $context->taintAnalyzer->taintSource($args[2]->value, $tainted) !== null
+                        && $context->taintAnalyzer->taintSourceForScope($args[2]->value, $scope, TaintState::PATH) !== null
                     ) {
                         $line = $call->getStartLine();
                         $findings[] = $this->finding(
@@ -125,7 +134,7 @@ final class PhpPathTraversalAndLfiRule extends AbstractRule
                     continue;
                 }
 
-                $src = $context->taintAnalyzer->taintSource($args[0]->value, $tainted);
+                $src = $context->taintAnalyzer->taintSourceForScope($args[0]->value, $scope, TaintState::PATH);
                 if ($src === null) {
                     continue;
                 }
@@ -161,13 +170,19 @@ final class PhpPathTraversalAndLfiRule extends AbstractRule
                 }
             }
 
-            // 3. Laravel response()->download($path) / response()->file($path) / Storage::download($path)
+            // 3. Laravel response()->download($path) / response()->file($path) (Storage::* is owned by CloudStorageSecurityRule)
             foreach ($finder->findInstanceOf($stmts, MethodCall::class) as $call) {
                 if (!$call->name instanceof Identifier) {
                     continue;
                 }
+                if (method_exists($call, 'isFirstClassCallable') && $call->isFirstClassCallable()) {
+                    continue;
+                }
                 $method = strtolower($call->name->toString());
                 if (!in_array($method, ['download', 'file'], true)) {
+                    continue;
+                }
+                if (!$this->isResponseReceiver($call->var, $varExprs)) {
                     continue;
                 }
                 $args = $call->getArgs();
@@ -176,11 +191,8 @@ final class PhpPathTraversalAndLfiRule extends AbstractRule
                 }
                 $line = $call->name->getStartLine();
                 $lineText = (string) $target->lineAt($line);
-                if (stripos($lineText, 'response(') === false && stripos($lineText, 'storage') === false) {
-                    continue;
-                }
 
-                $src = $context->taintAnalyzer->taintSource($args[0]->value, $tainted);
+                $src = $context->taintAnalyzer->taintSourceForScope($args[0]->value, $scope, TaintState::PATH);
                 if ($src !== null) {
                     $findings[] = $this->finding(
                         $target,
@@ -195,5 +207,44 @@ final class PhpPathTraversalAndLfiRule extends AbstractRule
         }
 
         return $findings;
+    }
+
+    /**
+     * Restricts ->download() / ->file() checks to Laravel response() / ResponseFactory receivers,
+     * leaving Storage::disk(...)->download() exclusively to CloudStorageSecurityRule.
+     *
+     * @param array<string, Expr> $varExprs
+     */
+    private function isResponseReceiver(Expr $expr, array $varExprs, int $depth = 0): bool
+    {
+        if ($depth > 8) {
+            return false;
+        }
+
+        if ($expr instanceof FuncCall && $expr->name instanceof Name) {
+            return strtolower($expr->name->toString()) === 'response';
+        }
+
+        if ($expr instanceof StaticCall && $expr->class instanceof Name) {
+            return strtolower($expr->class->getLast()) === 'response';
+        }
+
+        if ($expr instanceof MethodCall) {
+            return $this->isResponseReceiver($expr->var, $varExprs, $depth + 1);
+        }
+
+        if ($expr instanceof Variable && is_string($expr->name)) {
+            if (isset($varExprs[$expr->name])) {
+                return $this->isResponseReceiver($varExprs[$expr->name], $varExprs, $depth + 1);
+            }
+
+            return preg_match('/^response(?:factory)?$/i', $expr->name) === 1;
+        }
+
+        if ($expr instanceof PropertyFetch && $expr->name instanceof Identifier) {
+            return preg_match('/^response(?:factory)?$/i', $expr->name->toString()) === 1;
+        }
+
+        return false;
     }
 }

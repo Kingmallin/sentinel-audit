@@ -15,39 +15,259 @@ use SentinelAudit\Core\TargetType;
  */
 final class LiveHttpCollector
 {
+    private const MAX_REDIRECTS = 5;
+    private const MAX_RESPONSE_BYTES = 2097152; // 2 MiB
+    private const MAX_URL_LENGTH = 8192;
+    private const MAX_XSS_PROBES = 20;
+
+    /** @var list<string> */
+    private const SENSITIVE_CROSS_ORIGIN_HEADERS = [
+        'authorization',
+        'cookie',
+        'proxy-authorization',
+        'x-api-key',
+    ];
+
+    /** @var list<string> */
+    private const CLOUD_METADATA_HOSTS = [
+        '169.254.169.254',
+        '169.254.170.2',
+        '100.100.100.200',
+        'fd00:ec2::254',
+        'metadata.google.internal',
+        'metadata.goog',
+        'metadata',
+    ];
+
+    /** @var callable|null */
+    private $dnsResolver;
+
+    /**
+     * @param callable|null $dnsResolver Optional callable(string $host): list<string> for deterministic DNS testing
+     */
+    public function __construct(?callable $dnsResolver = null)
+    {
+        $this->dnsResolver = $dnsResolver;
+    }
+
+    /**
+     * Strictly parses and validates an HTTP(S) URL before passing it to parse_url() or HTTP clients.
+     * Rejects backslashes, control chars, whitespace, userinfo (@), non-http(s) schemes,
+     * and authority parser differentials.
+     *
+     * @return array{
+     *   scheme: string,
+     *   host: string,
+     *   raw_host: string,
+     *   port: ?int,
+     *   path: string,
+     *   query: ?string,
+     *   is_ipv6: bool
+     * }|null
+     */
+    public static function parseAndValidateUrl(string $url): ?array
+    {
+        if ($url === '' || strlen($url) > self::MAX_URL_LENGTH) {
+            return null;
+        }
+
+        // Reject backslashes, ASCII control chars, whitespace, and DEL before parse_url()
+        if (preg_match('/[\\\\\x00-\x20\x7F]/', $url) === 1) {
+            return null;
+        }
+
+        if (preg_match('/^(https?):\/\/([^\/?#]*)(.*)$/i', $url, $m) !== 1) {
+            return null;
+        }
+
+        $rawScheme = strtolower($m[1]);
+        $rawAuthority = $m[2];
+
+        // Reject empty authority or any userinfo (@) in authority to eliminate parser differentials
+        if ($rawAuthority === '' || str_contains($rawAuthority, '@')) {
+            return null;
+        }
+
+        $parsed = parse_url($url);
+        if (!is_array($parsed) || !isset($parsed['scheme'], $parsed['host'])) {
+            return null;
+        }
+
+        if (isset($parsed['user']) || isset($parsed['pass'])) {
+            return null;
+        }
+
+        $scheme = strtolower((string) $parsed['scheme']);
+        if ($scheme !== $rawScheme || !in_array($scheme, ['http', 'https'], true)) {
+            return null;
+        }
+
+        $parsedHost = (string) $parsed['host'];
+        if ($parsedHost === '') {
+            return null;
+        }
+
+        $port = null;
+        if (array_key_exists('port', $parsed)) {
+            $port = (int) $parsed['port'];
+            if ($port < 1 || $port > 65535) {
+                return null;
+            }
+        }
+
+        // Verify raw authority exactly equals parsed host[:port]
+        $expectedAuthority = $port !== null ? ($parsedHost . ':' . $port) : $parsedHost;
+        if (strtolower($rawAuthority) !== strtolower($expectedAuthority)) {
+            return null;
+        }
+
+        $isIpv6 = false;
+        $normalizedHost = strtolower($parsedHost);
+
+        if (str_starts_with($normalizedHost, '[') || str_ends_with($normalizedHost, ']')) {
+            if (!str_starts_with($normalizedHost, '[') || !str_ends_with($normalizedHost, ']')) {
+                return null;
+            }
+            $inner = substr($normalizedHost, 1, -1);
+            if ($inner === '' || str_contains($inner, '%') || filter_var($inner, FILTER_VALIDATE_IP, FILTER_FLAG_IPV6) === false) {
+                return null;
+            }
+            $isIpv6 = true;
+            $normalizedHost = $inner;
+        } elseif (str_contains($normalizedHost, ':')) {
+            // Unbracketed IPv6 or malformed host
+            return null;
+        } elseif (preg_match('/^[0-9.]+$/', $normalizedHost) === 1 || preg_match('/^0x[0-9a-f]+$/i', $normalizedHost) === 1) {
+            // Strictly require dotted-quad IPv4 without octal/short/decimal IP obfuscation
+            if (
+                preg_match('/^(?:0|[1-9]\d{0,2})(?:\.(?:0|[1-9]\d{0,2})){3}$/', $normalizedHost) !== 1
+                || filter_var($normalizedHost, FILTER_VALIDATE_IP, FILTER_FLAG_IPV4) === false
+            ) {
+                return null;
+            }
+        } else {
+            // Strict RFC 1123 hostname validation (also reject octal/hex IPv4 dotted forms like 0177.0.0.1 or 0x7f.0.0.1)
+            if (
+                strlen($normalizedHost) > 253
+                || preg_match('/^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?(?:\.[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?)*$/', $normalizedHost) !== 1
+            ) {
+                return null;
+            }
+            $labels = explode('.', $normalizedHost);
+            $allNumericLike = true;
+            foreach ($labels as $label) {
+                if (preg_match('/^(?:0x[0-9a-f]+|[0-9]+)$/i', $label) !== 1) {
+                    $allNumericLike = false;
+                    break;
+                }
+            }
+            if ($allNumericLike) {
+                return null;
+            }
+        }
+
+        return [
+            'scheme' => $scheme,
+            'host' => $normalizedHost,
+            'raw_host' => $isIpv6 ? ('[' . $normalizedHost . ']') : $normalizedHost,
+            'port' => $port,
+            'path' => isset($parsed['path']) && is_string($parsed['path']) && $parsed['path'] !== '' ? $parsed['path'] : '/',
+            'query' => isset($parsed['query']) && is_string($parsed['query']) ? $parsed['query'] : null,
+            'is_ipv6' => $isIpv6,
+        ];
+    }
+
+    /**
+     * Returns true ONLY for strict local loopback hosts where live DAST scanning does not target
+     * an external remote domain:
+     *   - localhost, 127.0.0.0/8, ::1 / [::1] (always local, works offline)
+     *   - *.localhost and *.test ONLY when DNS confirms ALL resolved A/AAAA records are loopback
+     * Wildcard 0.0.0.0, mDNS *.local, private LAN IPs, and cloud metadata IPs are NOT local.
+     */
+    public static function isLocalTargetUrl(string $url, ?callable $dnsResolver = null): bool
+    {
+        $parsed = self::parseAndValidateUrl($url);
+        if ($parsed === null) {
+            return false;
+        }
+
+        $host = $parsed['host'];
+        if ($host === 'localhost' || self::isLoopbackIp($host)) {
+            return true;
+        }
+
+        if (str_ends_with($host, '.localhost') || str_ends_with($host, '.test')) {
+            return self::resolveVerifiedLoopbackIps($host, $dnsResolver) !== [];
+        }
+
+        return false;
+    }
+
+    /**
+     * Returns true when scanning this URL requires explicit user authorization confirmation
+     * (`--authorized` or `live.authorized = true`).
+     */
+    public static function requiresAuthorizationConfirmation(string $url, Config $config, ?callable $dnsResolver = null): bool
+    {
+        if ((bool) ($config->live['authorized'] ?? false)) {
+            return false;
+        }
+
+        return !self::isLocalTargetUrl($url, $dnsResolver);
+    }
+
     /**
      * @return array{targets: list<ScanTarget>, errors: list<string>}
      */
     public function collect(string $seedUrl, Config $config): array
     {
-        $parsedSeed = parse_url($seedUrl);
-        if ($parsedSeed === false || !isset($parsedSeed['scheme'], $parsedSeed['host'])) {
+        $parsedSeed = self::parseAndValidateUrl($seedUrl);
+        if ($parsedSeed === null) {
             return [
                 'targets' => [],
                 'errors' => [sprintf('Invalid URL provided for live scan: %s', $seedUrl)],
             ];
         }
 
-        $scheme = strtolower($parsedSeed['scheme']);
-        if (!in_array($scheme, ['http', 'https'], true)) {
+        if (self::requiresAuthorizationConfirmation($seedUrl, $config, $this->dnsResolver)) {
             return [
                 'targets' => [],
-                'errors' => [sprintf('Unsupported URL scheme "%s". Only http and https are supported.', $scheme)],
+                'errors' => [sprintf(
+                    'Live scan blocked for remote target "%s": explicit authorization is required. Only scan systems you own or have written consent to test (re-run with --authorized or set live.authorized=true; see LEGAL.md).',
+                    $seedUrl
+                )],
+            ];
+        }
+
+        $liveCfg = $config->live;
+        $headerCheck = $this->validateRequestOptions($liveCfg);
+        if ($headerCheck !== null) {
+            return [
+                'targets' => [],
+                'errors' => [$headerCheck],
             ];
         }
 
         $origin = $this->originOf($parsedSeed);
-        $liveCfg = $config->live;
+        if ($origin === '') {
+            return [
+                'targets' => [],
+                'errors' => [sprintf('Invalid URL origin for live scan: %s', $seedUrl)],
+            ];
+        }
+
         $maxPages = max(1, (int) ($liveCfg['max_pages'] ?? 15));
         $maxDepth = max(0, (int) ($liveCfg['max_depth'] ?? 2));
         $rateLimitMs = max(0, (int) ($liveCfg['rate_limit_ms'] ?? 100));
         $scanLinkedScripts = (bool) ($liveCfg['scan_linked_scripts'] ?? true);
         $maxLinkedScripts = max(0, (int) ($liveCfg['max_linked_scripts'] ?? 10));
+        $maxXssProbes = max(0, (int) ($liveCfg['max_xss_probes'] ?? self::MAX_XSS_PROBES));
 
         $targets = [];
         $errors = [];
         $visited = [];
         $visitedScripts = [];
+        $xssProbesSent = 0;
 
         /** @var list<array{url: string, depth: int}> $queue */
         $queue = [['url' => $seedUrl, 'depth' => 0]];
@@ -66,10 +286,18 @@ final class LiveHttpCollector
                 usleep($rateLimitMs * 1000);
             }
 
-            $response = $this->fetch($url, $liveCfg);
+            $response = $this->fetch($url, $liveCfg, $config);
             if ($response['error'] !== null) {
                 $errors[] = sprintf('HTTP request failed for %s: %s', $url, $response['error']);
                 continue;
+            }
+
+            $finalUrl = (is_string($response['final_url'] ?? null) && $response['final_url'] !== '')
+                ? $response['final_url']
+                : $url;
+            $normFinalUrl = $this->normalizeUrl($finalUrl);
+            if ($normFinalUrl !== $url) {
+                $visited[$normFinalUrl] = true;
             }
 
             $contentType = strtolower($response['headers']['content-type'] ?? 'text/html');
@@ -85,40 +313,54 @@ final class LiveHttpCollector
                 $response['body'],
                 [
                     'url' => $url,
+                    'final_url' => $finalUrl,
                     'status' => $response['status'],
                     'headers' => $response['headers'],
                     'set_cookies' => $response['set_cookies'],
                     'content_type' => $contentType,
                     'probe_kind' => 'page',
-                ],
+                ]
             );
 
             if (!str_contains($contentType, 'html')) {
                 continue;
             }
 
-            // Non-destructive reflected XSS canary probe on crawled GET URLs with query parameters
-            if ((bool) ($liveCfg['check_reflected_xss'] ?? true) && str_contains($contentType, 'html')) {
-                $parsedCur = parse_url($url);
-                if (is_array($parsedCur) && isset($parsedCur['query']) && $parsedCur['query'] !== '') {
+            // Non-destructive reflected XSS canary probe on crawled GET URLs with query parameters (capped per scan)
+            if (
+                (bool) ($liveCfg['check_reflected_xss'] ?? true)
+                && $xssProbesSent < $maxXssProbes
+                && str_contains($contentType, 'html')
+            ) {
+                $parsedCur = self::parseAndValidateUrl($finalUrl);
+                if (
+                    $parsedCur !== null
+                    && $this->originOf($parsedCur) === $origin
+                    && $parsedCur['query'] !== null
+                    && $parsedCur['query'] !== ''
+                ) {
                     parse_str($parsedCur['query'], $qParams);
                     $marker = 'sntlxss731';
                     $canary = $marker . '"\'<>';
-                    $baseNoQuery = $this->originOf($parsedCur) . ($parsedCur['path'] ?? '/');
+                    $baseNoQuery = $this->originOf($parsedCur) . $parsedCur['path'];
                     foreach (array_keys($qParams) as $paramKey) {
+                        if ($xssProbesSent >= $maxXssProbes) {
+                            break;
+                        }
+                        $xssProbesSent++;
                         $probeParams = $qParams;
                         $probeParams[$paramKey] = $canary;
                         $probeUrl = $baseNoQuery . '?' . http_build_query($probeParams);
-                        $xssRes = $this->fetch($probeUrl, $liveCfg);
+                        $xssRes = $this->fetch($probeUrl, $liveCfg, $config);
                         if ($xssRes['error'] === null && str_contains(strtolower($xssRes['headers']['content-type'] ?? 'text/html'), 'html')) {
                             $targets[] = new ScanTarget(
                                 $probeUrl,
-                                $url,
+                                $finalUrl,
                                 TargetType::livePage(),
                                 'html',
                                 $xssRes['body'],
                                 [
-                                    'url' => $url,
+                                    'url' => $finalUrl,
                                     'status' => $xssRes['status'],
                                     'headers' => $xssRes['headers'],
                                     'set_cookies' => $xssRes['set_cookies'],
@@ -127,18 +369,18 @@ final class LiveHttpCollector
                                     'probe_param' => (string) $paramKey,
                                     'canary' => $canary,
                                     'canary_marker' => $marker,
-                                ],
+                                ]
                             );
                         }
                     }
                 }
             }
 
-            // Discover same-origin links for crawling
+            // Discover same-origin links for crawling (resolved against post-redirect final_url)
             if ($depth < $maxDepth) {
-                foreach ($this->extractLinks($response['body'], $url) as $nextUrl) {
-                    $parsedNext = parse_url($nextUrl);
-                    if ($parsedNext === false || $this->originOf($parsedNext) !== $origin) {
+                foreach ($this->extractLinks($response['body'], $finalUrl) as $nextUrl) {
+                    $parsedNext = self::parseAndValidateUrl($nextUrl);
+                    if ($parsedNext === null || $this->originOf($parsedNext) !== $origin) {
                         continue;
                     }
                     $normNext = $this->normalizeUrl($nextUrl);
@@ -148,14 +390,14 @@ final class LiveHttpCollector
                 }
             }
 
-            // Discover and fetch same-origin compiled JS bundles
+            // Discover and fetch same-origin compiled JS bundles (resolved against post-redirect final_url)
             if ($scanLinkedScripts && count($visitedScripts) < $maxLinkedScripts) {
-                foreach ($this->extractScripts($response['body'], $url) as $scriptUrl) {
+                foreach ($this->extractScripts($response['body'], $finalUrl) as $scriptUrl) {
                     if (count($visitedScripts) >= $maxLinkedScripts) {
                         break;
                     }
-                    $parsedScript = parse_url($scriptUrl);
-                    if ($parsedScript === false || $this->originOf($parsedScript) !== $origin) {
+                    $parsedScript = self::parseAndValidateUrl($scriptUrl);
+                    if ($parsedScript === null || $this->originOf($parsedScript) !== $origin) {
                         continue;
                     }
                     $normScript = $this->normalizeUrl($scriptUrl);
@@ -164,7 +406,7 @@ final class LiveHttpCollector
                     }
                     $visitedScripts[$normScript] = true;
 
-                    $scriptRes = $this->fetch($normScript, $liveCfg);
+                    $scriptRes = $this->fetch($normScript, $liveCfg, $config);
                     if ($scriptRes['error'] === null && $scriptRes['status'] >= 200 && $scriptRes['status'] < 300) {
                         $targets[] = new ScanTarget(
                             $normScript,
@@ -179,7 +421,7 @@ final class LiveHttpCollector
                                 'set_cookies' => $scriptRes['set_cookies'],
                                 'content_type' => $scriptRes['headers']['content-type'] ?? 'application/javascript',
                                 'probe_kind' => 'linked_script',
-                            ],
+                            ]
                         );
                     }
                 }
@@ -193,7 +435,7 @@ final class LiveHttpCollector
                 $cleanPath = '/' . ltrim((string) $probePath, '/');
                 $probeUrl = rtrim($origin, '/') . $cleanPath;
 
-                $probeRes = $this->fetch($probeUrl, array_merge($liveCfg, ['follow_redirects' => false]));
+                $probeRes = $this->fetch($probeUrl, array_merge($liveCfg, ['follow_redirects' => false]), $config);
                 if ($probeRes['error'] !== null) {
                     continue;
                 }
@@ -212,7 +454,7 @@ final class LiveHttpCollector
                         'content_type' => $probeRes['headers']['content-type'] ?? 'text/plain',
                         'probe_kind' => 'sensitive_path',
                         'probe_path' => $cleanPath,
-                    ],
+                    ]
                 );
             }
         }
@@ -224,23 +466,120 @@ final class LiveHttpCollector
     }
 
     /**
+     * Fetches a URL using a manual redirect loop so every hop (including hop 0) is strictly validated
+     * against authorization policy, cloud metadata SSRF targets, protocol restrictions,
+     * DNS-rebinding pinning, and cross-origin credential header stripping.
+     *
      * @param array<string, mixed> $options
-     * @return array{status: int, headers: array<string, string>, set_cookies: list<string>, body: string, error: ?string}
+     * @return array{status: int, headers: array<string, string>, set_cookies: list<string>, body: string, final_url: string, error: ?string}
      */
-    private function fetch(string $url, array $options): array
+    private function fetch(string $url, array $options, Config $config): array
     {
-        if (function_exists('curl_init')) {
-            return $this->fetchWithCurl($url, $options);
+        $headerCheck = $this->validateRequestOptions($options);
+        if ($headerCheck !== null) {
+            return ['status' => 0, 'headers' => [], 'set_cookies' => [], 'body' => '', 'final_url' => $url, 'error' => $headerCheck];
         }
 
-        return $this->fetchWithStreams($url, $options);
+        $followRedirects = (bool) ($options['follow_redirects'] ?? true);
+        $currentUrl = $url;
+        $currentOptions = $options;
+
+        for ($hop = 0; $hop <= self::MAX_REDIRECTS; $hop++) {
+            $parsed = self::parseAndValidateUrl($currentUrl);
+            if ($parsed === null) {
+                return ['status' => 0, 'headers' => [], 'set_cookies' => [], 'body' => '', 'final_url' => $currentUrl, 'error' => sprintf('Invalid or unsupported URL: %s', $currentUrl)];
+            }
+
+            // Always block cloud metadata / link-local targets on hop 0 AND every redirect hop
+            if ($this->isCloudMetadataTarget($parsed, false)) {
+                return [
+                    'status' => 0,
+                    'headers' => [],
+                    'set_cookies' => [],
+                    'body' => '',
+                    'final_url' => $currentUrl,
+                    'error' => sprintf(
+                        '%s: target "%s" points to a cloud metadata or link-local address.',
+                        $hop > 0 ? 'Redirect blocked' : 'Request blocked',
+                        $currentUrl
+                    ),
+                ];
+            }
+
+            // Resolve DNS once, validate every A/AAAA IP against metadata/link-local & authorization policy,
+            // and pin the verified IP for both cURL (CURLOPT_RESOLVE) and PHP stream fallback.
+            $resolvePin = $this->resolveAndPinHost($parsed, $config, $hop);
+            if ($resolvePin['error'] !== null) {
+                return ['status' => 0, 'headers' => [], 'set_cookies' => [], 'body' => '', 'final_url' => $currentUrl, 'error' => $resolvePin['error']];
+            }
+
+            $response = function_exists('curl_init')
+                ? $this->fetchSingleWithCurl($currentUrl, $currentOptions, $resolvePin['entries'])
+                : $this->fetchSingleWithStreams($currentUrl, $currentOptions, $parsed, $resolvePin['pinned_ip'], $config);
+            $response['final_url'] = $currentUrl;
+
+            if ($response['error'] !== null || !$followRedirects) {
+                return $response;
+            }
+
+            $isRedirect = in_array($response['status'], [301, 302, 303, 307, 308], true);
+            $location = $response['headers']['location'] ?? null;
+            if (!$isRedirect || !is_string($location) || trim($location) === '') {
+                return $response;
+            }
+
+            if ($hop >= self::MAX_REDIRECTS) {
+                return [
+                    'status' => $response['status'],
+                    'headers' => $response['headers'],
+                    'set_cookies' => $response['set_cookies'],
+                    'body' => '',
+                    'final_url' => $currentUrl,
+                    'error' => sprintf('Too many redirects (exceeded maximum of %d hops).', self::MAX_REDIRECTS),
+                ];
+            }
+
+            $nextUrl = $this->resolveUrl(trim($location), $currentUrl);
+            if ($nextUrl === null) {
+                return [
+                    'status' => 0,
+                    'headers' => [],
+                    'set_cookies' => [],
+                    'body' => '',
+                    'final_url' => $currentUrl,
+                    'error' => sprintf('Redirect blocked: invalid or unsupported Location target "%s".', trim($location)),
+                ];
+            }
+
+            $parsedNext = self::parseAndValidateUrl($nextUrl);
+            if ($parsedNext === null) {
+                return [
+                    'status' => 0,
+                    'headers' => [],
+                    'set_cookies' => [],
+                    'body' => '',
+                    'final_url' => $currentUrl,
+                    'error' => sprintf('Redirect blocked: invalid or unsupported URL "%s".', $nextUrl),
+                ];
+            }
+
+            // Strip sensitive credentials when crossing origins (scheme, host, or port change)
+            if ($this->originOf($parsedNext) !== $this->originOf($parsed)) {
+                $currentOptions['headers'] = $this->stripSensitiveHeaders((array) ($currentOptions['headers'] ?? []));
+            }
+
+            $currentUrl = $nextUrl;
+        }
+
+        return ['status' => 0, 'headers' => [], 'set_cookies' => [], 'body' => '', 'final_url' => $currentUrl, 'error' => 'Redirect loop terminated unexpectedly.'];
     }
 
     /**
      * @param array<string, mixed> $options
+     * @param list<string> $resolveEntries
      * @return array{status: int, headers: array<string, string>, set_cookies: list<string>, body: string, error: ?string}
      */
-    private function fetchWithCurl(string $url, array $options): array
+    private function fetchSingleWithCurl(string $url, array $options, array $resolveEntries = []): array
     {
         $ch = curl_init($url);
         if ($ch === false) {
@@ -249,21 +588,21 @@ final class LiveHttpCollector
 
         $headers = [];
         $setCookies = [];
-        $customHeaders = [];
-        foreach ((array) ($options['headers'] ?? []) as $k => $v) {
-            $customHeaders[] = is_string($k) ? sprintf('%s: %s', $k, (string) $v) : (string) $v;
-        }
+        $customHeaders = $this->formatCustomHeaderLines((array) ($options['headers'] ?? []));
 
         $verifyTls = (bool) ($options['verify_tls'] ?? true);
         $timeout = max(1, (int) ($options['timeout'] ?? 10));
+        $maxBytes = self::MAX_RESPONSE_BYTES;
+        $body = '';
+        $truncated = false;
 
-        curl_setopt_array($ch, [
-            CURLOPT_RETURNTRANSFER => true,
-            CURLOPT_FOLLOWLOCATION => (bool) ($options['follow_redirects'] ?? true),
-            CURLOPT_MAXREDIRS => 5,
+        $curlOptions = [
+            CURLOPT_RETURNTRANSFER => false,
+            CURLOPT_FOLLOWLOCATION => false,
+            CURLOPT_MAXREDIRS => 0,
             CURLOPT_TIMEOUT => $timeout,
             CURLOPT_CONNECTTIMEOUT => min(5, $timeout),
-            CURLOPT_USERAGENT => (string) ($options['user_agent'] ?? 'SentinelAudit/1.0'),
+            CURLOPT_USERAGENT => (string) ($options['user_agent'] ?? 'SentinelAudit/1.3 (+security-scanner)'),
             CURLOPT_SSL_VERIFYPEER => $verifyTls,
             CURLOPT_SSL_VERIFYHOST => $verifyTls ? 2 : 0,
             CURLOPT_ENCODING => '',
@@ -271,7 +610,6 @@ final class LiveHttpCollector
             CURLOPT_HEADERFUNCTION => static function ($curl, string $headerLine) use (&$headers, &$setCookies): int {
                 $len = strlen($headerLine);
                 $trimmed = trim($headerLine);
-                // Reset headers on redirect so final response headers are recorded accurately
                 if (str_starts_with(strtoupper($trimmed), 'HTTP/')) {
                     $headers = [];
                     $setCookies = [];
@@ -291,10 +629,41 @@ final class LiveHttpCollector
 
                 return $len;
             },
-        ]);
+            CURLOPT_WRITEFUNCTION => static function ($curl, string $chunk) use (&$body, &$truncated, $maxBytes): int {
+                $chunkLen = strlen($chunk);
+                $remaining = $maxBytes - strlen($body);
+                if ($remaining <= 0) {
+                    $truncated = true;
 
-        $body = curl_exec($ch);
-        if ($body === false) {
+                    return 0;
+                }
+                if ($chunkLen > $remaining) {
+                    $body .= substr($chunk, 0, $remaining);
+                    $truncated = true;
+
+                    return 0;
+                }
+                $body .= $chunk;
+
+                return $chunkLen;
+            },
+        ];
+
+        if (defined('CURLOPT_PROTOCOLS') && defined('CURLPROTO_HTTP') && defined('CURLPROTO_HTTPS')) {
+            $curlOptions[CURLOPT_PROTOCOLS] = CURLPROTO_HTTP | CURLPROTO_HTTPS;
+        }
+        if (defined('CURLOPT_REDIR_PROTOCOLS') && defined('CURLPROTO_HTTP') && defined('CURLPROTO_HTTPS')) {
+            $curlOptions[CURLOPT_REDIR_PROTOCOLS] = CURLPROTO_HTTP | CURLPROTO_HTTPS;
+        }
+        if ($resolveEntries !== [] && defined('CURLOPT_RESOLVE')) {
+            $curlOptions[CURLOPT_RESOLVE] = $resolveEntries;
+        }
+
+        curl_setopt_array($ch, $curlOptions);
+
+        $ok = curl_exec($ch);
+        $errno = curl_errno($ch);
+        if ($ok === false && !($truncated && $errno === CURLE_WRITE_ERROR)) {
             $err = curl_error($ch) ?: 'Unknown cURL error';
 
             return ['status' => 0, 'headers' => [], 'set_cookies' => [], 'body' => '', 'error' => $err];
@@ -306,53 +675,116 @@ final class LiveHttpCollector
             'status' => $status,
             'headers' => $headers,
             'set_cookies' => $setCookies,
-            'body' => is_string($body) ? $body : '',
+            'body' => $body,
             'error' => null,
         ];
     }
 
     /**
      * @param array<string, mixed> $options
+     * @param array{scheme: string, host: string, raw_host: string, port: ?int, path: string, query: ?string, is_ipv6: bool} $parsed
      * @return array{status: int, headers: array<string, string>, set_cookies: list<string>, body: string, error: ?string}
      */
-    private function fetchWithStreams(string $url, array $options): array
+    private function fetchSingleWithStreams(string $url, array $options, array $parsed, ?string $pinnedIp, Config $config): array
     {
-        $headerLines = [
-            'User-Agent: ' . (string) ($options['user_agent'] ?? 'SentinelAudit/1.0'),
-        ];
-        foreach ((array) ($options['headers'] ?? []) as $k => $v) {
-            $headerLines[] = is_string($k) ? sprintf('%s: %s', $k, (string) $v) : (string) $v;
+        $host = $parsed['host'];
+        $authorized = (bool) ($config->live['authorized'] ?? false);
+
+        if (!$authorized && (str_ends_with($host, '.test') || str_ends_with($host, '.localhost'))) {
+            if ($pinnedIp === null || !self::isLoopbackIp($pinnedIp)) {
+                return [
+                    'status' => 0,
+                    'headers' => [],
+                    'set_cookies' => [],
+                    'body' => '',
+                    'error' => sprintf('Request blocked: unpinned stream resolution for "%s" is forbidden without --authorized.', $host),
+                ];
+            }
         }
 
+        $customHeaders = $this->formatCustomHeaderLines((array) ($options['headers'] ?? []));
+        $hasExplicitHostHeader = false;
+        foreach ($customHeaders as $hdrLine) {
+            if (preg_match('/^host\s*:/i', $hdrLine) === 1) {
+                $hasExplicitHostHeader = true;
+                break;
+            }
+        }
+
+        $headerLines = [
+            'User-Agent: ' . (string) ($options['user_agent'] ?? 'SentinelAudit/1.3 (+security-scanner)'),
+        ];
+
         $verifyTls = (bool) ($options['verify_tls'] ?? true);
+        $sslOptions = [
+            'verify_peer' => $verifyTls,
+            'verify_peer_name' => $verifyTls,
+        ];
+
+        $requestUrl = $url;
+        if ($pinnedIp !== null) {
+            $ipHost = str_contains($pinnedIp, ':') ? ('[' . $pinnedIp . ']') : $pinnedIp;
+            $portPart = $parsed['port'] !== null ? (':' . $parsed['port']) : '';
+            $queryPart = $parsed['query'] !== null ? ('?' . $parsed['query']) : '';
+            $requestUrl = $parsed['scheme'] . '://' . $ipHost . $portPart . $parsed['path'] . $queryPart;
+
+            if (!$hasExplicitHostHeader) {
+                $isDefaultPort = $parsed['port'] === null
+                    || ($parsed['scheme'] === 'http' && $parsed['port'] === 80)
+                    || ($parsed['scheme'] === 'https' && $parsed['port'] === 443);
+                $hostHeaderVal = $isDefaultPort ? $parsed['raw_host'] : ($parsed['raw_host'] . ':' . $parsed['port']);
+                $headerLines[] = 'Host: ' . $hostHeaderVal;
+            }
+
+            if ($parsed['scheme'] === 'https') {
+                $sslOptions['peer_name'] = $host;
+                $sslOptions['SNI_enabled'] = true;
+            }
+        }
+
+        foreach ($customHeaders as $line) {
+            $headerLines[] = $line;
+        }
+
         $context = stream_context_create([
             'http' => [
                 'method' => 'GET',
                 'timeout' => max(1, (int) ($options['timeout'] ?? 10)),
                 'ignore_errors' => true,
-                'follow_location' => (bool) ($options['follow_redirects'] ?? true) ? 1 : 0,
+                'follow_location' => 0,
+                'max_redirects' => 0,
                 'header' => implode("\r\n", $headerLines),
             ],
-            'ssl' => [
-                'verify_peer' => $verifyTls,
-                'verify_peer_name' => $verifyTls,
-            ],
+            'ssl' => $sslOptions,
         ]);
 
-        $body = @file_get_contents($url, false, $context);
-        if ($body === false) {
+        // Use fopen() + stream_get_meta_data()['wrapper_data'] so PHP 7.4–8.5+ all return
+        // full status/headers/Set-Cookie/Location with zero PHP 8.5 deprecations.
+        $fp = @fopen($requestUrl, 'rb', false, $context);
+        if ($fp === false) {
             return ['status' => 0, 'headers' => [], 'set_cookies' => [], 'body' => '', 'error' => 'Failed to fetch URL via stream wrapper'];
         }
 
-        $rawHeaders = function_exists('http_get_last_response_headers')
-            ? (http_get_last_response_headers() ?: [])
-            : [];
+        try {
+            $meta = stream_get_meta_data($fp);
+            $rawHeaders = isset($meta['wrapper_data']) && is_array($meta['wrapper_data']) ? $meta['wrapper_data'] : [];
+            $body = stream_get_contents($fp, self::MAX_RESPONSE_BYTES);
+        } finally {
+            fclose($fp);
+        }
 
-        $status = 200;
+        if ($body === false) {
+            return ['status' => 0, 'headers' => [], 'set_cookies' => [], 'body' => '', 'error' => 'Failed to read response body via stream wrapper'];
+        }
+
+        $status = 0;
         $headers = [];
         $setCookies = [];
         foreach ($rawHeaders as $line) {
-            if (preg_match('/^HTTP\/\S+\s+(\d{3})/', $line, $m) === 1) {
+            if (!is_string($line)) {
+                continue;
+            }
+            if (preg_match('/^HTTP\/\S+\s+(\d{3})/i', trim($line), $m) === 1) {
                 $status = (int) $m[1];
                 $headers = [];
                 $setCookies = [];
@@ -365,7 +797,7 @@ final class LiveHttpCollector
                 if ($name === 'set-cookie') {
                     $setCookies[] = $val;
                 } else {
-                    $headers[$name] = $val;
+                    $headers[$name] = isset($headers[$name]) ? $headers[$name] . ', ' . $val : $val;
                 }
             }
         }
@@ -377,6 +809,394 @@ final class LiveHttpCollector
             'body' => $body,
             'error' => null,
         ];
+    }
+
+    /**
+     * Validates custom HTTP headers and User-Agent against CRLF / NUL header injection.
+     *
+     * @param array<string, mixed> $options
+     */
+    private function validateRequestOptions(array $options): ?string
+    {
+        if (isset($options['user_agent'])) {
+            $ua = (string) $options['user_agent'];
+            if (preg_match('/[\r\n\0]/', $ua) === 1) {
+                return 'Invalid live.user_agent value: CR, LF, and NUL bytes are forbidden.';
+            }
+        }
+
+        foreach ((array) ($options['headers'] ?? []) as $k => $v) {
+            $name = '';
+            $value = '';
+            if (is_string($k)) {
+                $name = trim($k);
+                $value = (string) $v;
+            } else {
+                $raw = (string) $v;
+                if (preg_match('/[\r\n\0]/', $raw) === 1) {
+                    return 'Invalid custom HTTP header: CR, LF, and NUL bytes are forbidden.';
+                }
+                $parts = explode(':', $raw, 2);
+                if (count($parts) !== 2) {
+                    return sprintf('Invalid custom HTTP header format "%s": expected "Name: Value".', $raw);
+                }
+                $name = trim($parts[0]);
+                $value = trim($parts[1]);
+            }
+
+            if ($name === '' || preg_match('/^[!#$%&\'*+\-.^_`|~0-9A-Za-z]+$/', $name) !== 1) {
+                return sprintf('Invalid custom HTTP header name "%s".', $name);
+            }
+            if (preg_match('/[\r\n\0]/', $value) === 1) {
+                return sprintf('Invalid value for custom HTTP header "%s": CR, LF, and NUL bytes are forbidden.', $name);
+            }
+        }
+
+        return null;
+    }
+
+    /**
+     * @param array<int|string, mixed> $headers
+     * @return list<string>
+     */
+    private function formatCustomHeaderLines(array $headers): array
+    {
+        $lines = [];
+        foreach ($headers as $k => $v) {
+            if (is_string($k)) {
+                $lines[] = sprintf('%s: %s', trim($k), trim((string) $v));
+            } else {
+                $lines[] = trim((string) $v);
+            }
+        }
+
+        return $lines;
+    }
+
+    /**
+     * Strips sensitive authentication/session headers before following a cross-origin redirect.
+     *
+     * @param array<int|string, mixed> $headers
+     * @return array<int|string, mixed>
+     */
+    private function stripSensitiveHeaders(array $headers): array
+    {
+        $filtered = [];
+        foreach ($headers as $k => $v) {
+            if (is_string($k)) {
+                $name = strtolower(trim($k));
+                if (in_array($name, self::SENSITIVE_CROSS_ORIGIN_HEADERS, true)) {
+                    continue;
+                }
+                $filtered[$k] = $v;
+            } else {
+                $raw = (string) $v;
+                $colonPos = strpos($raw, ':');
+                $name = $colonPos !== false ? strtolower(trim(substr($raw, 0, $colonPos))) : '';
+                if (in_array($name, self::SENSITIVE_CROSS_ORIGIN_HEADERS, true)) {
+                    continue;
+                }
+                $filtered[] = $v;
+            }
+        }
+
+        return $filtered;
+    }
+
+    /**
+     * Resolves DNS once for a validated hop, verifies EVERY resolved A/AAAA IP against cloud metadata /
+     * link-local ranges (and strict loopback for unauthorized *.localhost / *.test), and returns both
+     * CURLOPT_RESOLVE pin entries and the pinned IP for stream-wrapper connections (blocking DNS rebinding
+     * on both unauthorized local hops AND authorized remote hops/redirects).
+     *
+     * @param array{scheme: string, host: string, raw_host: string, port: ?int, path: string, query: ?string, is_ipv6: bool} $parsed
+     * @return array{entries: list<string>, pinned_ip: ?string, error: ?string}
+     */
+    private function resolveAndPinHost(array $parsed, Config $config, int $hop): array
+    {
+        $host = $parsed['host'];
+        $prefix = $hop > 0 ? 'Redirect blocked' : 'Request blocked';
+        $authorized = (bool) ($config->live['authorized'] ?? false);
+
+        // Literal IPv4 or IPv6 address: validate directly without DNS lookup
+        if ($parsed['is_ipv6'] || filter_var($host, FILTER_VALIDATE_IP) !== false) {
+            if (self::isCloudMetadataOrLinkLocalIp($host)) {
+                return [
+                    'entries' => [],
+                    'pinned_ip' => null,
+                    'error' => sprintf('%s: target "%s" points to a cloud metadata or link-local address.', $prefix, $host),
+                ];
+            }
+            if (!$authorized && !self::isLoopbackIp($host)) {
+                return [
+                    'entries' => [],
+                    'pinned_ip' => null,
+                    'error' => sprintf('%s: target "%s" leaves local loopback and requires --authorized.', $prefix, $host),
+                ];
+            }
+
+            return ['entries' => [], 'pinned_ip' => null, 'error' => null];
+        }
+
+        $isLoopbackDomain = $host === 'localhost'
+            || str_ends_with($host, '.localhost')
+            || str_ends_with($host, '.test');
+
+        if (!$authorized && !$isLoopbackDomain) {
+            return [
+                'entries' => [],
+                'pinned_ip' => null,
+                'error' => sprintf('%s: target "%s" leaves local loopback and requires --authorized.', $prefix, $host),
+            ];
+        }
+
+        $rawIps = $this->dnsResolver !== null
+            ? (array) ($this->dnsResolver)($host)
+            : self::resolveAllIps($host);
+
+        $verifiedIps = [];
+        foreach ($rawIps as $rawIp) {
+            if (!is_string($rawIp)) {
+                continue;
+            }
+            $cleanIp = trim($rawIp, " \t[]");
+            if ($cleanIp === '' || filter_var($cleanIp, FILTER_VALIDATE_IP) === false) {
+                continue;
+            }
+            if (self::isCloudMetadataOrLinkLocalIp($cleanIp)) {
+                return [
+                    'entries' => [],
+                    'pinned_ip' => null,
+                    'error' => sprintf('%s: target "%s" resolves to a cloud metadata or link-local address (%s).', $prefix, $host, $cleanIp),
+                ];
+            }
+            $verifiedIps[] = $cleanIp;
+        }
+        $verifiedIps = array_values(array_unique($verifiedIps));
+
+        if ($verifiedIps === []) {
+            if ($host === 'localhost' && $this->dnsResolver === null) {
+                return ['entries' => [], 'pinned_ip' => null, 'error' => null];
+            }
+            if (!$authorized && (str_ends_with($host, '.localhost') || str_ends_with($host, '.test'))) {
+                return [
+                    'entries' => [],
+                    'pinned_ip' => null,
+                    'error' => sprintf('Target "%s" did not resolve exclusively to loopback addresses and requires --authorized.', $host),
+                ];
+            }
+
+            return [
+                'entries' => [],
+                'pinned_ip' => null,
+                'error' => sprintf('%s: unable to resolve DNS records for host "%s".', $prefix, $host),
+            ];
+        }
+
+        if (!$authorized && ($isLoopbackDomain && ($host !== 'localhost' || $this->dnsResolver !== null))) {
+            foreach ($verifiedIps as $ip) {
+                if (!self::isLoopbackIp($ip)) {
+                    return [
+                        'entries' => [],
+                        'pinned_ip' => null,
+                        'error' => sprintf('Target "%s" did not resolve exclusively to loopback addresses and requires --authorized.', $host),
+                    ];
+                }
+            }
+        }
+
+        // Prefer IPv4 when available for broadest compatibility
+        $pinnedIp = $verifiedIps[0];
+        foreach ($verifiedIps as $ip) {
+            if (filter_var($ip, FILTER_VALIDATE_IP, FILTER_FLAG_IPV4) !== false) {
+                $pinnedIp = $ip;
+                break;
+            }
+        }
+
+        $port = $parsed['port'] ?? ($parsed['scheme'] === 'https' ? 443 : 80);
+        $formattedIp = str_contains($pinnedIp, ':') ? ('[' . $pinnedIp . ']') : $pinnedIp;
+
+        return [
+            'entries' => [sprintf('%s:%d:%s', $host, $port, $formattedIp)],
+            'pinned_ip' => $pinnedIp,
+            'error' => null,
+        ];
+    }
+
+    private static function isLoopbackIp(string $ip): bool
+    {
+        $clean = trim($ip, '[]');
+        if ($clean === '') {
+            return false;
+        }
+
+        if (filter_var($clean, FILTER_VALIDATE_IP, FILTER_FLAG_IPV4) !== false) {
+            return str_starts_with($clean, '127.');
+        }
+
+        if (filter_var($clean, FILTER_VALIDATE_IP, FILTER_FLAG_IPV6) !== false) {
+            $packed = @inet_pton($clean);
+            $loopbackV6 = @inet_pton('::1');
+
+            return $packed !== false && $loopbackV6 !== false && $packed === $loopbackV6;
+        }
+
+        return false;
+    }
+
+    /**
+     * Resolves A/AAAA records for $host and returns the IP list ONLY when non-empty and
+     * EVERY resolved record is a strict loopback address (127.0.0.0/8 or ::1).
+     *
+     * @return list<string>
+     */
+    private static function resolveVerifiedLoopbackIps(string $host, ?callable $dnsResolver = null): array
+    {
+        $ips = $dnsResolver !== null ? (array) $dnsResolver($host) : self::resolveAllIps($host);
+        if ($ips === []) {
+            return [];
+        }
+
+        $verified = [];
+        foreach ($ips as $ip) {
+            if (!is_string($ip) || !self::isLoopbackIp($ip)) {
+                return [];
+            }
+            $verified[] = trim($ip, '[]');
+        }
+
+        return array_values(array_unique($verified));
+    }
+
+    /**
+     * @return list<string>
+     */
+    private static function resolveAllIps(string $host): array
+    {
+        $ips = [];
+        if (function_exists('dns_get_record')) {
+            $aRecords = @dns_get_record($host, DNS_A);
+            if (is_array($aRecords)) {
+                foreach ($aRecords as $rec) {
+                    if (isset($rec['ip']) && is_string($rec['ip']) && $rec['ip'] !== '') {
+                        $ips[] = $rec['ip'];
+                    }
+                }
+            }
+            $aaaaRecords = @dns_get_record($host, DNS_AAAA);
+            if (is_array($aaaaRecords)) {
+                foreach ($aaaaRecords as $rec) {
+                    if (isset($rec['ipv6']) && is_string($rec['ipv6']) && $rec['ipv6'] !== '') {
+                        $ips[] = $rec['ipv6'];
+                    }
+                }
+            }
+        }
+
+        $osIps = @gethostbynamel($host);
+        if (is_array($osIps)) {
+            foreach ($osIps as $ip) {
+                if (is_string($ip) && $ip !== '') {
+                    $ips[] = $ip;
+                }
+            }
+        }
+
+        return array_values(array_unique($ips));
+    }
+
+    /**
+     * @param array{scheme: string, host: string, raw_host: string, port: ?int, path: string, query: ?string, is_ipv6: bool} $parsed
+     */
+    private function isCloudMetadataTarget(array $parsed, bool $resolveHostname): bool
+    {
+        $host = strtolower($parsed['host']);
+        if (in_array($host, self::CLOUD_METADATA_HOSTS, true) || str_ends_with($host, '.metadata.google.internal')) {
+            return true;
+        }
+
+        if (self::isCloudMetadataOrLinkLocalIp($host)) {
+            return true;
+        }
+
+        if (
+            $resolveHostname
+            && !$parsed['is_ipv6']
+            && filter_var($host, FILTER_VALIDATE_IP) === false
+            && $host !== 'localhost'
+        ) {
+            $resolved = $this->dnsResolver !== null ? (array) ($this->dnsResolver)($host) : self::resolveAllIps($host);
+            foreach ($resolved as $ip) {
+                if (is_string($ip) && self::isCloudMetadataOrLinkLocalIp($ip)) {
+                    return true;
+                }
+            }
+        }
+
+        return false;
+    }
+
+    public static function isCloudMetadataOrLinkLocalIp(string $ip): bool
+    {
+        $clean = strtolower(trim($ip, '[]'));
+        if ($clean === '') {
+            return false;
+        }
+
+        if (in_array($clean, self::CLOUD_METADATA_HOSTS, true)) {
+            return true;
+        }
+
+        if (filter_var($clean, FILTER_VALIDATE_IP, FILTER_FLAG_IPV4) !== false) {
+            return str_starts_with($clean, '169.254.') || $clean === '100.100.100.200';
+        }
+
+        if (filter_var($clean, FILTER_VALIDATE_IP, FILTER_FLAG_IPV6) !== false) {
+            $packed = @inet_pton($clean);
+            if ($packed === false || strlen($packed) !== 16) {
+                return false;
+            }
+
+            // AWS IPv6 IMDS fd00:ec2::254
+            $awsImds = @inet_pton('fd00:ec2::254');
+            if ($awsImds !== false && $packed === $awsImds) {
+                return true;
+            }
+
+            // IPv6 link-local fe80::/10
+            $firstByte = ord($packed[0]);
+            $secondByte = ord($packed[1]);
+            if ($firstByte === 0xFE && ($secondByte & 0xC0) === 0x80) {
+                return true;
+            }
+
+            // Unwrap IPv6 embedded-IPv4 prefixes:
+            // - IPv4-mapped ::ffff:0:0/96          (\x00 x10 + \xff\xff)
+            // - IPv4-translated ::ffff:0:0:0/96    (\x00 x8  + \xff\xff\x00\x00)
+            // - NAT64 well-known 64:ff9b::/96      (\x00\x64\xff\x9b + \x00 x8)
+            // - IPv4-compatible ::/96              (\x00 x12 + non-zero last 4 bytes excluding :: and ::1)
+            $prefix12 = substr($packed, 0, 12);
+            $tail4 = substr($packed, 12, 4);
+            $isEmbeddedV4 = $prefix12 === (str_repeat("\0", 10) . "\xff\xff")
+                || $prefix12 === (str_repeat("\0", 8) . "\xff\xff\x00\x00")
+                || $prefix12 === ("\x00\x64\xff\x9b" . str_repeat("\0", 8))
+                || ($prefix12 === str_repeat("\0", 12) && $tail4 !== "\x00\x00\x00\x00" && $tail4 !== "\x00\x00\x00\x01");
+
+            if ($isEmbeddedV4) {
+                $mappedV4 = sprintf(
+                    '%d.%d.%d.%d',
+                    ord($packed[12]),
+                    ord($packed[13]),
+                    ord($packed[14]),
+                    ord($packed[15])
+                );
+
+                return self::isCloudMetadataOrLinkLocalIp($mappedV4);
+            }
+        }
+
+        return false;
     }
 
     /**
@@ -419,36 +1239,108 @@ final class LiveHttpCollector
 
     private function resolveUrl(string $ref, string $baseUrl): ?string
     {
-        if ($ref === '' || str_starts_with($ref, '#') || preg_match('/^(?:mailto|tel|javascript|data):/i', $ref) === 1) {
+        if (
+            $ref === ''
+            || str_starts_with($ref, '#')
+            || preg_match('/[\\\\\x00-\x20\x7F]/', $ref) === 1
+        ) {
             return null;
         }
 
-        if (preg_match('/^https?:\/\//i', $ref) === 1) {
-            return $ref;
+        // Reject any explicit non-http(s) scheme (mailto:, javascript:, data:, file:, gopher:, etc.)
+        if (preg_match('/^([a-z][a-z0-9+.\-]*):/i', $ref, $schemeMatch) === 1) {
+            $refScheme = strtolower($schemeMatch[1]);
+            if (!in_array($refScheme, ['http', 'https'], true)) {
+                return null;
+            }
+
+            return self::parseAndValidateUrl($ref) !== null ? $ref : null;
         }
 
-        $base = parse_url($baseUrl);
-        if ($base === false || !isset($base['scheme'], $base['host'])) {
+        $base = self::parseAndValidateUrl($baseUrl);
+        if ($base === null) {
             return null;
         }
 
         $origin = $this->originOf($base);
+        if ($origin === '') {
+            return null;
+        }
 
         if (str_starts_with($ref, '//')) {
-            return $base['scheme'] . ':' . $ref;
+            $candidate = $base['scheme'] . ':' . $ref;
+
+            return self::parseAndValidateUrl($candidate) !== null ? $candidate : null;
         }
 
         if (str_starts_with($ref, '/')) {
-            return $origin . $ref;
+            $candidate = $origin . $ref;
+
+            return self::parseAndValidateUrl($candidate) !== null ? $candidate : null;
         }
 
-        $basePath = $base['path'] ?? '/';
-        $dir = str_ends_with($basePath, '/') ? $basePath : dirname($basePath) . '/';
-        if ($dir === '//') {
-            $dir = '/';
+        $basePath = $base['path'];
+        if (str_starts_with($ref, '?')) {
+            $candidate = $origin . $basePath . $ref;
+
+            return self::parseAndValidateUrl($candidate) !== null ? $candidate : null;
         }
 
-        return $origin . $dir . $ref;
+        // Pure URL slash-based parent directory calculation (avoids Windows dirname() backslash bug)
+        if (str_ends_with($basePath, '/')) {
+            $dir = $basePath;
+        } else {
+            $slashPos = strrpos($basePath, '/');
+            $dir = $slashPos === false ? '/' : substr($basePath, 0, $slashPos + 1);
+        }
+
+        $combined = $this->normalizeRelativePath($dir . $ref);
+        $candidate = $origin . $combined;
+
+        return self::parseAndValidateUrl($candidate) !== null ? $candidate : null;
+    }
+
+    private function normalizeRelativePath(string $pathWithQuery): string
+    {
+        $suffix = '';
+        $qPos = strpos($pathWithQuery, '?');
+        $hPos = strpos($pathWithQuery, '#');
+        $cut = false;
+        if ($qPos !== false && $hPos !== false) {
+            $cut = min($qPos, $hPos);
+        } elseif ($qPos !== false) {
+            $cut = $qPos;
+        } elseif ($hPos !== false) {
+            $cut = $hPos;
+        }
+
+        if ($cut !== false) {
+            $suffix = substr($pathWithQuery, $cut);
+            $path = substr($pathWithQuery, 0, $cut);
+        } else {
+            $path = $pathWithQuery;
+        }
+
+        $trailingSlash = str_ends_with($path, '/');
+        $segments = explode('/', $path);
+        $stack = [];
+        foreach ($segments as $seg) {
+            if ($seg === '' || $seg === '.') {
+                continue;
+            }
+            if ($seg === '..') {
+                array_pop($stack);
+            } else {
+                $stack[] = $seg;
+            }
+        }
+
+        $result = '/' . implode('/', $stack);
+        if ($trailingSlash && $result !== '/') {
+            $result .= '/';
+        }
+
+        return $result . $suffix;
     }
 
     /**
@@ -456,11 +1348,31 @@ final class LiveHttpCollector
      */
     private function originOf(array $parsed): string
     {
-        $scheme = strtolower((string) ($parsed['scheme'] ?? 'http'));
-        $host = strtolower((string) ($parsed['host'] ?? ''));
-        $port = isset($parsed['port']) ? ':' . $parsed['port'] : '';
+        if (isset($parsed['user']) || isset($parsed['pass'])) {
+            return '';
+        }
 
-        return $scheme . '://' . $host . $port;
+        $scheme = strtolower((string) ($parsed['scheme'] ?? ''));
+        if (!in_array($scheme, ['http', 'https'], true)) {
+            return '';
+        }
+
+        $host = strtolower((string) ($parsed['raw_host'] ?? ($parsed['host'] ?? '')));
+        if ($host === '' || preg_match('/[\\\\\x00-\x20\x7F@]/', $host) === 1) {
+            return '';
+        }
+
+        $port = isset($parsed['port']) ? (int) $parsed['port'] : null;
+        if (
+            $port !== null
+            && (($scheme === 'http' && $port === 80) || ($scheme === 'https' && $port === 443))
+        ) {
+            $port = null;
+        }
+
+        $portSuffix = $port !== null ? (':' . $port) : '';
+
+        return $scheme . '://' . $host . $portSuffix;
     }
 
     private function normalizeUrl(string $url): string

@@ -9,11 +9,13 @@ use SentinelAudit\Core\Category;
 use SentinelAudit\Core\ScanContext;
 use SentinelAudit\Core\ScanTarget;
 use SentinelAudit\Core\Severity;
+use SplObjectStorage;
 
 /**
  * Detects insecure frontend network transport, unencoded URL parameter interpolation,
  * credential transmission in URLs, state-changing GET fetch calls, and unverified external scripts:
  *  - Cleartext http:// API base URLs or ws:// WebSockets (CWE-319)
+ *  - Laravel Echo / Pusher enabledTransports allowing plaintext 'ws' without forceTLS: true (CWE-319)
  *  - Third-party <script src="http://..."> or external script missing integrity SRI hash (CWE-829)
  *  - Credentials (password/token/secret) interpolated into fetch()/WebSocket query strings (CWE-598)
  *  - Unencoded ${var} interpolated into URL query strings without encodeURIComponent() (CWE-74)
@@ -21,6 +23,32 @@ use SentinelAudit\Core\Severity;
  */
 final class JsInsecureTransportRule extends AbstractRule
 {
+    /** @var list<string> Dynamic SaaS/PCI/analytics/captcha hosts where vendor forbids SRI */
+    private const SRI_ALLOWLIST_HOSTS = [
+        'js.stripe.com',
+        'cdn.usefathom.com',
+        'googletagmanager.com',
+        'www.googletagmanager.com',
+        'google-analytics.com',
+        'www.google-analytics.com',
+        'challenges.cloudflare.com',
+        'js.hcaptcha.com',
+        'plausible.io',
+        'js.braintreegateway.com',
+        'checkout.razorpay.com',
+        'cdn.paddle.com',
+    ];
+
+    /** @var list<string> Dynamic SaaS/PCI/captcha host+path prefixes where vendor forbids SRI */
+    private const SRI_ALLOWLIST_HOST_PATHS = [
+        'paypal.com/sdk/js',
+        'www.paypal.com/sdk/js',
+        'www.google.com/recaptcha',
+        'google.com/recaptcha',
+    ];
+
+    /** @var SplObjectStorage<ScanContext, array<string, true>>|null */
+    private ?SplObjectStorage $seenSriByContext = null;
     public function id(): string
     {
         return 'JS_INSECURE_TRANSPORT';
@@ -67,10 +95,22 @@ final class JsInsecureTransportRule extends AbstractRule
 
     public function analyze(ScanTarget $target, ScanContext $context): array
     {
+        if (
+            in_array($target->language, ['javascript', 'typescript'], true)
+            && $this->isKnownVendorLibrary($target->relativePath)
+        ) {
+            return [];
+        }
+
         $findings = [];
 
         // 1. HTML / Blade / Live / dist HTML: external <script src="http://..."> or external script missing SRI integrity=""
         if (in_array($target->language, ['html', 'blade'], true) || $target->isLive()) {
+            if ($this->seenSriByContext === null) {
+                $this->seenSriByContext = new SplObjectStorage();
+            }
+            $seenSri = isset($this->seenSriByContext[$context]) ? $this->seenSriByContext[$context] : [];
+
             if (preg_match_all('/<script\b([^>]*\bsrc\s*=\s*(?:"(https?:\/\/[^"]+)"|\'(https?:\/\/[^\']+)\')[^>]*)>/i', $target->content, $matches, PREG_SET_ORDER | PREG_OFFSET_CAPTURE)) {
                 foreach ($matches as $m) {
                     $attrs = $m[1][0];
@@ -81,6 +121,18 @@ final class JsInsecureTransportRule extends AbstractRule
                     }
                     $isHttp = str_starts_with(strtolower($url), 'http://');
                     $hasIntegrity = preg_match('/\bintegrity\s*=\s*["\']sha(?:256|384|512)-/i', $attrs) === 1;
+
+                    if (!$isHttp && !$hasIntegrity) {
+                        if ($this->isSriAllowlistedUrl($url, $host)) {
+                            continue;
+                        }
+                        $urlKey = strtolower(trim($url));
+                        if (isset($seenSri[$urlKey])) {
+                            continue;
+                        }
+                        $seenSri[$urlKey] = true;
+                        $this->seenSriByContext[$context] = $seenSri;
+                    }
 
                     if ($isHttp || !$hasIntegrity) {
                         $line = $target->lineFromOffset((int) $m[0][1]);
@@ -101,30 +153,77 @@ final class JsInsecureTransportRule extends AbstractRule
             }
         }
 
-        if (!in_array($target->language, ['vue', 'javascript', 'typescript'], true)) {
+        $blocks = $this->extractScriptBlocks($target, $context);
+        if ($blocks === []) {
             return $findings;
         }
 
-        $code = $target->content;
-        $lineOffset = 0;
+        foreach ($blocks as [$code, $lineOffset]) {
+            $findings = array_merge($findings, $this->analyzeScriptBlock($code, $lineOffset, $target));
+        }
+
+        return $findings;
+    }
+
+    /**
+     * @return list<array{0: string, 1: int}>
+     */
+    private function extractScriptBlocks(ScanTarget $target, ScanContext $context): array
+    {
         if ($target->language === 'vue') {
             $doc = $context->vueParser->parse($target->content);
-            if ($doc->script === null) {
-                return $findings;
-            }
-            $code = $doc->script;
-            $lineOffset = $doc->scriptStartLine - 1;
+
+            return $doc->script !== null ? [[$doc->script, $doc->scriptStartLine - 1]] : [];
         }
+
+        if (in_array($target->language, ['javascript', 'typescript'], true)) {
+            return [[$target->content, 0]];
+        }
+
+        if (!in_array($target->language, ['html', 'blade', 'php'], true) && !$target->isLive()) {
+            return [];
+        }
+
+        $blocks = [];
+        if (preg_match_all('/<script\b([^>]*)>(.*?)<\/script>/is', $target->content, $matches, PREG_SET_ORDER | PREG_OFFSET_CAPTURE)) {
+            foreach ($matches as $match) {
+                $attrs = $match[1][0];
+                $body = $match[2][0];
+                if (trim($body) === '') {
+                    continue;
+                }
+                // Skip non-JS data/template script blocks (e.g. application/ld+json, application/json)
+                if (
+                    preg_match('/\btype\s*=\s*[\'"]([^\'"]+)[\'"]/i', $attrs, $tm) === 1
+                    && !in_array(strtolower(trim($tm[1])), ['text/javascript', 'application/javascript', 'module', 'text/ecmascript', 'application/ecmascript'], true)
+                ) {
+                    continue;
+                }
+                $lineOffset = substr_count(substr($target->content, 0, (int) $match[2][1]), "\n");
+                $blocks[] = [$body, $lineOffset];
+            }
+        }
+
+        return $blocks;
+    }
+
+    /**
+     * @return list<\SentinelAudit\Core\Finding>
+     */
+    private function analyzeScriptBlock(string $code, int $lineOffset, ScanTarget $target): array
+    {
+        $findings = [];
 
         // 2. Cleartext http:// API endpoints (outside localhost)
         if (preg_match_all('/[\'"`](http:\/\/(?!localhost\b|127\.0\.0\.1\b|\[::1\])[^\s\'"`]+)[\'"`]/i', $code, $matches, PREG_SET_ORDER | PREG_OFFSET_CAPTURE)) {
             foreach ($matches as $m) {
                 $url = $m[1][0];
-                // Skip XML namespace URIs (w3.org/2000/svg etc.)
-                if (str_contains(strtolower($url), 'w3.org/')) {
+                $offset = (int) $m[0][1];
+                $before = substr($code, max(0, $offset - 250), min($offset, 250));
+                if ($this->isXmlNamespaceUri($url, $before)) {
                     continue;
                 }
-                $line = substr_count(substr($code, 0, (int) $m[0][1]), "\n") + 1 + $lineOffset;
+                $line = substr_count(substr($code, 0, $offset), "\n") + 1 + $lineOffset;
                 $findings[] = $this->finding(
                     $target,
                     sprintf('Cleartext HTTP endpoint "%s" transmits API traffic without TLS encryption (CWE-319).', $url),
@@ -137,7 +236,7 @@ final class JsInsecureTransportRule extends AbstractRule
         }
 
         // 3. Cleartext ws:// WebSocket connections (CWE-319)
-        if (preg_match_all('/new\s+WebSocket\s*\(\s*[\'"`](ws:\/\/(?!localhost\b|127\.0\.0\.1\b)[^\'"`]+)[\'"`]/i', $code, $matches, PREG_SET_ORDER | PREG_OFFSET_CAPTURE)) {
+        if (preg_match_all('/new\s+WebSocket\s*\(\s*[\'"`](ws:\/\/(?:(?!localhost\b|127\.0\.0\.1\b|\[::1\])[^\'"`]+|(?=\s*[\'"`]\s*\+)))[\'"`]/i', $code, $matches, PREG_SET_ORDER | PREG_OFFSET_CAPTURE)) {
             foreach ($matches as $m) {
                 $line = substr_count(substr($code, 0, (int) $m[0][1]), "\n") + 1 + $lineOffset;
                 $hasToken = preg_match('/token|auth|secret|key/i', $m[1][0]) === 1;
@@ -152,6 +251,36 @@ final class JsInsecureTransportRule extends AbstractRule
                     $target->lineAt($line) ?? $m[0][0],
                     Severity::medium(),
                 );
+            }
+        }
+
+        // 3b. Laravel Echo / Reverb / Pusher enabledTransports allowing plaintext 'ws' without forceTLS: true (CWE-319)
+        if (stripos($code, 'enabledTransports') !== false) {
+            $strippedCode = $this->stripJsCommentsPreservingOffsets($code);
+            if (
+                preg_match('/\b(?:new\s+Echo|laravel-echo|broadcaster|wsHost|wsPort|forceTLS|Pusher)\b/i', $strippedCode) === 1
+                && preg_match_all('/\benabledTransports\s*:\s*\[([^\]]*)\]/i', $strippedCode, $matches, PREG_SET_ORDER | PREG_OFFSET_CAPTURE)
+            ) {
+                foreach ($matches as $m) {
+                    $transports = $m[1][0];
+                    if (preg_match('/[\'"]ws[\'"]/i', $transports) !== 1) {
+                        continue;
+                    }
+                    $offset = (int) $m[0][1];
+                    $configBlock = $this->extractEnclosingBraceBlock($strippedCode, $offset);
+                    if (preg_match('/\bforceTLS\s*:\s*true\s*(?:,|\}|\/\/|\/\*|\r|\n|$)/i', $configBlock) === 1) {
+                        continue;
+                    }
+                    $line = substr_count(substr($strippedCode, 0, $offset), "\n") + 1 + $lineOffset;
+                    $findings[] = $this->finding(
+                        $target,
+                        'Laravel Echo / WebSocket configuration allows plaintext "ws" transport in enabledTransports without unconditionally enforcing forceTLS: true, enabling cleartext WebSocket downgrade (CWE-319).',
+                        'Enforce TLS unconditionally with forceTLS: true and restrict enabledTransports to ["wss"] in production.',
+                        $line,
+                        $target->lineAt($line) ?? $m[0][0],
+                        Severity::medium(),
+                    );
+                }
             }
         }
 
@@ -230,5 +359,122 @@ final class JsInsecureTransportRule extends AbstractRule
         }
 
         return $findings;
+    }
+
+    private function isSriAllowlistedUrl(string $url, string $host): bool
+    {
+        if (in_array($host, self::SRI_ALLOWLIST_HOSTS, true)) {
+            return true;
+        }
+
+        $path = strtolower((string) parse_url($url, PHP_URL_PATH));
+        $hostAndPath = $host . $path;
+        foreach (self::SRI_ALLOWLIST_HOST_PATHS as $prefix) {
+            if ($hostAndPath === $prefix || str_starts_with($hostAndPath, $prefix . '/') || str_starts_with($hostAndPath, $prefix)) {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    private function isXmlNamespaceUri(string $url, string $beforeContext): bool
+    {
+        $lowerUrl = strtolower($url);
+        if (
+            str_contains($lowerUrl, 'w3.org/')
+            || str_contains($lowerUrl, 'gionkunz.github.com/chartist-js/')
+            || str_contains($lowerUrl, 'gionkunz.github.io/chartist-js/')
+            || str_contains($lowerUrl, 'schemas.xmlsoap.org/')
+            || str_contains($lowerUrl, 'schemas.openxmlformats.org/')
+            || str_contains($lowerUrl, 'purl.org/dc/')
+            || str_contains($lowerUrl, 'ns.adobe.com/')
+        ) {
+            return true;
+        }
+
+        if (
+            preg_match('/\bxmlns(?::[\w-]+)?\s*[:=]\s*$/i', $beforeContext) === 1
+            || preg_match('/\bnamespaces\s*[:=]\s*\{[^}]*$/i', $beforeContext) === 1
+            || preg_match('/\b(?:createElementNS|setAttributeNS|getElementsByTagNameNS)\s*\(\s*$/i', $beforeContext) === 1
+        ) {
+            return true;
+        }
+
+        return false;
+    }
+
+    private function isKnownVendorLibrary(string $relativePath): bool
+    {
+        $path = strtolower(str_replace('\\', '/', $relativePath));
+        $base = basename($path);
+
+        if (preg_match('#(?:^|/)(?:assets/js/(?:plugins|core)|public/vendor)/#i', $path) === 1) {
+            return true;
+        }
+
+        return preg_match('/^(?:chartist|sweetalert2?|jquery|bootstrap|popper|datatables|moment|material-dashboard)(?:[._-].*)?\.min\.js$/i', $base) === 1;
+    }
+
+    private function extractEnclosingBraceBlock(string $code, int $offset): string
+    {
+        $start = max(0, $offset - 600);
+        $depth = 0;
+        for ($i = $offset; $i >= $start; $i--) {
+            $ch = $code[$i];
+            if ($ch === '}') {
+                $depth++;
+            } elseif ($ch === '{') {
+                if ($depth === 0) {
+                    $start = $i;
+                    break;
+                }
+                $depth--;
+            }
+        }
+
+        $len = strlen($code);
+        $endLimit = min($len, $offset + 600);
+        $end = $endLimit;
+        $depth = 0;
+        for ($i = $offset; $i < $endLimit; $i++) {
+            $ch = $code[$i];
+            if ($ch === '{') {
+                $depth++;
+            } elseif ($ch === '}') {
+                if ($depth === 0) {
+                    $end = $i + 1;
+                    break;
+                }
+                $depth--;
+            }
+        }
+
+        return substr($code, $start, $end - $start);
+    }
+
+    private function stripJsCommentsPreservingOffsets(string $code): string
+    {
+        $result = preg_replace_callback(
+            '/(\'(?:[^\'\\\\]|\\\\.)*\'|"(?:[^"\\\\]|\\\\.)*"|`(?:[^`\\\\]|\\\\.)*`)|(\/\/[^\r\n]*|\/\*.*?\*\/)/s',
+            static function (array $m): string {
+                if (isset($m[2]) && $m[2] !== '') {
+                    return (string) preg_replace('/[^\r\n]/', ' ', $m[2]);
+                }
+
+                return $m[0];
+            },
+            $code
+        );
+
+        if ($result !== null) {
+            return $result;
+        }
+
+        return (string) preg_replace_callback(
+            '/^[ \t]*\/\/[^\r\n]*|\/\*.*?\*\//ms',
+            static fn (array $m): string => (string) preg_replace('/[^\r\n]/', ' ', $m[0]),
+            $code
+        );
     }
 }

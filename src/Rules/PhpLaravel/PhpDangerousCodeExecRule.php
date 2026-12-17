@@ -8,23 +8,33 @@ use PhpParser\Node;
 use PhpParser\Node\Expr;
 use PhpParser\Node\Expr\Array_;
 use PhpParser\Node\Expr\ArrowFunction;
+use PhpParser\Node\Expr\Assign;
+use PhpParser\Node\Expr\BooleanNot;
+use PhpParser\Node\Expr\ClassConstFetch;
 use PhpParser\Node\Expr\Closure;
 use PhpParser\Node\Expr\Eval_;
+use PhpParser\Node\Expr\Exit_;
 use PhpParser\Node\Expr\FuncCall;
 use PhpParser\Node\Expr\MethodCall;
 use PhpParser\Node\Expr\New_;
 use PhpParser\Node\Expr\ShellExec;
 use PhpParser\Node\Expr\StaticCall;
+use PhpParser\Node\Expr\Ternary;
 use PhpParser\Node\Expr\Variable;
 use PhpParser\Node\Identifier;
 use PhpParser\Node\Name;
 use PhpParser\Node\Scalar\String_;
+use PhpParser\Node\Stmt\If_;
+use PhpParser\Node\Stmt\Return_;
+use PhpParser\Node\Stmt\Switch_;
+use PhpParser\Node\Stmt\Throw_;
 use PhpParser\NodeFinder;
 use SentinelAudit\Core\AbstractRule;
 use SentinelAudit\Core\Category;
 use SentinelAudit\Core\ScanContext;
 use SentinelAudit\Core\ScanTarget;
 use SentinelAudit\Core\Severity;
+use SentinelAudit\Parsers\TaintState;
 
 /**
  * AST + taint detector for PHP code execution, command injection, and dynamic dispatch:
@@ -111,8 +121,6 @@ final class PhpDangerousCodeExecRule extends AbstractRule
 
         foreach ($context->taintAnalyzer->analyzeScopes($ast) as $scope) {
             $stmts = $scope['stmts'];
-            $tainted = $scope['taintedVars'];
-            $scopeText = $this->scopeSlice($target, $scope['node']);
 
             // 1. eval()
             foreach ($finder->findInstanceOf($stmts, Eval_::class) as $evalNode) {
@@ -154,10 +162,10 @@ final class PhpDangerousCodeExecRule extends AbstractRule
                 if (!$newNode->class instanceof Expr) {
                     continue;
                 }
-                if ($this->isAllowlistedExpression($newNode->class, $scopeText, $scope['varExprs'])) {
+                if ($this->isAllowlistedExpression($newNode->class, $stmts, $scope['varExprs'], $scope, $context)) {
                     continue;
                 }
-                $src = $context->taintAnalyzer->taintSource($newNode->class, $tainted);
+                $src = $context->taintAnalyzer->taintSourceForScope($newNode->class, $scope, TaintState::CODE);
                 $isParam = $newNode->class instanceof Variable && is_string($newNode->class->name) && in_array($newNode->class->name, $scope['params'], true);
                 if ($src !== null || $isParam) {
                     $line = $newNode->getStartLine();
@@ -177,10 +185,10 @@ final class PhpDangerousCodeExecRule extends AbstractRule
                 if (!$methodCall->name instanceof Expr) {
                     continue;
                 }
-                if ($this->isAllowlistedExpression($methodCall->name, $scopeText, $scope['varExprs'])) {
+                if ($this->isAllowlistedExpression($methodCall->name, $stmts, $scope['varExprs'], $scope, $context)) {
                     continue;
                 }
-                $src = $context->taintAnalyzer->taintSource($methodCall->name, $tainted);
+                $src = $context->taintAnalyzer->taintSourceForScope($methodCall->name, $scope, TaintState::CODE);
                 $isParam = $methodCall->name instanceof Variable && is_string($methodCall->name->name) && in_array($methodCall->name->name, $scope['params'], true);
                 if ($src !== null || $isParam) {
                     $line = $methodCall->getStartLine();
@@ -197,20 +205,26 @@ final class PhpDangerousCodeExecRule extends AbstractRule
 
             // 5. Function calls: shell functions, escapeshellcmd, variable functions, and callback functions (array_map, call_user_func, etc.)
             foreach ($finder->findInstanceOf($stmts, FuncCall::class) as $call) {
-                if ($call->name instanceof Variable && is_string($call->name->name) && isset($tainted[$call->name->name])) {
-                    $line = $call->getStartLine();
-                    $findings[] = $this->finding(
-                        $target,
-                        sprintf('Variable function call "$%s()" uses untrusted input (%s), enabling arbitrary PHP function execution.', $call->name->name, $tainted[$call->name->name]),
-                        'Map user selections to an explicit allowlist of safe callables rather than invoking user-supplied function names.',
-                        $line,
-                        $target->lineAt($line),
-                        Severity::critical(),
-                    );
+                if ($call->name instanceof Variable && is_string($call->name->name)) {
+                    $varFnSrc = $context->taintAnalyzer->taintSourceForScope($call->name, $scope, TaintState::CODE);
+                    if ($varFnSrc !== null && !$this->isAllowlistedExpression($call->name, $stmts, $scope['varExprs'], $scope, $context)) {
+                        $line = $call->getStartLine();
+                        $findings[] = $this->finding(
+                            $target,
+                            sprintf('Variable function call "$%s()" uses untrusted input (%s), enabling arbitrary PHP function execution.', $call->name->name, $varFnSrc),
+                            'Map user selections to an explicit allowlist of safe callables rather than invoking user-supplied function names.',
+                            $line,
+                            $target->lineAt($line),
+                            Severity::critical(),
+                        );
+                    }
                     continue;
                 }
 
                 if (!$call->name instanceof Name) {
+                    continue;
+                }
+                if (method_exists($call, 'isFirstClassCallable') && $call->isFirstClassCallable()) {
                     continue;
                 }
 
@@ -222,8 +236,8 @@ final class PhpDangerousCodeExecRule extends AbstractRule
                     $cbIndex = self::CALLBACK_FUNCTIONS[$fn];
                     if (isset($args[$cbIndex])) {
                         $cbExpr = $args[$cbIndex]->value;
-                        if (!$this->isSafeStaticCallable($cbExpr) && !$this->isAllowlistedExpression($cbExpr, $scopeText, $scope['varExprs'])) {
-                            $src = $context->taintAnalyzer->taintSource($cbExpr, $tainted);
+                        if (!$this->isSafeStaticCallable($cbExpr) && !$this->isAllowlistedExpression($cbExpr, $stmts, $scope['varExprs'], $scope, $context)) {
+                            $src = $context->taintAnalyzer->taintSourceForScope($cbExpr, $scope, TaintState::CODE);
                             $isParam = $cbExpr instanceof Variable && is_string($cbExpr->name) && in_array($cbExpr->name, $scope['params'], true);
                             if ($src !== null || ($isParam && in_array($fn, ['call_user_func', 'call_user_func_array'], true))) {
                                 $line = $call->getStartLine();
@@ -262,6 +276,12 @@ final class PhpDangerousCodeExecRule extends AbstractRule
                     continue;
                 }
 
+                // PHP 7.4+ proc_open(array $command, ...) invokes execve directly with ZERO shell interpolation!
+                // Skip when the command argument is an untainted array expression or array-typed parameter/variable.
+                if ($fn === 'proc_open' && $this->isSafeArrayProcCommand($args[0]->value, $scope, $context)) {
+                    continue;
+                }
+
                 $line = $call->getStartLine();
                 $findings[] = $this->finding(
                     $target,
@@ -276,8 +296,8 @@ final class PhpDangerousCodeExecRule extends AbstractRule
             // 6. Process::fromShellCommandline($dynamic) / Process::run($dynamicString) / StaticCall dynamic method
             foreach ($finder->findInstanceOf($stmts, StaticCall::class) as $call) {
                 if ($call->name instanceof Expr) {
-                    $src = $context->taintAnalyzer->taintSource($call->name, $tainted);
-                    if ($src !== null && !$this->isAllowlistedExpression($call->name, $scopeText, $scope['varExprs'])) {
+                    $src = $context->taintAnalyzer->taintSourceForScope($call->name, $scope, TaintState::CODE);
+                    if ($src !== null && !$this->isAllowlistedExpression($call->name, $stmts, $scope['varExprs'], $scope, $context)) {
                         $line = $call->getStartLine();
                         $findings[] = $this->finding(
                             $target,
@@ -292,6 +312,9 @@ final class PhpDangerousCodeExecRule extends AbstractRule
                 }
 
                 if (!$call->class instanceof Name || !$call->name instanceof Identifier) {
+                    continue;
+                }
+                if (method_exists($call, 'isFirstClassCallable') && $call->isFirstClassCallable()) {
                     continue;
                 }
                 if (strtolower($call->class->getLast()) !== 'process') {
@@ -309,7 +332,7 @@ final class PhpDangerousCodeExecRule extends AbstractRule
                 $firstArg = $args[0]->value;
                 // Array form Process::run(['convert', $in, $out]) and static literal strings are safe; dynamic shell strings are NOT!
                 if (!$firstArg instanceof Array_ && !$firstArg instanceof String_) {
-                    $src = $context->taintAnalyzer->taintSource($firstArg, $tainted);
+                    $src = $context->taintAnalyzer->taintSourceForScope($firstArg, $scope, TaintState::SHELL);
                     $isShellCmdLine = $method === 'fromshellcommandline';
                     if ($src !== null || $isShellCmdLine || $firstArg instanceof Node\Scalar\InterpolatedString || $firstArg instanceof Node\Expr\BinaryOp\Concat) {
                         $line = $call->getStartLine();
@@ -349,12 +372,15 @@ final class PhpDangerousCodeExecRule extends AbstractRule
     }
 
     /**
-     * Checks whether a dynamic variable was explicitly allowlisted via in_array(..., [...], true),
-     * match (...), or lookup from a fixed map/constant array.
+     * Checks whether a dynamic variable was explicitly allowlisted via `!in_array($var, $allowed, true)`,
+     * `in_array($var, $allowed, true)` (excluding denylist guards like `if (in_array($cls, $blocked)) abort(403)`),
+     * `match (...)`, `switch (...)` (with a rejecting or reassigning `default:` branch), or lookup from a fixed map/constant array.
      *
+     * @param list<Node> $stmts
      * @param array<string, Expr> $varExprs
+     * @param array<string, mixed> $scope
      */
-    private function isAllowlistedExpression(Expr $expr, string $scopeText, array $varExprs): bool
+    private function isAllowlistedExpression(Expr $expr, array $stmts, array $varExprs, array $scope, ScanContext $context): bool
     {
         if (!$expr instanceof Variable || !is_string($expr->name)) {
             return false;
@@ -373,14 +399,284 @@ final class PhpDangerousCodeExecRule extends AbstractRule
                     return true;
                 }
             }
-            if ($assigned instanceof Expr\ArrayDimFetch && $assigned->var instanceof Expr\ClassConstFetch) {
+            if ($assigned instanceof Expr\ArrayDimFetch && $assigned->var instanceof ClassConstFetch) {
                 return true;
             }
         }
 
-        // Checked via in_array($varName, ..., true) in the same scope
-        if (preg_match('/in_array\s*\(\s*\$' . preg_quote($varName, '/') . '\b/i', $scopeText) === 1) {
+        $finder = new NodeFinder();
+
+        // Check `if (!in_array($var, $allowed, ...))` or non-denylist `if (in_array($var, $allowed, ...))`
+        foreach ($finder->findInstanceOf($stmts, If_::class) as $ifNode) {
+            $cond = $ifNode->cond;
+            if ($cond instanceof BooleanNot && $this->isAllowlistInArrayCall($cond->expr, $varName)) {
+                return true;
+            }
+            if ($this->isAllowlistInArrayCall($cond, $varName) && !$this->isDenylistRejectionBlock($ifNode->stmts)) {
+                return true;
+            }
+        }
+
+        foreach ($finder->findInstanceOf($stmts, Ternary::class) as $tern) {
+            if ($this->isAllowlistInArrayCall($tern->cond, $varName)) {
+                return true;
+            }
+        }
+
+        foreach ($finder->findInstanceOf($stmts, Switch_::class) as $sw) {
+            if ($this->switchAllowlistsVar($sw, $varName, $scope, $context)) {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    /**
+     * Verifies that `switch ($var)` actually enforces an allowlist on `$varName`:
+     * it MUST have a `default:` branch that either rejects execution (return/throw/exit/die/abort)
+     * or reassigns `$varName` to an untainted/hardcoded value.
+     *
+     * @param array<string, mixed> $scope
+     */
+    private function switchAllowlistsVar(Switch_ $switchNode, string $varName, array $scope, ScanContext $context): bool
+    {
+        if (!$this->exprReferencesVar($switchNode->cond, $varName)) {
+            return false;
+        }
+
+        $defaultIdx = null;
+        foreach ($switchNode->cases as $idx => $case) {
+            if ($case->cond === null) {
+                $defaultIdx = $idx;
+                break;
+            }
+        }
+        if ($defaultIdx === null) {
+            return false;
+        }
+
+        // Collect effective default statements (handling empty fallthrough `default: case 'safe': $cls = Safe::class;`)
+        $effectiveStmts = [];
+        $caseCount = count($switchNode->cases);
+        for ($i = $defaultIdx; $i < $caseCount; $i++) {
+            $caseStmts = $switchNode->cases[$i]->stmts;
+            if ($caseStmts !== []) {
+                $effectiveStmts = $caseStmts;
+                break;
+            }
+        }
+
+        if ($effectiveStmts === []) {
+            return false;
+        }
+
+        if ($this->isSwitchDefaultRejectionBlock($effectiveStmts)) {
             return true;
+        }
+
+        $finder = new NodeFinder();
+        foreach ($finder->findInstanceOf($effectiveStmts, Assign::class) as $assign) {
+            if ($assign->var instanceof Variable && $assign->var->name === $varName) {
+                if (
+                    $assign->expr instanceof String_
+                    || $assign->expr instanceof ClassConstFetch
+                    || $context->taintAnalyzer->taintSourceForScope($assign->expr, $scope, TaintState::CODE) === null
+                ) {
+                    return true;
+                }
+            }
+        }
+
+        return false;
+    }
+
+    private function exprReferencesVar(Expr $expr, string $varName): bool
+    {
+        if ($expr instanceof Variable && $expr->name === $varName) {
+            return true;
+        }
+        if ($expr instanceof FuncCall && $expr->name instanceof Name) {
+            if (method_exists($expr, 'isFirstClassCallable') && $expr->isFirstClassCallable()) {
+                return false;
+            }
+            $fn = strtolower($expr->name->toString());
+            if (in_array($fn, ['strtolower', 'strtoupper', 'trim', 'ltrim', 'rtrim'], true)) {
+                $args = $expr->getArgs();
+                if (isset($args[0])) {
+                    return $this->exprReferencesVar($args[0]->value, $varName);
+                }
+            }
+        }
+
+        return false;
+    }
+
+    /**
+     * @param list<Node\Stmt> $stmts
+     */
+    private function isSwitchDefaultRejectionBlock(array $stmts): bool
+    {
+        if ($stmts === []) {
+            return false;
+        }
+        $finder = new NodeFinder();
+        foreach ($stmts as $stmt) {
+            if ($stmt instanceof Throw_) {
+                return true;
+            }
+            if ($stmt instanceof Node\Stmt\Expression) {
+                if ($stmt->expr instanceof Exit_ || $stmt->expr instanceof Node\Expr\Throw_) {
+                    return true;
+                }
+                if ($stmt->expr instanceof FuncCall && $stmt->expr->name instanceof Name
+                    && in_array(strtolower($stmt->expr->name->toString()), ['abort', 'abort_if', 'abort_unless'], true)) {
+                    return true;
+                }
+            }
+            if ($stmt instanceof Return_) {
+                // Early rejection return without performing dynamic instantiation/dispatch inside the default branch
+                $hasDynamicExec = $finder->findFirst([$stmt], static function (Node $n): bool {
+                    if ($n instanceof New_ && $n->class instanceof Expr) {
+                        return true;
+                    }
+                    if ($n instanceof MethodCall && $n->name instanceof Expr) {
+                        return true;
+                    }
+                    if ($n instanceof StaticCall && $n->name instanceof Expr) {
+                        return true;
+                    }
+                    if ($n instanceof FuncCall && $n->name instanceof Variable) {
+                        return true;
+                    }
+
+                    return false;
+                }) !== null;
+                if (!$hasDynamicExec) {
+                    return true;
+                }
+            }
+        }
+
+        return false;
+    }
+
+    private function isAllowlistInArrayCall(Expr $expr, string $varName): bool
+    {
+        if (!$expr instanceof FuncCall || !$expr->name instanceof Name) {
+            return false;
+        }
+        if (method_exists($expr, 'isFirstClassCallable') && $expr->isFirstClassCallable()) {
+            return false;
+        }
+        if (!in_array(strtolower($expr->name->toString()), ['in_array', 'array_key_exists'], true)) {
+            return false;
+        }
+        $args = $expr->getArgs();
+        if (count($args) < 2) {
+            return false;
+        }
+        if (!$args[0]->value instanceof Variable || $args[0]->value->name !== $varName) {
+            return false;
+        }
+        if (
+            $args[1]->value instanceof Variable
+            && is_string($args[1]->value->name)
+            && preg_match('/block|deny|denied|forbid|black|ban|disallow|exclude|reject|unsafe|danger/i', $args[1]->value->name) === 1
+        ) {
+            return false;
+        }
+
+        return true;
+    }
+
+    /**
+     * @param list<Node\Stmt> $stmts
+     */
+    private function isDenylistRejectionBlock(array $stmts): bool
+    {
+        if ($stmts === []) {
+            return false;
+        }
+        $finder = new NodeFinder();
+        foreach ($stmts as $stmt) {
+            if ($stmt instanceof Throw_) {
+                return true;
+            }
+            if ($stmt instanceof Node\Stmt\Expression) {
+                if ($stmt->expr instanceof Exit_ || $stmt->expr instanceof Node\Expr\Throw_) {
+                    return true;
+                }
+                if ($stmt->expr instanceof FuncCall && $stmt->expr->name instanceof Name
+                    && in_array(strtolower($stmt->expr->name->toString()), ['abort', 'abort_if', 'abort_unless'], true)) {
+                    return true;
+                }
+            }
+            if ($stmt instanceof Return_) {
+                // Early rejection return without performing dynamic instantiation/call inside the branch
+                $hasExec = $finder->findFirst([$stmt], static fn (Node $n): bool => $n instanceof New_ || $n instanceof MethodCall || $n instanceof FuncCall) !== null;
+                if (!$hasExec) {
+                    return true;
+                }
+            }
+        }
+
+        return false;
+    }
+
+    /**
+     * Returns true when proc_open()'s first argument is an untainted array command (PHP 7.4+ bypasses /bin/sh).
+     *
+     * @param array<string, mixed> $scope
+     */
+    private function isSafeArrayProcCommand(Expr $cmdExpr, array $scope, ScanContext $context): bool
+    {
+        if ($context->taintAnalyzer->taintSourceForScope($cmdExpr, $scope, TaintState::SHELL) !== null) {
+            return false;
+        }
+
+        /** @var array<string, Expr> $varExprs */
+        $varExprs = $scope['varExprs'] ?? [];
+        if ($this->isArrayReturningExpr($cmdExpr, $varExprs)) {
+            return true;
+        }
+
+        if ($cmdExpr instanceof Variable && is_string($cmdExpr->name)) {
+            $varName = $cmdExpr->name;
+            $node = $scope['node'] ?? null;
+            if ($node instanceof \PhpParser\Node\FunctionLike) {
+                foreach ($node->getParams() as $param) {
+                    if (
+                        $param->var instanceof Variable
+                        && $param->var->name === $varName
+                        && $param->type instanceof Identifier
+                        && strtolower($param->type->toString()) === 'array'
+                    ) {
+                        return true;
+                    }
+                }
+            }
+        }
+
+        return false;
+    }
+
+    /**
+     * @param array<string, Expr> $varExprs
+     */
+    private function isArrayReturningExpr(Expr $expr, array $varExprs, int $depth = 0): bool
+    {
+        if ($depth > 5) {
+            return false;
+        }
+        if ($expr instanceof Array_) {
+            return true;
+        }
+        if ($expr instanceof FuncCall && $expr->name instanceof Name) {
+            return in_array(strtolower($expr->name->toString()), ['array_merge', 'array_values', 'array_filter', 'array_slice'], true);
+        }
+        if ($expr instanceof Variable && is_string($expr->name) && isset($varExprs[$expr->name])) {
+            return $this->isArrayReturningExpr($varExprs[$expr->name], $varExprs, $depth + 1);
         }
 
         return false;

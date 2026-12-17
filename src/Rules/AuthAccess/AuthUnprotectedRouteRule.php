@@ -15,7 +15,10 @@ use PhpParser\Node\Name;
 use PhpParser\Node\Scalar\String_;
 use PhpParser\Node\Stmt\Class_;
 use PhpParser\Node\Stmt\ClassMethod;
+use PhpParser\Node\Stmt\GroupUse;
+use PhpParser\Node\Stmt\Namespace_;
 use PhpParser\Node\Stmt\Property;
+use PhpParser\Node\Stmt\Use_;
 use PhpParser\NodeFinder;
 use SentinelAudit\Config\Config;
 use SentinelAudit\Core\AbstractRule;
@@ -23,6 +26,7 @@ use SentinelAudit\Core\Category;
 use SentinelAudit\Core\ScanContext;
 use SentinelAudit\Core\ScanTarget;
 use SentinelAudit\Core\Severity;
+use SentinelAudit\Parsers\PhpSymbolIndex;
 
 /**
  * Audits Laravel route files (static AST), PHP 8 attribute routes (Symfony / custom routers),
@@ -58,6 +62,16 @@ final class AuthUnprotectedRouteRule extends AbstractRule
     /** Trailing 2-segment pairs that represent inherently public auth flows under any prefix. */
     private const PUBLIC_AUTH_TAIL_PAIRS = [
         'password/email', 'password/reset', 'password/forgot',
+    ];
+
+    /** Public guest storefront preference endpoints (locale/currency switches). */
+    private const PUBLIC_STOREFRONT_TAIL_SEGMENTS = [
+        'change-currency', 'change-store-language', 'change-language', 'set-locale', 'locale',
+    ];
+
+    /** Public guest shopping-cart mutation endpoints. */
+    private const PUBLIC_STOREFRONT_TAIL_PAIRS = [
+        'cart/add', 'cart/update', 'cart/remove', 'cart/apply-coupon', 'cart/remove-coupon',
     ];
 
     private const SENSITIVE_PATH_KEYWORDS = [
@@ -210,8 +224,9 @@ final class AuthUnprotectedRouteRule extends AbstractRule
             return [];
         }
 
+        $useMap = $this->extractUseAliases($ast);
         $findings = [];
-        $this->walkStatements($ast, [], null, $target, $context, $allowedPublic, $extraAuthMiddleware, $findings);
+        $this->walkStatements($ast, [], null, $useMap, $target, $context, $allowedPublic, $extraAuthMiddleware, $findings);
         $this->analyzeAttributeRoutes($ast, $target, $context, $allowedPublic, $extraAuthMiddleware, $findings);
 
         return $findings;
@@ -220,6 +235,8 @@ final class AuthUnprotectedRouteRule extends AbstractRule
     /**
      * @param list<Node> $nodes
      * @param list<string> $inheritedMiddleware
+     * @param array{fqcn: string, class: string}|null $inheritedController
+     * @param array<string, string> $useMap
      * @param list<string> $allowedPublic
      * @param list<string> $extraAuthMiddleware
      * @param list<\SentinelAudit\Core\Finding> $findings
@@ -227,7 +244,8 @@ final class AuthUnprotectedRouteRule extends AbstractRule
     private function walkStatements(
         array $nodes,
         array $inheritedMiddleware,
-        ?string $inheritedController,
+        ?array $inheritedController,
+        array $useMap,
         ScanTarget $target,
         ScanContext $context,
         array $allowedPublic,
@@ -236,18 +254,21 @@ final class AuthUnprotectedRouteRule extends AbstractRule
     ): void {
         foreach ($nodes as $node) {
             if ($node instanceof Node\Stmt\Expression) {
-                $this->inspectExpr($node->expr, $inheritedMiddleware, $inheritedController, $target, $context, $allowedPublic, $extraAuthMiddleware, $findings);
+                $this->inspectExpr($node->expr, $inheritedMiddleware, $inheritedController, $useMap, $target, $context, $allowedPublic, $extraAuthMiddleware, $findings);
                 continue;
             }
 
-            if ($node instanceof Node\Stmt\Namespace_ && $node->stmts !== null) {
-                $this->walkStatements($node->stmts, $inheritedMiddleware, $inheritedController, $target, $context, $allowedPublic, $extraAuthMiddleware, $findings);
+            if ($node instanceof Namespace_ && $node->stmts !== null) {
+                $nsUseMap = array_merge($useMap, $this->extractUseAliases($node->stmts));
+                $this->walkStatements($node->stmts, $inheritedMiddleware, $inheritedController, $nsUseMap, $target, $context, $allowedPublic, $extraAuthMiddleware, $findings);
             }
         }
     }
 
     /**
      * @param list<string> $inheritedMiddleware
+     * @param array{fqcn: string, class: string}|null $inheritedController
+     * @param array<string, string> $useMap
      * @param list<string> $allowedPublic
      * @param list<string> $extraAuthMiddleware
      * @param list<\SentinelAudit\Core\Finding> $findings
@@ -255,7 +276,8 @@ final class AuthUnprotectedRouteRule extends AbstractRule
     private function inspectExpr(
         Node\Expr $expr,
         array $inheritedMiddleware,
-        ?string $inheritedController,
+        ?array $inheritedController,
+        array $useMap,
         ScanTarget $target,
         ScanContext $context,
         array $allowedPublic,
@@ -271,17 +293,33 @@ final class AuthUnprotectedRouteRule extends AbstractRule
         $chainController = $inheritedController;
         $groupClosures = [];
         $routeDef = null;
+        $routeOnly = null;
+        $routeExcept = null;
 
         foreach ($chain as $call) {
             $methodName = strtolower($call['name']);
             $args = $call['args'];
 
-            if ($methodName === 'middleware' && isset($args[0])) {
-                $chainMiddleware = array_merge($chainMiddleware, $this->extractStringValues($args[0]->value));
+            if ($methodName === 'middleware') {
+                foreach ($args as $arg) {
+                    $chainMiddleware = array_merge($chainMiddleware, $this->extractStringValues($arg->value));
+                }
+            }
+
+            if ($methodName === 'can') {
+                $chainMiddleware[] = 'can';
+            }
+
+            if ($methodName === 'only') {
+                $routeOnly = $this->extractValuesFromArgs($args);
+            }
+
+            if ($methodName === 'except') {
+                $routeExcept = $this->extractValuesFromArgs($args);
             }
 
             if ($methodName === 'controller' && isset($args[0])) {
-                $ctrl = $this->extractClassShortName($args[0]->value);
+                $ctrl = $this->extractClassRef($args[0]->value, $useMap);
                 if ($ctrl !== null) {
                     $chainController = $ctrl;
                 }
@@ -293,7 +331,7 @@ final class AuthUnprotectedRouteRule extends AbstractRule
                         $groupClosures[] = $arg->value;
                     } elseif ($arg->value instanceof Array_) {
                         foreach ($arg->value->items as $item) {
-                            if ($item->key instanceof String_ && strtolower($item->key->value) === 'middleware') {
+                            if ($item !== null && $item->key instanceof String_ && strtolower($item->key->value) === 'middleware') {
                                 $chainMiddleware = array_merge($chainMiddleware, $this->extractStringValues($item->value));
                             }
                         }
@@ -309,7 +347,7 @@ final class AuthUnprotectedRouteRule extends AbstractRule
                     : null;
 
                 $handler = isset($args[$actionArgIndex])
-                    ? $this->extractHandlerTarget($args[$actionArgIndex]->value, $chainController)
+                    ? $this->extractHandlerTarget($args[$actionArgIndex]->value, $chainController, $useMap, $methodName)
                     : null;
 
                 $routeDef = [
@@ -322,7 +360,7 @@ final class AuthUnprotectedRouteRule extends AbstractRule
         }
 
         foreach ($groupClosures as $closure) {
-            $this->walkStatements($closure->stmts, $chainMiddleware, $chainController, $target, $context, $allowedPublic, $extraAuthMiddleware, $findings);
+            $this->walkStatements($closure->stmts, $chainMiddleware, $chainController, $useMap, $target, $context, $allowedPublic, $extraAuthMiddleware, $findings);
         }
 
         if ($routeDef === null || $routeDef['uri'] === null) {
@@ -330,15 +368,43 @@ final class AuthUnprotectedRouteRule extends AbstractRule
         }
 
         $uri = $routeDef['uri'];
-        $effectiveMiddleware = $chainMiddleware;
-        if ($routeDef['handler'] !== null) {
-            $effectiveMiddleware = array_merge(
-                $effectiveMiddleware,
-                $this->extractControllerMiddleware($routeDef['handler'], $context)
-            );
+        $method = $routeDef['method'];
+
+        if ($this->isPublicAllowed($uri, $allowedPublic)) {
+            return;
         }
 
-        if ($this->isPublicAllowed($uri, $allowedPublic) || $this->hasAuthMiddleware($effectiveMiddleware, $context, $extraAuthMiddleware)) {
+        $isMutating = in_array($method, ['POST', 'PUT', 'PATCH', 'DELETE', 'ANY', 'MATCH', 'RESOURCE', 'APIRESOURCE'], true);
+        $resourceMutatingMethods = null;
+
+        if (in_array($method, ['RESOURCE', 'APIRESOURCE'], true)) {
+            $activeResourceMethods = $this->resolveActiveResourceMethods($method, $routeDef['handler'], $routeOnly, $routeExcept, $context);
+            if ($activeResourceMethods !== null) {
+                $resourceMutatingMethods = array_values(array_intersect($activeResourceMethods, ['store', 'update', 'destroy']));
+                if ($resourceMutatingMethods === []) {
+                    $isMutating = false;
+                }
+            }
+        }
+
+        $effectiveMiddleware = $chainMiddleware;
+        if ($routeDef['handler'] !== null) {
+            if ($routeDef['handler']['method'] === '*') {
+                $methodsToCheck = ($resourceMutatingMethods !== null && $resourceMutatingMethods !== [])
+                    ? $resourceMutatingMethods
+                    : ['store', 'update', 'destroy'];
+                if ($this->allHandlerMethodsHaveAuthMiddleware($routeDef['handler'], $methodsToCheck, $chainMiddleware, $context, $extraAuthMiddleware)) {
+                    return;
+                }
+            } else {
+                $effectiveMiddleware = array_merge(
+                    $effectiveMiddleware,
+                    $this->extractControllerMiddleware($routeDef['handler'], $context)
+                );
+            }
+        }
+
+        if ($this->hasAuthMiddleware($effectiveMiddleware, $context, $extraAuthMiddleware)) {
             return;
         }
 
@@ -347,8 +413,6 @@ final class AuthUnprotectedRouteRule extends AbstractRule
             return;
         }
 
-        $method = $routeDef['method'];
-        $isMutating = in_array($method, ['POST', 'PUT', 'PATCH', 'DELETE', 'ANY', 'MATCH', 'RESOURCE', 'APIRESOURCE'], true);
         $isSensitive = $this->isSensitivePath($uri);
 
         if (!$isMutating && !$isSensitive) {
@@ -378,100 +442,525 @@ final class AuthUnprotectedRouteRule extends AbstractRule
     }
 
     /**
-     * @return array{class: string, method: string}|null
+     * @param list<Node> $stmts
+     * @return array<string, string>
      */
-    private function extractHandlerTarget(Node\Expr $expr, ?string $inheritedController = null): ?array
+    private function extractUseAliases(array $stmts): array
     {
-        if ($expr instanceof Array_ && count($expr->items) >= 2) {
+        $map = [];
+        foreach ($stmts as $stmt) {
+            if ($stmt instanceof Use_ && ($stmt->type === Use_::TYPE_NORMAL || $stmt->type === Use_::TYPE_UNKNOWN)) {
+                foreach ($stmt->uses as $useItem) {
+                    $alias = strtolower($useItem->getAlias()->toString());
+                    $map[$alias] = ltrim($useItem->name->toString(), '\\');
+                }
+            } elseif ($stmt instanceof GroupUse && ($stmt->type === Use_::TYPE_NORMAL || $stmt->type === Use_::TYPE_UNKNOWN)) {
+                $prefix = ltrim($stmt->prefix->toString(), '\\');
+                foreach ($stmt->uses as $useItem) {
+                    if ($useItem->type === Use_::TYPE_NORMAL || $useItem->type === Use_::TYPE_UNKNOWN) {
+                        $alias = strtolower($useItem->getAlias()->toString());
+                        $map[$alias] = $prefix . '\\' . ltrim($useItem->name->toString(), '\\');
+                    }
+                }
+            }
+        }
+
+        return $map;
+    }
+
+    /**
+     * @param array{fqcn: string, class: string}|null $inheritedController
+     * @param array<string, string> $useMap
+     * @return array{fqcn: string, class: string, method: string}|null
+     */
+    private function extractHandlerTarget(
+        Node\Expr $expr,
+        ?array $inheritedController = null,
+        array $useMap = [],
+        string $routeMethod = ''
+    ): ?array {
+        $isResource = in_array($routeMethod, ['resource', 'apiresource'], true);
+
+        if ($expr instanceof Array_ && count($expr->items) >= 2 && $expr->items[0] !== null && $expr->items[1] !== null) {
             $first = $expr->items[0]->value;
             $second = $expr->items[1]->value;
-            $shortClass = $this->extractClassShortName($first);
-            if ($shortClass !== null && $second instanceof String_) {
-                return ['class' => $shortClass, 'method' => $second->value];
+            $ref = $this->extractClassRef($first, $useMap);
+            if ($ref !== null && $second instanceof String_) {
+                return ['fqcn' => $ref['fqcn'], 'class' => $ref['class'], 'method' => $second->value];
             }
         }
 
         if ($expr instanceof ClassConstFetch && $expr->class instanceof Name) {
-            return ['class' => $expr->class->getLast(), 'method' => '__invoke'];
+            $ref = $this->extractClassRef($expr, $useMap);
+            if ($ref !== null) {
+                return ['fqcn' => $ref['fqcn'], 'class' => $ref['class'], 'method' => $isResource ? '*' : '__invoke'];
+            }
         }
 
         if ($expr instanceof String_) {
             if (str_contains($expr->value, '@')) {
                 [$cls, $method] = explode('@', $expr->value, 2);
-                $shortClass = str_contains($cls, '\\') ? substr($cls, strrpos($cls, '\\') + 1) : $cls;
+                $fqcn = $this->resolveClassString($cls, $useMap);
+                $shortClass = str_contains($fqcn, '\\') ? substr($fqcn, (int) strrpos($fqcn, '\\') + 1) : $fqcn;
 
-                return ['class' => $shortClass, 'method' => $method];
+                return ['fqcn' => $fqcn, 'class' => $shortClass, 'method' => $method];
+            }
+            if ($isResource && $expr->value !== '') {
+                $ref = $this->extractClassRef($expr, $useMap);
+                if ($ref !== null) {
+                    return ['fqcn' => $ref['fqcn'], 'class' => $ref['class'], 'method' => '*'];
+                }
             }
             if ($inheritedController !== null && $expr->value !== '') {
-                return ['class' => $inheritedController, 'method' => $expr->value];
+                return ['fqcn' => $inheritedController['fqcn'], 'class' => $inheritedController['class'], 'method' => $expr->value];
             }
-        }
-
-        return null;
-    }
-
-    private function extractClassShortName(Node\Expr $expr): ?string
-    {
-        if ($expr instanceof ClassConstFetch && $expr->class instanceof Name) {
-            return $expr->class->getLast();
-        }
-        if ($expr instanceof String_ && $expr->value !== '') {
-            return str_contains($expr->value, '\\')
-                ? substr($expr->value, strrpos($expr->value, '\\') + 1)
-                : $expr->value;
         }
 
         return null;
     }
 
     /**
-     * Resolves a controller handler method across scanned PHP targets and checks whether it
-     * cryptographically verifies a signature (HMAC + hash_equals, openssl_verify, sodium_crypto_sign_verify_detached).
-     *
-     * @param array{class: string, method: string} $handler
+     * @param array<string, string> $useMap
+     * @return array{fqcn: string, class: string}|null
      */
-    private function handlerVerifiesSignature(array $handler, ScanContext $context): bool
+    private function extractClassRef(Node\Expr $expr, array $useMap = []): ?array
     {
-        $classFileSuffix = '/' . strtolower($handler['class']) . '.php';
-        $methodLower = strtolower($handler['method']);
+        if ($expr instanceof ClassConstFetch && $expr->class instanceof Name) {
+            $resolved = ltrim(PhpSymbolIndex::resolvedName($expr->class), '\\');
+            $raw = ltrim($expr->class->toString(), '\\');
+            if ($resolved === $raw) {
+                $resolved = $this->resolveClassString($raw, $useMap);
+            }
+            $short = str_contains($resolved, '\\')
+                ? substr($resolved, (int) strrpos($resolved, '\\') + 1)
+                : $resolved;
 
+            return ['fqcn' => $resolved, 'class' => $short];
+        }
+
+        if ($expr instanceof String_ && $expr->value !== '') {
+            $fqcn = $this->resolveClassString($expr->value, $useMap);
+            $short = str_contains($fqcn, '\\')
+                ? substr($fqcn, (int) strrpos($fqcn, '\\') + 1)
+                : $fqcn;
+
+            return ['fqcn' => $fqcn, 'class' => $short];
+        }
+
+        return null;
+    }
+
+    /**
+     * @param array<string, string> $useMap
+     */
+    private function resolveClassString(string $raw, array $useMap): string
+    {
+        $clean = ltrim(trim($raw), '\\');
+        if ($clean === '') {
+            return '';
+        }
+
+        $parts = explode('\\', $clean, 2);
+        $firstLower = strtolower($parts[0]);
+        if (isset($useMap[$firstLower])) {
+            return isset($parts[1]) ? $useMap[$firstLower] . '\\' . $parts[1] : $useMap[$firstLower];
+        }
+
+        return $clean;
+    }
+
+    /**
+     * Resolves a controller handler to the exact matching ScanTarget(s), preferring FQCN lookup
+     * via PhpSymbolIndex and namespace-relative path suffix matching before falling back to short name.
+     *
+     * @param array{fqcn?: string, class: string, method: string} $handler
+     * @return list<array{target: ScanTarget, fqcn: ?string, short: string}>
+     */
+    private function resolveControllerTargets(array $handler, ScanContext $context): array
+    {
+        $fqcn = trim((string) ($handler['fqcn'] ?? ''));
+        $short = trim($handler['class']);
+        if ($short === '' && $fqcn !== '') {
+            $short = str_contains($fqcn, '\\') ? substr($fqcn, (int) strrpos($fqcn, '\\') + 1) : $fqcn;
+        }
+
+        if ($fqcn !== '') {
+            $meta = $context->symbolIndex()->findClass($fqcn);
+            if ($meta !== null) {
+                return [[
+                    'target' => $meta['target'],
+                    'fqcn' => $meta['fqcn'],
+                    'short' => $meta['shortName'],
+                ]];
+            }
+        }
+
+        // Namespace-relative path suffix matching (e.g. App\Http\Controllers\Admin\UsersController -> /admin/userscontroller.php)
+        if ($fqcn !== '' && str_contains($fqcn, '\\')) {
+            $parts = array_values(array_filter(explode('\\', strtolower($fqcn)), static fn (string $p): bool => $p !== ''));
+            $partCount = count($parts);
+            for ($take = $partCount; $take >= 2; $take--) {
+                $suffix = '/' . implode('/', array_slice($parts, $partCount - $take)) . '.php';
+                $matches = [];
+                foreach ($context->targetsByPath as $relPath => $candidate) {
+                    if ($candidate->language !== 'php') {
+                        continue;
+                    }
+                    $norm = '/' . ltrim(str_replace('\\', '/', strtolower($relPath)), '/');
+                    if (str_ends_with($norm, $suffix)) {
+                        $matches[] = [
+                            'target' => $candidate,
+                            'fqcn' => $fqcn,
+                            'short' => $short,
+                        ];
+                    }
+                }
+                if ($matches !== []) {
+                    return $matches;
+                }
+            }
+        }
+
+        if ($short === '') {
+            return [];
+        }
+
+        $shortSuffix = '/' . strtolower($short) . '.php';
+        $fallback = [];
         foreach ($context->targetsByPath as $relPath => $candidate) {
             if ($candidate->language !== 'php') {
                 continue;
             }
             $norm = '/' . ltrim(str_replace('\\', '/', strtolower($relPath)), '/');
-            if (!str_ends_with($norm, $classFileSuffix)) {
+            if (str_ends_with($norm, $shortSuffix)) {
+                $fallback[] = [
+                    'target' => $candidate,
+                    'fqcn' => $fqcn !== '' ? $fqcn : null,
+                    'short' => $short,
+                ];
+            }
+        }
+
+        return $fallback;
+    }
+
+    /**
+     * Resolves active methods for Route::resource() / Route::apiResource(), respecting chained
+     * ->only() / ->except() and checking whether the target controller only defines read-only actions.
+     *
+     * @param array{fqcn?: string, class: string, method: string}|null $handler
+     * @param list<string>|null $routeOnly
+     * @param list<string>|null $routeExcept
+     * @return list<string>|null
+     */
+    private function resolveActiveResourceMethods(
+        string $routeMethod,
+        ?array $handler,
+        ?array $routeOnly,
+        ?array $routeExcept,
+        ScanContext $context
+    ): ?array {
+        $active = $routeMethod === 'APIRESOURCE'
+            ? ['index', 'show', 'store', 'update', 'destroy']
+            : ['index', 'create', 'show', 'store', 'edit', 'update', 'destroy'];
+
+        if ($routeOnly !== null && $routeOnly !== []) {
+            $active = array_values(array_intersect($active, $routeOnly));
+        }
+        if ($routeExcept !== null && $routeExcept !== []) {
+            $active = array_values(array_diff($active, $routeExcept));
+        }
+
+        if ($handler === null) {
+            return $active;
+        }
+
+        $declared = $this->collectControllerActionMethods($handler, $context);
+        if ($declared !== []) {
+            $active = array_values(array_intersect($active, $declared));
+        }
+
+        return $active;
+    }
+
+    /**
+     * Collects lowercase public resource action method names declared on a controller (and its traits/parents).
+     *
+     * @param array{fqcn?: string, class: string, method: string} $handler
+     * @return list<string>
+     */
+    private function collectControllerActionMethods(array $handler, ScanContext $context): array
+    {
+        $resolved = $this->resolveControllerTargets($handler, $context);
+        if ($resolved === []) {
+            return [];
+        }
+
+        $resourceActions = ['index', 'create', 'store', 'show', 'edit', 'update', 'destroy'];
+        $found = [];
+        $symbolIndex = $context->symbolIndex();
+        $finder = new NodeFinder();
+
+        foreach ($resolved as $entry) {
+            $candidate = $entry['target'];
+            $shortLower = strtolower($entry['short']);
+            $ast = $context->phpParser->parse($candidate->content, $candidate->identifier);
+            if ($ast === null) {
                 continue;
             }
+
+            foreach ($finder->findInstanceOf($ast, Class_::class) as $classNode) {
+                if ($classNode->name !== null && strtolower($classNode->name->toString()) !== $shortLower) {
+                    continue;
+                }
+                foreach ($classNode->getMethods() as $m) {
+                    if ($m->isPublic()) {
+                        $mLower = strtolower($m->name->toString());
+                        if (in_array($mLower, $resourceActions, true)) {
+                            $found[$mLower] = true;
+                        }
+                    }
+                }
+
+                // Also check traits and parent classes indexed in PhpSymbolIndex
+                $classFqcn = $classNode->name !== null
+                    ? PhpSymbolIndex::resolvedNodeName($classNode, $classNode->name->toString())
+                    : ($entry['fqcn'] ?? null);
+                if ($classFqcn !== null) {
+                    $visited = [];
+                    $queue = [$classFqcn];
+                    $depth = 0;
+                    while ($queue !== [] && $depth < 6) {
+                        $curr = array_shift($queue);
+                        $depth++;
+                        $meta = $symbolIndex->findClass($curr);
+                        if ($meta === null) {
+                            continue;
+                        }
+                        $key = strtolower($meta['fqcn']);
+                        if (isset($visited[$key])) {
+                            continue;
+                        }
+                        $visited[$key] = true;
+
+                        foreach ($resourceActions as $act) {
+                            if ($symbolIndex->hasDeclaredOrTraitMethod($meta['fqcn'], $act)) {
+                                $found[$act] = true;
+                            }
+                        }
+                        foreach ($meta['extends'] as $parent) {
+                            $queue[] = $parent;
+                        }
+                    }
+                }
+            }
+        }
+
+        return array_keys($found);
+    }
+
+    /**
+     * @param array{fqcn?: string, class: string, method: string} $handler
+     * @param list<string> $methodsToCheck
+     * @param list<string> $chainMiddleware
+     * @param list<string> $extraAuthMiddleware
+     */
+    private function allHandlerMethodsHaveAuthMiddleware(
+        array $handler,
+        array $methodsToCheck,
+        array $chainMiddleware,
+        ScanContext $context,
+        array $extraAuthMiddleware
+    ): bool {
+        if ($methodsToCheck === []) {
+            return false;
+        }
+        if ($this->hasAuthMiddleware($chainMiddleware, $context, $extraAuthMiddleware)) {
+            return true;
+        }
+
+        foreach ($methodsToCheck as $m) {
+            $perMethodHandler = [
+                'fqcn' => $handler['fqcn'] ?? '',
+                'class' => $handler['class'],
+                'method' => $m,
+            ];
+            $mw = array_merge($chainMiddleware, $this->extractControllerMiddleware($perMethodHandler, $context));
+            if (!$this->hasAuthMiddleware($mw, $context, $extraAuthMiddleware)) {
+                return false;
+            }
+        }
+
+        return true;
+    }
+
+    /**
+     * Resolves a controller handler method across scanned PHP targets and checks whether it
+     * (or private/protected helper methods it calls on the same class) cryptographically verifies
+     * a signature (HMAC + hash_equals, openssl_verify, sodium_crypto_sign_verify_detached,
+     * sodium_crypto_auth_verify, Webhook::constructEvent, WebhookSignature::verifyHeader).
+     *
+     * @param array{fqcn?: string, class: string, method: string} $handler
+     */
+    private function handlerVerifiesSignature(array $handler, ScanContext $context): bool
+    {
+        $methodLower = strtolower($handler['method']);
+        $finder = new NodeFinder();
+
+        foreach ($this->resolveControllerTargets($handler, $context) as $entry) {
+            $candidate = $entry['target'];
+            $classLower = strtolower($entry['short']);
 
             $ast = $context->phpParser->parse($candidate->content, $candidate->identifier);
             if ($ast === null) {
                 continue;
             }
 
-            $finder = new NodeFinder();
-            foreach ($finder->findInstanceOf($ast, ClassMethod::class) as $methodNode) {
-                if (strtolower($methodNode->name->toString()) !== $methodLower) {
+            foreach ($finder->findInstanceOf($ast, Class_::class) as $classNode) {
+                if ($classNode->name !== null && strtolower($classNode->name->toString()) !== $classLower) {
                     continue;
                 }
-                $lines = $candidate->lines();
-                $start = max(0, $methodNode->getStartLine() - 1);
-                $end = max($start, $methodNode->getEndLine() - 1);
-                $body = implode("\n", array_slice($lines, $start, $end - $start + 1));
-
-                $hasCryptoVerify = (
-                    preg_match('/\bhash_hmac\s*\(/i', $body) === 1
-                    && preg_match('/\bhash_equals\s*\(/i', $body) === 1
-                )
-                    || preg_match('/\b(?:openssl_verify|sodium_crypto_sign_verify_detached)\s*\(/i', $body) === 1;
-
-                if ($hasCryptoVerify) {
-                    return true;
+                foreach ($classNode->getMethods() as $methodNode) {
+                    if ($methodLower !== '*' && strtolower($methodNode->name->toString()) !== $methodLower) {
+                        continue;
+                    }
+                    if ($this->methodNodeVerifiesSignature($methodNode, $classNode, $candidate)) {
+                        return true;
+                    }
                 }
             }
         }
 
         return false;
+    }
+
+    /**
+     * Checks whether a ClassMethod (or any private/protected helper method in the same Class_
+     * invoked by it via `$this->helper()` / `self::helper()` / `static::helper()`) verifies
+     * a cryptographic signature, after stripping PHP comments.
+     */
+    private function methodNodeVerifiesSignature(ClassMethod $methodNode, ?Class_ $enclosingClass, ScanTarget $sourceTarget): bool
+    {
+        $cleanBody = $this->stripPhpComments($this->sliceMethodBody($methodNode, $sourceTarget));
+        if ($this->codeVerifiesSignature($cleanBody)) {
+            return true;
+        }
+
+        if ($enclosingClass === null) {
+            return false;
+        }
+
+        /** @var array<string, ClassMethod> $helperMethods */
+        $helperMethods = [];
+        foreach ($enclosingClass->getMethods() as $m) {
+            if ($m->isPrivate() || $m->isProtected()) {
+                $helperMethods[strtolower($m->name->toString())] = $m;
+            }
+        }
+        if ($helperMethods === []) {
+            return false;
+        }
+
+        $combinedBody = $cleanBody;
+        $visited = [strtolower($methodNode->name->toString()) => true];
+        $queue = [$methodNode];
+        $finder = new NodeFinder();
+        $steps = 0;
+
+        while ($queue !== [] && $steps < 12) {
+            $current = array_shift($queue);
+            $steps++;
+            $stmts = $current->getStmts() ?? [];
+            if ($stmts === []) {
+                continue;
+            }
+
+            $calledNames = [];
+            foreach ($finder->findInstanceOf($stmts, MethodCall::class) as $mc) {
+                if ($mc->var instanceof Node\Expr\Variable && $mc->var->name === 'this' && $mc->name instanceof Identifier) {
+                    $calledNames[] = strtolower($mc->name->toString());
+                }
+            }
+            foreach ($finder->findInstanceOf($stmts, StaticCall::class) as $sc) {
+                if (
+                    $sc->class instanceof Name
+                    && in_array(strtolower($sc->class->toString()), ['self', 'static'], true)
+                    && $sc->name instanceof Identifier
+                ) {
+                    $calledNames[] = strtolower($sc->name->toString());
+                }
+            }
+
+            foreach ($calledNames as $helperName) {
+                if (isset($visited[$helperName]) || !isset($helperMethods[$helperName])) {
+                    continue;
+                }
+                $visited[$helperName] = true;
+                $helperNode = $helperMethods[$helperName];
+                $helperClean = $this->stripPhpComments($this->sliceMethodBody($helperNode, $sourceTarget));
+                if ($this->codeVerifiesSignature($helperClean)) {
+                    return true;
+                }
+                $combinedBody .= "\n" . $helperClean;
+                if ($this->codeVerifiesSignature($combinedBody)) {
+                    return true;
+                }
+                $queue[] = $helperNode;
+            }
+        }
+
+        return false;
+    }
+
+    private function codeVerifiesSignature(string $code): bool
+    {
+        return (
+            preg_match('/\bhash_hmac\s*\(/i', $code) === 1
+            && preg_match('/\bhash_equals\s*\(/i', $code) === 1
+        )
+            || preg_match('/\b(?:openssl_verify|sodium_crypto_sign_verify_detached|sodium_crypto_auth_verify)\s*\(/i', $code) === 1
+            || preg_match('/\b(?:Webhook::constructEvent|WebhookSignature::verifyHeader)\s*\(/i', $code) === 1;
+    }
+
+    private function sliceMethodBody(ClassMethod $methodNode, ScanTarget $sourceTarget): string
+    {
+        $lines = $sourceTarget->lines();
+        $start = max(0, $methodNode->getStartLine() - 1);
+        $end = max($start, $methodNode->getEndLine() - 1);
+
+        return implode("\n", array_slice($lines, $start, $end - $start + 1));
+    }
+
+    /**
+     * Strips PHP comments (`//`, `#`, `/* ... *\/`, `/** ... *\/`) while preserving string literals
+     * and PHP 8 attributes (`#[...]`) so commented-out signature verification never suppresses findings.
+     */
+    private function stripPhpComments(string $code): string
+    {
+        $tokens = @token_get_all("<?php\n" . $code);
+        if ($tokens === []) {
+            return $code;
+        }
+
+        $out = '';
+        $skippedOpenTag = false;
+        foreach ($tokens as $tok) {
+            if (is_array($tok)) {
+                if (!$skippedOpenTag && $tok[0] === T_OPEN_TAG) {
+                    $skippedOpenTag = true;
+                    continue;
+                }
+                if (($tok[0] === T_COMMENT || $tok[0] === T_DOC_COMMENT) && !str_starts_with($tok[1], '#[')) {
+                    $out .= str_repeat("\n", substr_count($tok[1], "\n")) . ' ';
+                    continue;
+                }
+                $out .= $tok[1];
+            } else {
+                $out .= $tok;
+            }
+        }
+
+        return $out;
     }
 
     /**
@@ -486,6 +975,9 @@ final class AuthUnprotectedRouteRule extends AbstractRule
             if (!$current->name instanceof Identifier) {
                 return null;
             }
+            if (method_exists($current, 'isFirstClassCallable') && $current->isFirstClassCallable()) {
+                return null;
+            }
             $calls[] = [
                 'name' => $current->name->toString(),
                 'args' => $current->getArgs(),
@@ -495,6 +987,9 @@ final class AuthUnprotectedRouteRule extends AbstractRule
         }
 
         if ($current instanceof StaticCall && $current->class instanceof Name && $current->name instanceof Identifier) {
+            if (method_exists($current, 'isFirstClassCallable') && $current->isFirstClassCallable()) {
+                return null;
+            }
             $className = strtolower($current->class->getLast());
             if ($className !== 'route') {
                 return null;
@@ -513,6 +1008,20 @@ final class AuthUnprotectedRouteRule extends AbstractRule
     }
 
     /**
+     * @param list<Node\Arg> $args
+     * @return list<string>
+     */
+    private function extractValuesFromArgs(array $args): array
+    {
+        $values = [];
+        foreach ($args as $arg) {
+            $values = array_merge($values, $this->extractStringValues($arg->value));
+        }
+
+        return $values;
+    }
+
+    /**
      * @return list<string>
      */
     private function extractStringValues(Node\Expr $expr): array
@@ -522,17 +1031,27 @@ final class AuthUnprotectedRouteRule extends AbstractRule
         }
 
         if ($expr instanceof ClassConstFetch && $expr->class instanceof Name) {
-            return [strtolower($expr->class->getLast())];
+            $resolved = strtolower(PhpSymbolIndex::resolvedName($expr->class));
+            $short = str_contains($resolved, '\\') ? substr($resolved, (int) strrpos($resolved, '\\') + 1) : $resolved;
+
+            return [$short];
         }
 
         if ($expr instanceof Array_) {
             $values = [];
             foreach ($expr->items as $item) {
+                if ($item === null) {
+                    continue;
+                }
                 if ($item->value instanceof String_) {
                     $values[] = strtolower($item->value->value);
                 } elseif ($item->value instanceof ClassConstFetch && $item->value->class instanceof Name) {
-                    $values[] = strtolower($item->value->class->getLast());
+                    $resolved = strtolower(PhpSymbolIndex::resolvedName($item->value->class));
+                    $values[] = str_contains($resolved, '\\') ? substr($resolved, (int) strrpos($resolved, '\\') + 1) : $resolved;
                 } elseif ($item->value instanceof New_ && $item->value->class instanceof Name && strtolower($item->value->class->getLast()) === 'middleware') {
+                    if (method_exists($item->value, 'isFirstClassCallable') && $item->value->isFirstClassCallable()) {
+                        continue;
+                    }
                     $args = $item->value->getArgs();
                     if (isset($args[0])) {
                         $values = array_merge($values, $this->extractStringValues($args[0]->value));
@@ -547,7 +1066,8 @@ final class AuthUnprotectedRouteRule extends AbstractRule
         $found = [];
         foreach ($finder->findInstanceOf($expr, ClassConstFetch::class) as $constFetch) {
             if ($constFetch->class instanceof Name) {
-                $found[] = strtolower($constFetch->class->getLast());
+                $resolved = strtolower(PhpSymbolIndex::resolvedName($constFetch->class));
+                $found[] = str_contains($resolved, '\\') ? substr($resolved, (int) strrpos($resolved, '\\') + 1) : $resolved;
             }
         }
 
@@ -583,6 +1103,7 @@ final class AuthUnprotectedRouteRule extends AbstractRule
                 preg_match('/(?:^|[._-])(?:auth|can|role|permission|access|signed|verified|sanctum|passport|jwt|basic)(?:$|:|[._-])/', $mw) === 1
                 || str_contains($mw, 'authenticate')
                 || str_contains($mw, 'authorize')
+                || preg_match('/^(?:verify|ensure|require|check)(?:admin|admins|moderator|moderators|auth|verified|emailisverified)/', $short) === 1
             ) {
                 return true;
             }
@@ -666,6 +1187,9 @@ final class AuthUnprotectedRouteRule extends AbstractRule
             // Laravel 11/12/13: $middleware->alias(['name' => Class::class]), ->group('g', [...]), ->appendToGroup('g', [...])
             foreach ($finder->findInstanceOf($ast, MethodCall::class) as $call) {
                 if (!$call->name instanceof Identifier) {
+                    continue;
+                }
+                if (method_exists($call, 'isFirstClassCallable') && $call->isFirstClassCallable()) {
                     continue;
                 }
                 $m = strtolower($call->name->toString());
@@ -752,12 +1276,12 @@ final class AuthUnprotectedRouteRule extends AbstractRule
                 $body = implode("\n", array_slice($lines, $start, $end - $start + 1));
 
                 $hasIdentityCheck = preg_match(
-                    '/\b(?:auth\s*\(|Auth::|->user\s*\(|->session\s*\(|\$_SESSION\b|->bearerToken\s*\(|->can\s*\(|Gate::|hash_equals\s*\(|openssl_verify\s*\(|resolveFromSession|api[_-]?key|token|permission|role|check\s*\()/i',
+                    '/\b(?:auth\s*\(|Auth::|->user\s*\(|->session\s*\(|\$_SESSION\b|->bearerToken\s*\(|->can\s*\(|->isAdmin\s*\(|->isModerator\s*\(|->hasRole\s*\(|->hasPermission|Gate::|hash_equals\s*\(|openssl_verify\s*\(|resolveFromSession|api[_-]?key|token|permission|role|check\s*\()/i',
                     $body
                 ) === 1;
 
                 $hasRejection = preg_match(
-                    '/\b(?:abort\s*\(\s*(?:401|403)\b|abort_if\s*\(|abort_unless\s*\(|response\s*\([^)]*\)\s*(?:->\w+\([^)]*\)\s*)*,\s*(?:401|403)\b|->json\s*\([^;]+,\s*(?:401|403)\b|redirect\s*\(|throw\s+new\s+[\\\\\w]*(?:Unauthor|Unauthenticat|AccessDenied|Authentication|Authorization|Forbidden))/i',
+                    '/\b(?:abort\s*\(\s*(?:401|403|Response::HTTP_(?:UNAUTHORIZED|FORBIDDEN))\b|abort_if\s*\(|abort_unless\s*\(|response\s*\([^)]*\)\s*(?:->\w+\([^)]*\)\s*)*,\s*(?:401|403)\b|->json\s*\([^;]+,\s*(?:401|403)\b|redirect\s*\(|Redirect::|to_route\s*\(|throw\s+new\s+[\\\\\w]*(?:Unauthor|Unauthenticat|AccessDenied|Authentication|Authorization|Forbidden|HttpException\s*\(\s*(?:401|403)\b))/i',
                     $body
                 ) === 1
                     || preg_match('/\bnew\s+(?:JsonResponse|Response)\s*\([^;]+,\s*(?:401|403)\b/i', $body) === 1;
@@ -774,74 +1298,105 @@ final class AuthUnprotectedRouteRule extends AbstractRule
 
     /**
      * Inspects a controller's __construct() ($this->middleware(...)) and Laravel 11 HasMiddleware::middleware()
-     * for middleware attached to the target handler method.
+     * (including inherited parent controller classes) for middleware attached to the target handler method.
      *
-     * @param array{class: string, method: string} $handler
+     * @param array{fqcn?: string, class: string, method: string} $handler
      * @return list<string>
      */
     private function extractControllerMiddleware(array $handler, ScanContext $context): array
     {
-        $suffix = '/' . strtolower($handler['class']) . '.php';
         $targetMethod = strtolower($handler['method']);
         $found = [];
         $finder = new NodeFinder();
+        $symbolIndex = $context->symbolIndex();
+        $visitedClasses = [];
 
-        foreach ($context->targetsByPath as $relPath => $candidate) {
-            if ($candidate->language !== 'php') {
+        $queue = $this->resolveControllerTargets($handler, $context);
+        $steps = 0;
+
+        while ($queue !== [] && $steps < 12) {
+            $entry = array_shift($queue);
+            $steps++;
+            $candidate = $entry['target'];
+            $shortLower = strtolower($entry['short']);
+            $visitKey = $candidate->identifier . '#' . $shortLower;
+            if (isset($visitedClasses[$visitKey])) {
                 continue;
             }
-            $norm = '/' . ltrim(str_replace('\\', '/', strtolower($relPath)), '/');
-            if (!str_ends_with($norm, $suffix)) {
-                continue;
-            }
+            $visitedClasses[$visitKey] = true;
 
             $ast = $context->phpParser->parse($candidate->content, $candidate->identifier);
             if ($ast === null) {
                 continue;
             }
 
-            foreach ($finder->findInstanceOf($ast, ClassMethod::class) as $methodNode) {
-                $mName = strtolower($methodNode->name->toString());
+            foreach ($finder->findInstanceOf($ast, Class_::class) as $classNode) {
+                if ($classNode->name !== null && strtolower($classNode->name->toString()) !== $shortLower) {
+                    continue;
+                }
 
-                // 1. Controller __construct(): $this->middleware('auth')->only([...])->except([...])
-                if ($mName === '__construct') {
-                    foreach ($finder->findInstanceOf($methodNode->getStmts() ?? [], Node\Stmt\Expression::class) as $stmt) {
-                        $mw = $this->extractConstructMiddlewareCall($stmt->expr, $targetMethod);
-                        $found = array_merge($found, $mw);
+                // Queue parent class for inherited constructor/HasMiddleware middleware
+                if ($classNode->extends !== null) {
+                    $parentFqcn = PhpSymbolIndex::resolvedName($classNode->extends);
+                    $parentMeta = $symbolIndex->findClass($parentFqcn);
+                    if ($parentMeta !== null) {
+                        $queue[] = [
+                            'target' => $parentMeta['target'],
+                            'fqcn' => $parentMeta['fqcn'],
+                            'short' => $parentMeta['shortName'],
+                        ];
                     }
                 }
 
-                // 2. Laravel 11 HasMiddleware::middleware(): array
-                if ($mName === 'middleware' && $methodNode->isStatic()) {
-                    foreach ($finder->findInstanceOf($methodNode->getStmts() ?? [], Node\Stmt\Return_::class) as $ret) {
-                        if (!$ret->expr instanceof Array_) {
-                            continue;
+                foreach ($classNode->getMethods() as $methodNode) {
+                    $mName = strtolower($methodNode->name->toString());
+
+                    // 1. Controller __construct(): $this->middleware('auth')->only([...])->except([...])
+                    if ($mName === '__construct') {
+                        foreach ($finder->findInstanceOf($methodNode->getStmts() ?? [], Node\Stmt\Expression::class) as $stmt) {
+                            $mw = $this->extractConstructMiddlewareCall($stmt->expr, $targetMethod);
+                            $found = array_merge($found, $mw);
                         }
-                        foreach ($ret->expr->items as $item) {
-                            if ($item->value instanceof String_ || $item->value instanceof ClassConstFetch) {
-                                $found = array_merge($found, $this->extractStringValues($item->value));
-                            } elseif ($item->value instanceof New_ && $item->value->class instanceof Name && strtolower($item->value->class->getLast()) === 'middleware') {
-                                $args = $item->value->getArgs();
-                                if (!isset($args[0])) {
+                    }
+
+                    // 2. Laravel 11+ HasMiddleware::middleware(): array
+                    if ($mName === 'middleware' && $methodNode->isStatic()) {
+                        foreach ($finder->findInstanceOf($methodNode->getStmts() ?? [], Node\Stmt\Return_::class) as $ret) {
+                            if (!$ret->expr instanceof Array_) {
+                                continue;
+                            }
+                            foreach ($ret->expr->items as $item) {
+                                if ($item === null) {
                                     continue;
                                 }
-                                $only = null;
-                                $except = null;
-                                foreach ($args as $idx => $arg) {
-                                    $argName = $arg->name !== null ? $arg->name->toString() : null;
-                                    if ($argName === 'only' || ($argName === null && $idx === 1)) {
-                                        $only = $this->extractStringValues($arg->value);
-                                    } elseif ($argName === 'except' || ($argName === null && $idx === 2)) {
-                                        $except = $this->extractStringValues($arg->value);
+                                if ($item->value instanceof String_ || $item->value instanceof ClassConstFetch) {
+                                    $found = array_merge($found, $this->extractStringValues($item->value));
+                                } elseif ($item->value instanceof New_ && $item->value->class instanceof Name && strtolower($item->value->class->getLast()) === 'middleware') {
+                                    if (method_exists($item->value, 'isFirstClassCallable') && $item->value->isFirstClassCallable()) {
+                                        continue;
                                     }
+                                    $args = $item->value->getArgs();
+                                    if (!isset($args[0])) {
+                                        continue;
+                                    }
+                                    $only = null;
+                                    $except = null;
+                                    foreach ($args as $idx => $arg) {
+                                        $argName = $arg->name !== null ? $arg->name->toString() : null;
+                                        if ($argName === 'only' || ($argName === null && $idx === 1)) {
+                                            $only = $this->extractStringValues($arg->value);
+                                        } elseif ($argName === 'except' || ($argName === null && $idx === 2)) {
+                                            $except = $this->extractStringValues($arg->value);
+                                        }
+                                    }
+                                    if ($only !== null && $only !== [] && !in_array($targetMethod, $only, true)) {
+                                        continue;
+                                    }
+                                    if ($except !== null && in_array($targetMethod, $except, true)) {
+                                        continue;
+                                    }
+                                    $found = array_merge($found, $this->extractStringValues($args[0]->value));
                                 }
-                                if ($only !== null && $only !== [] && !in_array($targetMethod, $only, true)) {
-                                    continue;
-                                }
-                                if ($except !== null && in_array($targetMethod, $except, true)) {
-                                    continue;
-                                }
-                                $found = array_merge($found, $this->extractStringValues($args[0]->value));
                             }
                         }
                     }
@@ -865,14 +1420,32 @@ final class AuthUnprotectedRouteRule extends AbstractRule
             if (!$current->name instanceof Identifier) {
                 return [];
             }
+            if (method_exists($current, 'isFirstClassCallable') && $current->isFirstClassCallable()) {
+                return [];
+            }
             $name = strtolower($current->name->toString());
             $args = $current->getArgs();
 
-            if ($name === 'only' && isset($args[0])) {
-                $only = $this->extractStringValues($args[0]->value);
-            } elseif ($name === 'except' && isset($args[0])) {
-                $except = $this->extractStringValues($args[0]->value);
+            if ($name === 'only' && $args !== []) {
+                $only = $this->extractValuesFromArgs($args);
+            } elseif ($name === 'except' && $args !== []) {
+                $except = $this->extractValuesFromArgs($args);
             } elseif ($name === 'middleware' && $current->var instanceof Node\Expr\Variable && $current->var->name === 'this' && isset($args[0])) {
+                // Support Laravel's 2nd-argument options array: $this->middleware('auth', ['only' => [...], 'except' => [...]])
+                if (isset($args[1]) && $args[1]->value instanceof Array_) {
+                    foreach ($args[1]->value->items as $optItem) {
+                        if ($optItem === null || !$optItem->key instanceof String_) {
+                            continue;
+                        }
+                        $optKey = strtolower($optItem->key->value);
+                        if ($optKey === 'only') {
+                            $only = $this->extractStringValues($optItem->value);
+                        } elseif ($optKey === 'except') {
+                            $except = $this->extractStringValues($optItem->value);
+                        }
+                    }
+                }
+
                 if ($only !== null && $only !== [] && !in_array($targetMethod, $only, true)) {
                     return [];
                 }
@@ -974,16 +1547,34 @@ final class AuthUnprotectedRouteRule extends AbstractRule
                 }
 
                 if ($class->name !== null) {
+                    $classFqcn = PhpSymbolIndex::resolvedNodeName($class, $class->name->toString());
                     $methodGuards = array_merge(
                         $methodGuards,
                         $this->extractControllerMiddleware(
-                            ['class' => $class->name->toString(), 'method' => $method->name->toString()],
+                            ['fqcn' => $classFqcn, 'class' => $class->name->toString(), 'method' => $method->name->toString()],
                             $context
                         )
                     );
                 }
 
                 if ($this->hasAuthMiddleware($methodGuards, $context, $extraAuthMiddleware)) {
+                    continue;
+                }
+
+                if ($this->methodNodeVerifiesSignature($method, $class, $target)) {
+                    continue;
+                }
+                if (
+                    $class->name !== null
+                    && $this->handlerVerifiesSignature(
+                        [
+                            'fqcn' => PhpSymbolIndex::resolvedNodeName($class, $class->name->toString()),
+                            'class' => $class->name->toString(),
+                            'method' => $method->name->toString(),
+                        ],
+                        $context
+                    )
+                ) {
                     continue;
                 }
 
@@ -1027,18 +1618,24 @@ final class AuthUnprotectedRouteRule extends AbstractRule
     {
         $normalized = '/' . ltrim(strtolower(trim($uri)), '/');
 
-        // Match public auth entry endpoints on the trailing segment(s) regardless of prefix (e.g. /workspace/login, /v1/forgot)
-        $segments = array_values(array_filter(explode('/', $normalized), static fn (string $s): bool => $s !== ''));
+        // Strip route parameter placeholders ({token}, {id?}, etc.) so /reset-password/{token} matches reset-password
+        $segments = $this->staticUriSegments($normalized);
         $count = count($segments);
         if ($count >= 1) {
             $last = $segments[$count - 1];
-            if (in_array($last, self::PUBLIC_AUTH_TAIL_SEGMENTS, true)) {
+            if (
+                in_array($last, self::PUBLIC_AUTH_TAIL_SEGMENTS, true)
+                || in_array($last, self::PUBLIC_STOREFRONT_TAIL_SEGMENTS, true)
+            ) {
                 return true;
             }
         }
         if ($count >= 2) {
             $lastTwo = $segments[$count - 2] . '/' . $segments[$count - 1];
-            if (in_array($lastTwo, self::PUBLIC_AUTH_TAIL_PAIRS, true)) {
+            if (
+                in_array($lastTwo, self::PUBLIC_AUTH_TAIL_PAIRS, true)
+                || in_array($lastTwo, self::PUBLIC_STOREFRONT_TAIL_PAIRS, true)
+            ) {
                 return true;
             }
         }
@@ -1055,14 +1652,32 @@ final class AuthUnprotectedRouteRule extends AbstractRule
 
     private function isSensitivePath(string $uri): bool
     {
-        $segments = array_filter(explode('/', strtolower($uri)));
-        foreach ($segments as $segment) {
-            $clean = trim($segment, '{}?');
-            if (in_array($clean, self::SENSITIVE_PATH_KEYWORDS, true)) {
+        // Ignore route parameter placeholders like {token} / {user?} so /reset-password/{token} does not trigger 'token'
+        foreach ($this->staticUriSegments(strtolower($uri)) as $segment) {
+            if (in_array($segment, self::SENSITIVE_PATH_KEYWORDS, true)) {
                 return true;
             }
         }
 
         return false;
+    }
+
+    /**
+     * Returns non-empty lowercase URI path segments with `{param}` / `{param?}` placeholders stripped.
+     *
+     * @return list<string>
+     */
+    private function staticUriSegments(string $uri): array
+    {
+        $out = [];
+        foreach (explode('/', $uri) as $seg) {
+            $seg = trim($seg);
+            if ($seg === '' || preg_match('/^\{[^}]+\}$/', $seg) === 1) {
+                continue;
+            }
+            $out[] = $seg;
+        }
+
+        return $out;
     }
 }

@@ -4,11 +4,21 @@ declare(strict_types=1);
 
 namespace SentinelAudit\Rules\AuthAccess;
 
+use PhpParser\Node\Expr;
+use PhpParser\Node\Expr\Array_;
+use PhpParser\Node\Expr\FuncCall;
+use PhpParser\Node\Expr\New_;
+use PhpParser\Node\Expr\StaticCall;
+use PhpParser\Node\Identifier;
+use PhpParser\Node\Name;
+use PhpParser\Node\Scalar\String_;
+use PhpParser\NodeFinder;
 use SentinelAudit\Core\AbstractRule;
 use SentinelAudit\Core\Category;
 use SentinelAudit\Core\ScanContext;
 use SentinelAudit\Core\ScanTarget;
 use SentinelAudit\Core\Severity;
+use SentinelAudit\Parsers\PhpSymbolIndex;
 
 final class AuthPermissiveCorsRule extends AbstractRule
 {
@@ -19,12 +29,12 @@ final class AuthPermissiveCorsRule extends AbstractRule
 
     public function title(): string
     {
-        return 'Overly permissive CORS configuration or dynamic Origin reflection';
+        return 'Overly permissive CORS/WebSocket origin configuration or dynamic Origin reflection';
     }
 
     public function description(): string
     {
-        return 'Detects wildcard CORS origins ("*"), unanchored allowed_origins_patterns regexes, or dynamic Access-Control-Allow-Origin reflection from request Origin headers.';
+        return 'Detects wildcard CORS/Reverb origins ("*"), unanchored allowed_origins_patterns regexes, dynamic Access-Control-Allow-Origin reflection, and Ratchet WebSocket servers missing OriginCheck (CSWSH).';
     }
 
     public function category(): Category
@@ -60,7 +70,9 @@ final class AuthPermissiveCorsRule extends AbstractRule
         $path = str_replace('\\', '/', strtolower($target->relativePath));
 
         return str_ends_with($path, 'config/cors.php')
-            || stripos($target->content, 'Access-Control-Allow-Origin') !== false;
+            || str_ends_with($path, 'config/reverb.php')
+            || stripos($target->content, 'Access-Control-Allow-Origin') !== false
+            || stripos($target->content, 'WsServer') !== false;
     }
 
     public function analyze(ScanTarget $target, ScanContext $context): array
@@ -78,7 +90,14 @@ final class AuthPermissiveCorsRule extends AbstractRule
             return $this->analyzeCorsFile($target);
         }
 
-        return $this->analyzeDynamicCorsReflection($target);
+        if (str_ends_with($path, 'config/reverb.php')) {
+            return $this->analyzeReverbConfig($target, $context);
+        }
+
+        return array_merge(
+            $this->analyzeDynamicCorsReflection($target),
+            $this->analyzeRatchetWsServer($target, $context)
+        );
     }
 
     /**
@@ -202,6 +221,179 @@ final class AuthPermissiveCorsRule extends AbstractRule
                     }
                 }
             }
+        }
+
+        return $findings;
+    }
+
+    /**
+     * Audits Laravel Reverb `config/reverb.php` for wildcard `'allowed_origins' => ['*']` (CSWSH / CWE-942).
+     *
+     * @return list<\SentinelAudit\Core\Finding>
+     */
+    private function analyzeReverbConfig(ScanTarget $target, ScanContext $context): array
+    {
+        $ast = $context->phpParser->parse($target->content, $target->identifier);
+        if ($ast === null) {
+            return [];
+        }
+
+        $finder = new NodeFinder();
+        $findings = [];
+        $flaggedLines = [];
+
+        foreach ($finder->findInstanceOf($ast, Array_::class) as $arr) {
+            foreach ($arr->items as $item) {
+                if (
+                    $item === null
+                    || !$item->key instanceof String_
+                    || strtolower(trim($item->key->value)) !== 'allowed_origins'
+                ) {
+                    continue;
+                }
+
+                if ($this->exprAllowsWildcardOrigin($item->value)) {
+                    $line = $item->getStartLine();
+                    if (isset($flaggedLines[$line])) {
+                        continue;
+                    }
+                    $flaggedLines[$line] = true;
+
+                    $findings[] = $this->finding(
+                        $target,
+                        'Laravel Reverb config/reverb.php configures allowed_origins with wildcard ("*"), permitting any external origin to open cross-origin WebSocket connections (Cross-Site WebSocket Hijacking / CSWSH, CWE-942).',
+                        'Replace ["*"] in config/reverb.php allowed_origins with an explicit list of trusted frontend origins (e.g. [parse_url(env("APP_URL"), PHP_URL_HOST)] or explicit origin domains).',
+                        $line,
+                        $target->lineAt($line),
+                        Severity::high(),
+                        null,
+                        [],
+                        'CWE-942',
+                    );
+                }
+            }
+        }
+
+        return $findings;
+    }
+
+    private function exprAllowsWildcardOrigin(Expr $expr): bool
+    {
+        if ($expr instanceof String_) {
+            return trim($expr->value) === '*';
+        }
+
+        if ($expr instanceof Array_) {
+            foreach ($expr->items as $item) {
+                if ($item !== null && $this->exprAllowsWildcardOrigin($item->value)) {
+                    return true;
+                }
+            }
+
+            return false;
+        }
+
+        if ($expr instanceof FuncCall && $expr->name instanceof Name) {
+            if (method_exists($expr, 'isFirstClassCallable') && $expr->isFirstClassCallable()) {
+                return false;
+            }
+            $fn = strtolower($expr->name->toString());
+            $args = $expr->getArgs();
+            if ($fn === 'env' && isset($args[1])) {
+                return $this->exprAllowsWildcardOrigin($args[1]->value);
+            }
+            if (in_array($fn, ['explode', 'array_filter', 'array_map'], true)) {
+                foreach ($args as $arg) {
+                    if ($this->exprAllowsWildcardOrigin($arg->value)) {
+                        return true;
+                    }
+                }
+            }
+        }
+
+        return false;
+    }
+
+    /**
+     * Detects Ratchet WebSocket servers (`new WsServer(...)` wrapped in `IoServer::factory` / `HttpServer`)
+     * that omit `Ratchet\Http\OriginCheck`, enabling Cross-Site WebSocket Hijacking (CWE-346).
+     *
+     * @return list<\SentinelAudit\Core\Finding>
+     */
+    private function analyzeRatchetWsServer(ScanTarget $target, ScanContext $context): array
+    {
+        if (stripos($target->content, 'WsServer') === false) {
+            return [];
+        }
+
+        $ast = $context->phpParser->parse($target->content, $target->identifier);
+        if ($ast === null) {
+            return [];
+        }
+
+        $finder = new NodeFinder();
+        $wsServerNodes = [];
+        $hasHttpOrIoServer = false;
+        $hasOriginCheck = false;
+
+        foreach ($finder->findInstanceOf($ast, New_::class) as $newExpr) {
+            if (!$newExpr->class instanceof Name) {
+                continue;
+            }
+            $resolved = strtolower(PhpSymbolIndex::resolvedName($newExpr->class));
+            $short = str_contains($resolved, '\\') ? substr($resolved, (int) strrpos($resolved, '\\') + 1) : $resolved;
+
+            if ($short === 'wsserver') {
+                $wsServerNodes[] = $newExpr;
+            } elseif ($short === 'httpserver' || $short === 'ioserver') {
+                $hasHttpOrIoServer = true;
+            } elseif ($short === 'origincheck') {
+                $hasOriginCheck = true;
+            }
+        }
+
+        if ($wsServerNodes === [] || $hasOriginCheck) {
+            return [];
+        }
+
+        if (!$hasHttpOrIoServer) {
+            foreach ($finder->findInstanceOf($ast, StaticCall::class) as $sc) {
+                if (!$sc->class instanceof Name || !$sc->name instanceof Identifier) {
+                    continue;
+                }
+                $resolved = strtolower(PhpSymbolIndex::resolvedName($sc->class));
+                $short = str_contains($resolved, '\\') ? substr($resolved, (int) strrpos($resolved, '\\') + 1) : $resolved;
+                if ($short === 'ioserver' && strtolower($sc->name->toString()) === 'factory') {
+                    $hasHttpOrIoServer = true;
+                    break;
+                }
+            }
+        }
+
+        if (!$hasHttpOrIoServer) {
+            return [];
+        }
+
+        $findings = [];
+        $flaggedLines = [];
+        foreach ($wsServerNodes as $wsNode) {
+            $line = $wsNode->getStartLine();
+            if (isset($flaggedLines[$line])) {
+                continue;
+            }
+            $flaggedLines[$line] = true;
+
+            $findings[] = $this->finding(
+                $target,
+                'Ratchet WsServer is wrapped in IoServer/HttpServer without Ratchet\\Http\\OriginCheck, allowing any website to establish cross-origin WebSocket connections (Cross-Site WebSocket Hijacking / CSWSH, CWE-346).',
+                'Wrap WsServer with new \\Ratchet\\Http\\OriginCheck(new WsServer(...), ["trusted-origin.example"]) inside HttpServer to validate the WebSocket Origin header.',
+                $line,
+                $target->lineAt($line),
+                Severity::high(),
+                null,
+                [],
+                'CWE-346',
+            );
         }
 
         return $findings;

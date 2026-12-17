@@ -325,3 +325,86 @@ $resetUrl = rtrim((string) config('app.url'), '/') . '/reset/' . $token;
 
 $stats = Cache::remember('user_dashboard:' . $request->user()->id, 600, fn () => $request->user()->stats());
 ```
+
+---
+
+## `PAYMENT_WEBHOOK_SECURITY`
+- **Severity:** Critical
+- **CWE / OWASP:** CWE-345 · A08:2021
+- **What it catches:**
+  - Unverified Stripe or payment webhook handlers processing events (`checkout.session.completed`, `payment_intent.succeeded`, `invoice.paid`, `Event::constructFrom(json_decode(...))`) without cryptographic signature verification (`Webhook::constructEvent()`, `WebhookSignature::verifyHeader()`, `hash_hmac()` + `hash_equals()`, or Laravel Cashier's `WebhookController`).
+  - Client-controlled payment prices, amounts, or discounts passed directly from user input (including `(int)` casts) into `PaymentIntent::create()`, `Charge::create()`, `Session::create()`, or `->charge()`.
+
+### Vulnerable
+```php
+public function webhook(Request $request) {
+    $event = \Stripe\Event::constructFrom(json_decode($request->getContent(), true));
+    if ($event->type === 'checkout.session.completed') {
+        $this->fulfillOrder($event->data->object);
+    }
+}
+
+public function checkout(Request $request) {
+    return \Stripe\PaymentIntent::create([
+        'amount' => (int) $request->input('amount'),
+        'currency' => 'gbp',
+    ]);
+}
+```
+
+### Safe
+```php
+public function webhook(Request $request) {
+    $event = \Stripe\Webhook::constructEvent(
+        $request->getContent(),
+        (string) $request->header('Stripe-Signature'),
+        config('services.stripe.webhook_secret')
+    );
+    if ($event->type === 'checkout.session.completed') {
+        $this->fulfillOrder($event->data->object);
+    }
+}
+
+public function checkout(Request $request, Plan $plan) {
+    return \Stripe\PaymentIntent::create([
+        'amount' => $plan->price_pence,
+        'currency' => 'gbp',
+    ]);
+}
+```
+
+---
+
+## `GRAPHQL_SECURITY`
+- **Severity:** Medium
+- **CWE / OWASP:** CWE-200 · A05:2021
+- **What it catches:**
+  - GraphQL introspection left explicitly enabled in production (`disable_introspection => false`, `DisableIntrospection::DISABLED`, `introspection: true` without an env/debug guard).
+  - Missing or disabled query depth / complexity limits (`max_query_depth => 0|null`, `max_query_complexity => 0|null`, or `GraphQL::executeQuery()` without `QueryDepth`/`QueryComplexity` rules).
+  - Unconditional GraphiQL / Playground endpoints or `DebugFlag::INCLUDE_TRACE` without `APP_DEBUG`/`NODE_ENV` guards.
+
+### Vulnerable
+```php
+// config/lighthouse.php
+return [
+    'security' => [
+        'max_query_complexity' => 0,
+        'max_query_depth' => 0,
+        'disable_introspection' => \GraphQL\Validator\Rules\DisableIntrospection::DISABLED,
+    ],
+];
+```
+
+### Safe
+```php
+// config/lighthouse.php
+return [
+    'security' => [
+        'max_query_complexity' => 250,
+        'max_query_depth' => 10,
+        'disable_introspection' => env('APP_DEBUG', false)
+            ? \GraphQL\Validator\Rules\DisableIntrospection::DISABLED
+            : \GraphQL\Validator\Rules\DisableIntrospection::ENABLED,
+    ],
+];
+```

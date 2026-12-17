@@ -20,7 +20,7 @@ use SentinelAudit\Core\Severity;
 
 final class PhpWeakCryptoHashRule extends AbstractRule
 {
-    private const SENSITIVE_NAME_REGEX = '/password|passwd|pwd|secret|token|auth|api_?key|signing_?key|encryption_?key|private_?key|\bcode\b|session|reset|otp|csrf|nonce|sig(?:nature)?|hmac|hash/i';
+    private const SENSITIVE_NAME_REGEX = '/password|passwd|(?<![a-z])(?:pass|pwd)(?![a-z])|(?-i:(?<=[a-z])(?:Pass|Pwd)(?![a-zA-Z]))|secret|token|auth|api_?key|signing_?key|encryption_?key|private_?key|\bcode\b|session|reset|otp|csrf|nonce|sig(?:nature)?|hmac|hash/i';
     private const WEAK_CIPHERS_REGEX = '/(?:ecb|des|rc4|rc2|bf-|cast5|idea|seed)/i';
 
     public function id(): string

@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace SentinelAudit\Reporters;
 
+use SentinelAudit\Cli\Application;
 use SentinelAudit\Core\RuleRegistry;
 use SentinelAudit\Core\ScanResult;
 
@@ -107,7 +108,7 @@ final class SarifReporter implements ReporterInterface
                     'tool' => [
                         'driver' => [
                             'name' => 'Sentinel Audit',
-                            'version' => '1.2.1',
+                            'version' => Application::VERSION,
                             'informationUri' => 'https://github.com/Kingmallin/sentinel-audit',
                             'rules' => $ruleDefs,
                         ],
@@ -117,6 +118,9 @@ final class SarifReporter implements ReporterInterface
             ],
         ];
 
-        return json_encode($sarif, JSON_PRETTY_PRINT | JSON_UNESCAPED_SLASHES | JSON_THROW_ON_ERROR) . "\n";
+        return json_encode(
+            $sarif,
+            JSON_PRETTY_PRINT | JSON_UNESCAPED_SLASHES | JSON_INVALID_UTF8_SUBSTITUTE | JSON_THROW_ON_ERROR
+        ) . "\n";
     }
 }

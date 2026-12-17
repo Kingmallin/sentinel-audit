@@ -13,6 +13,8 @@ final class ScanTarget
     public string $content;
     /** @var array<string, mixed> */
     public array $metadata;
+    /** @var list<string>|null */
+    private ?array $cachedLines = null;
 
     /**
      * @param array<string, mixed> $metadata
@@ -57,6 +59,26 @@ final class ScanTarget
         return $this->type === TargetType::phpRuntime();
     }
 
+    public function isComposerAudit(): bool
+    {
+        return $this->type === TargetType::composerAudit();
+    }
+
+    /**
+     * @param array<string, mixed> $auditData
+     */
+    public static function composerAudit(string $lockRelativePath, array $auditData, string $lockContent = ''): self
+    {
+        return new self(
+            'composer-audit://' . $lockRelativePath,
+            $lockRelativePath,
+            TargetType::composerAudit(),
+            'composer-audit',
+            $lockContent,
+            ['composer_audit' => $auditData]
+        );
+    }
+
     /**
      * @param array<string, string>|null $ini
      */
@@ -66,6 +88,8 @@ final class ScanTarget
             'cgi.fix_pathinfo' => (string) ini_get('cgi.fix_pathinfo'),
             'session.upload_progress.enabled' => (string) ini_get('session.upload_progress.enabled'),
             'session.save_handler' => (string) ini_get('session.save_handler'),
+            'opcache.jit' => (string) ini_get('opcache.jit'),
+            'opcache.jit_buffer_size' => (string) ini_get('opcache.jit_buffer_size'),
         ];
 
         return new self(
@@ -89,11 +113,27 @@ final class ScanTarget
      */
     public function lines(): array
     {
-        if ($this->content === '') {
-            return [];
+        if ($this->cachedLines !== null) {
+            return $this->cachedLines;
         }
 
-        return preg_split('/\R/', $this->content) ?: [];
+        if ($this->content === '') {
+            return $this->cachedLines = [];
+        }
+
+        return $this->cachedLines = (preg_split('/\R/', $this->content) ?: []);
+    }
+
+    public function sliceLines(int $startLine, int $endLine): string
+    {
+        $lines = $this->lines();
+        if ($lines === []) {
+            return '';
+        }
+        $start = max(0, $startLine - 1);
+        $end = max($start, $endLine - 1);
+
+        return implode("\n", array_slice($lines, $start, $end - $start + 1));
     }
 
     public function lineAt(int $lineNumber): ?string
@@ -106,10 +146,12 @@ final class ScanTarget
 
     public function lineFromOffset(int $byteOffset): int
     {
-        if ($byteOffset <= 0) {
+        if ($byteOffset <= 0 || $this->content === '') {
             return 1;
         }
 
-        return substr_count(substr($this->content, 0, $byteOffset), "\n") + 1;
+        $len = min($byteOffset, strlen($this->content));
+
+        return substr_count($this->content, "\n", 0, $len) + 1;
     }
 }

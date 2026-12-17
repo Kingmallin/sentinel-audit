@@ -16,6 +16,7 @@ use SentinelAudit\Core\Category;
 use SentinelAudit\Core\ScanContext;
 use SentinelAudit\Core\ScanTarget;
 use SentinelAudit\Core\Severity;
+use SentinelAudit\Parsers\TaintState;
 
 /**
  * Detects high-impact PHP/Laravel injection classes:
@@ -79,21 +80,23 @@ final class PhpDangerousInjectionRule extends AbstractRule
 
         foreach ($context->taintAnalyzer->analyzeScopes($ast) as $scope) {
             $stmts = $scope['stmts'];
-            $tainted = $scope['taintedVars'];
 
             // 1. Blade::render($tainted) — Server-Side Template Injection -> RCE (CWE-1336)
             foreach ($finder->findInstanceOf($stmts, StaticCall::class) as $call) {
                 if (!$call->class instanceof Name || !$call->name instanceof Identifier) {
                     continue;
                 }
-                if (strtolower($call->class->getLast()) === 'blade' && in_array(strtolower($call->name->toString()), ['render', 'compileString'], true)) {
+                if (method_exists($call, 'isFirstClassCallable') && $call->isFirstClassCallable()) {
+                    continue;
+                }
+                if (strtolower($call->class->getLast()) === 'blade' && in_array(strtolower($call->name->toString()), ['render', 'compilestring'], true)) {
                     $args = $call->getArgs();
                     if ($args !== [] && !$args[0]->value instanceof String_) {
                         $line = $call->getStartLine();
                         $findings[] = $this->finding(
                             $target,
-                            'Blade::render() compiles and executes a dynamic template string. Passing user input enables Server-Side Template Injection (SSTI) and arbitrary PHP code execution (CWE-1336).',
-                            'Never pass user-supplied strings to Blade::render(). Render a static Blade view file and pass user data only as escaped template variables.',
+                            sprintf('Blade::%s() compiles and executes a dynamic template string. Passing user input enables Server-Side Template Injection (SSTI) and arbitrary PHP code execution (CWE-1336).', $call->name->toString()),
+                            'Never pass user-supplied strings to Blade::render() or Blade::compileString(). Render a static Blade view file and pass user data only as escaped template variables.',
                             $line,
                             $target->lineAt($line),
                             Severity::critical(),
@@ -103,8 +106,20 @@ final class PhpDangerousInjectionRule extends AbstractRule
             }
 
             // 2. extract(), ldap_search(), mail(), fputcsv()
-            foreach ($finder->findInstanceOf($stmts, FuncCall::class) as $call) {
+            $funcCalls = $finder->findInstanceOf($stmts, FuncCall::class);
+            $scopeHasLdapEscape = false;
+            foreach ($funcCalls as $fc) {
+                if ($fc->name instanceof Name && strtolower($fc->name->toString()) === 'ldap_escape') {
+                    $scopeHasLdapEscape = true;
+                    break;
+                }
+            }
+
+            foreach ($funcCalls as $call) {
                 if (!$call->name instanceof Name) {
+                    continue;
+                }
+                if (method_exists($call, 'isFirstClassCallable') && $call->isFirstClassCallable()) {
                     continue;
                 }
                 $fn = strtolower($call->name->toString());
@@ -113,7 +128,7 @@ final class PhpDangerousInjectionRule extends AbstractRule
 
                 // extract($_REQUEST / $_POST / $_GET / $_COOKIE)
                 if ($fn === 'extract' && $args !== []) {
-                    $src = $context->taintAnalyzer->taintSource($args[0]->value, $tainted);
+                    $src = $context->taintAnalyzer->taintSourceForScope($args[0]->value, $scope, TaintState::CODE);
                     $hasExtrSkip = isset($args[1]) && $args[1]->value instanceof ConstFetch
                         && strtoupper($args[1]->value->name->toString()) === 'EXTR_SKIP';
 
@@ -132,8 +147,8 @@ final class PhpDangerousInjectionRule extends AbstractRule
 
                 // ldap_search($ldap, $dn, $taintedFilter)
                 if (in_array($fn, ['ldap_search', 'ldap_list', 'ldap_read'], true) && count($args) >= 3) {
-                    $src = $context->taintAnalyzer->taintSource($args[2]->value, $tainted);
-                    if ($src !== null && !str_contains($target->content, 'ldap_escape')) {
+                    $src = $context->taintAnalyzer->taintSourceForScope($args[2]->value, $scope, TaintState::ALL_INJECTION);
+                    if ($src !== null && !$scopeHasLdapEscape) {
                         $findings[] = $this->finding(
                             $target,
                             sprintf('%s() builds an LDAP filter from untrusted input (%s) without ldap_escape(), enabling LDAP injection and authentication bypass (CWE-90).', $fn, $src),
@@ -146,25 +161,43 @@ final class PhpDangerousInjectionRule extends AbstractRule
                     continue;
                 }
 
-                // mail($to, $subject, $msg, $taintedHeaders)
-                if ($fn === 'mail' && count($args) >= 4) {
-                    $src = $context->taintAnalyzer->taintSource($args[3]->value, $tainted);
-                    if ($src !== null) {
-                        $findings[] = $this->finding(
-                            $target,
-                            sprintf('mail() includes untrusted input (%s) in additional email headers, allowing CRLF header/BCC injection (CWE-93).', $src),
-                            'Use Symfony Mailer / Laravel Mail instead of raw mail(), strip CR/LF characters, and never place user input directly in From/header lines.',
-                            $line,
-                            $target->lineAt($line),
-                            Severity::medium(),
-                        );
+                // mail($to, $subject, $msg, $additional_headers, $additional_params) — handle PHP 8 named args properly!
+                if ($fn === 'mail') {
+                    $headersExpr = null;
+                    foreach ($args as $idx => $arg) {
+                        if ($arg->name !== null) {
+                            $argName = strtolower($arg->name->toString());
+                            if ($argName === 'additional_headers') {
+                                $headersExpr = $arg->value;
+                                break;
+                            }
+                            if ($argName === 'additional_params') {
+                                continue;
+                            }
+                        } elseif ($idx === 3) {
+                            $headersExpr = $arg->value;
+                            break;
+                        }
+                    }
+                    if ($headersExpr !== null) {
+                        $src = $context->taintAnalyzer->taintSourceForScope($headersExpr, $scope, TaintState::HEADER);
+                        if ($src !== null) {
+                            $findings[] = $this->finding(
+                                $target,
+                                sprintf('mail() includes untrusted input (%s) in additional email headers, allowing CRLF header/BCC injection (CWE-93).', $src),
+                                'Use Symfony Mailer / Laravel Mail instead of raw mail(), strip CR/LF characters, and never place user input directly in From/header lines.',
+                                $line,
+                                $target->lineAt($line),
+                                Severity::medium(),
+                            );
+                        }
                     }
                     continue;
                 }
 
                 // fputcsv($out, $row) without formula-prefix sanitization (CWE-1236)
                 if ($fn === 'fputcsv' && count($args) >= 2) {
-                    $scopeText = $this->scopeSlice($target, $scope['node']);
+                    $scopeText = $this->scopeSlice($target, $scope['node'], $stmts);
                     $hasFormulaGuard = preg_match('/[\'"]\s*[=+\-@]|preg_match\s*\([^)]*[=+\-@]|csv_escape|sanitizeCsv/i', $scopeText) === 1;
                     if (!$hasFormulaGuard && str_contains($scopeText, 'php://output')) {
                         $findings[] = $this->finding(
@@ -183,10 +216,25 @@ final class PhpDangerousInjectionRule extends AbstractRule
         return $findings;
     }
 
-    private function scopeSlice(ScanTarget $target, ?\PhpParser\Node $node): string
+    /**
+     * @param list<\PhpParser\Node> $stmts
+     */
+    private function scopeSlice(ScanTarget $target, ?\PhpParser\Node $node, array $stmts = []): string
     {
         if ($node === null) {
-            return $target->content;
+            if ($stmts === []) {
+                return $target->content;
+            }
+            $chunks = [];
+            foreach ($stmts as $stmt) {
+                $start = $stmt->getStartLine();
+                $end = $stmt->getEndLine();
+                if ($start > 0 && $end >= $start) {
+                    $chunks[] = $target->sliceLines($start, $end);
+                }
+            }
+
+            return implode("\n", $chunks);
         }
         $lines = $target->lines();
         $start = max(0, $node->getStartLine() - 1);

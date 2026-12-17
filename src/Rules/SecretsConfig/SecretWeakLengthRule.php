@@ -15,6 +15,29 @@ final class SecretWeakLengthRule extends AbstractRule
     private const SECRET_KEY_REGEX = '/(?:^|_)(?:APP_KEY|JWT_SECRET|AUTH_SECRET|SECRET|SECRET_KEY|API_SECRET|SIGNING_KEY|ENCRYPTION_KEY|PRIVATE_KEY|CLIENT_SECRET|WEBHOOK_SECRET|SESSION_SECRET|TOKEN_SECRET|HMAC_KEY)$/i';
     private const PASSWORD_KEY_REGEX = '/(?:^|_)(?:PASSWORD|PASSWD|DB_PASS|REDIS_PASS|MAIL_PASS|SMTP_PASS)$/i';
 
+    private const EXTERNAL_SAAS_EMPTY_DEFAULT_KEYS = [
+        'ALGOLIA_SECRET',
+        'STRIPE_SECRET',
+        'STRIPE_KEY',
+        'OPENAI_API_KEY',
+        'ANTHROPIC_API_KEY',
+        'AWS_SECRET_ACCESS_KEY',
+        'MAILGUN_SECRET',
+        'POSTMARK_TOKEN',
+        'TWILIO_AUTH_TOKEN',
+        'SENDGRID_API_KEY',
+        'PUSHER_APP_SECRET',
+        'RESEND_KEY',
+        'PAYPAL_CLIENT_SECRET',
+        'GITHUB_CLIENT_SECRET',
+        'GOOGLE_CLIENT_SECRET',
+        'SENTRY_DSN',
+        'SLACK_BOT_USER_OAUTH_TOKEN',
+    ];
+
+    private const EXTERNAL_SAAS_PROVIDER_PREFIX_REGEX = '/^(?:ALGOLIA|STRIPE|OPENAI|ANTHROPIC|AWS|MAILGUN|POSTMARK|TWILIO|SENDGRID|PUSHER|RESEND|PAYPAL|GITHUB|GOOGLE|FACEBOOK|TWITTER|GITLAB|BITBUCKET|DISCORD|SENTRY|SLACK|SCOUT_ALGOLIA)_/i';
+    private const SIGNING_OR_AUTH_SECRET_REGEX = '/(?:APP_KEY|JWT_SECRET|WEBHOOK_SECRET|SIGNING_SECRET|SIGNING_KEY|HMAC_SECRET|HMAC_KEY|SESSION_SECRET|COOKIE_SECRET|PARTNER_SECRET|TOKEN_SECRET|AUTH_SECRET|ENCRYPTION_KEY)/i';
+
     private const WEAK_DEFAULTS = [
         'secret', 'password', 'passwd', 'changeme', 'change_me', 'default', 'admin', 'root',
         '123456', '12345678', '123456789', 'qwerty', 'test', 'testing', 'laravel', 'supersecret',
@@ -200,7 +223,7 @@ final class SecretWeakLengthRule extends AbstractRule
             $required = $isPassword ? $minPasswordLen : $minSecretLen;
 
             if ($fallback === '') {
-                if (!$isSecret) {
+                if (!$isSecret || $this->isExternalSaasApiKey($key)) {
                     continue;
                 }
                 $findings[] = $this->finding(
@@ -302,6 +325,19 @@ final class SecretWeakLengthRule extends AbstractRule
         }
 
         return strlen($value);
+    }
+
+    private function isExternalSaasApiKey(string $key): bool
+    {
+        $upper = strtoupper(trim($key));
+        if (in_array($upper, self::EXTERNAL_SAAS_EMPTY_DEFAULT_KEYS, true)) {
+            return true;
+        }
+        if (preg_match(self::SIGNING_OR_AUTH_SECRET_REGEX, $upper) === 1) {
+            return false;
+        }
+
+        return preg_match(self::EXTERNAL_SAAS_PROVIDER_PREFIX_REGEX, $upper) === 1;
     }
 
     private function mask(string $value): string

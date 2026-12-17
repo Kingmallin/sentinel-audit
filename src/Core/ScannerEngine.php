@@ -5,8 +5,8 @@ declare(strict_types=1);
 namespace SentinelAudit\Core;
 
 use SentinelAudit\Config\Config;
-use SentinelAudit\Parsers\CrossFileTaintIndex;
 use SentinelAudit\Parsers\PhpAstParser;
+use SentinelAudit\Parsers\PhpTaintAnalyzer;
 use SentinelAudit\Parsers\ProjectSchema;
 use SentinelAudit\Parsers\SchemaExtractor;
 
@@ -32,12 +32,14 @@ final class ScannerEngine
     /**
      * @param list<ScanTarget> $targets
      * @param list<string> $collectorErrors
+     * @param list<string>|null $reportOnlyPaths Optional allowlist of relativePaths to report findings on (other targets provide context only, e.g. --changed mode)
      */
     public function scan(
         array $targets,
         Config $config,
         ?string $rootDir = null,
-        array $collectorErrors = []
+        array $collectorErrors = [],
+        ?array $reportOnlyPaths = null
     ): ScanResult {
         $start = microtime(true);
 
@@ -46,14 +48,31 @@ final class ScannerEngine
             : new ProjectSchema($config->knownTables, $config->knownColumns);
 
         $allRelativePaths = [];
+        $seenAllRelativePaths = [];
         $targetsByPath = [];
         foreach ($targets as $t) {
-            $allRelativePaths[] = $t->relativePath;
-            $targetsByPath[$t->relativePath] = $t;
+            $normPath = self::normalizeRelativePath($t->relativePath);
+            if (!isset($seenAllRelativePaths[$normPath])) {
+                $seenAllRelativePaths[$normPath] = true;
+                $allRelativePaths[] = $t->relativePath;
+            }
+            if ($t->isComposerAudit()) {
+                $targetsByPath['__composer_audit__:' . $t->relativePath] = $t;
+            } else {
+                $targetsByPath[$t->relativePath] = $t;
+            }
+        }
+
+        $reportFilter = null;
+        if ($reportOnlyPaths !== null) {
+            $reportFilter = [];
+            foreach ($reportOnlyPaths as $p) {
+                $reportFilter[self::normalizeRelativePath($p)] = true;
+            }
         }
 
         $phpParser = new PhpAstParser();
-        $crossFileIndex = CrossFileTaintIndex::build($targets, $phpParser);
+        $taintAnalyzer = new PhpTaintAnalyzer();
 
         $context = new ScanContext(
             $config,
@@ -61,8 +80,14 @@ final class ScannerEngine
             $rootDir,
             $allRelativePaths,
             $targetsByPath,
-            $crossFileIndex,
+            null, // Built lazily only when PHP_CROSS_FILE_TAINT runs
             $phpParser,
+            $taintAnalyzer,
+            null,
+            null,
+            null,
+            null,
+            null // Built lazily only when PHP symbol/cross-file rules run
         );
 
         $baselineFingerprints = $config->baseline !== null
@@ -74,14 +99,28 @@ final class ScannerEngine
             static fn (RuleInterface $rule): bool => $config->isRuleEnabled($rule)
         ));
 
-        $findings = [];
-        $suppressedCount = 0;
+        $rawFindings = [];
+        $inlineSuppressionsByPath = [];
         $errors = $collectorErrors;
+        $reportedTargetCount = 0;
+        $reportedPaths = [];
+        $seenReportedPaths = [];
 
         foreach ($targets as $target) {
-            $inlineSuppressions = $target->isFile()
-                ? $this->suppressionParser->parse($target->content)
-                : ['file' => [], 'lines' => []];
+            $normTargetPath = self::normalizeRelativePath($target->relativePath);
+            if ($reportFilter !== null && !isset($reportFilter[$normTargetPath])) {
+                continue;
+            }
+
+            if (!isset($seenReportedPaths[$normTargetPath])) {
+                $seenReportedPaths[$normTargetPath] = true;
+                $reportedTargetCount++;
+                $reportedPaths[] = $target->relativePath;
+            }
+
+            if ($target->isFile()) {
+                $inlineSuppressionsByPath[$target->relativePath] = $this->suppressionParser->parse($target->content, $target->language);
+            }
 
             foreach ($enabledRules as $rule) {
                 if (!$rule->supports($target)) {
@@ -115,33 +154,72 @@ final class ScannerEngine
                         continue;
                     }
 
-                    if (
-                        $this->suppressionParser->isSuppressed($inlineSuppressions, $finding->ruleId, $finding->line)
-                        || $config->isFindingIgnored($finding)
-                        || isset($baselineFingerprints[$finding->fingerprint()])
-                    ) {
-                        $suppressedCount++;
-                        continue;
-                    }
-
-                    $findings[] = $finding;
+                    $rawFindings[] = $finding;
                 }
             }
         }
 
-        // Deduplicate identical findings (ruleId + target + line + description)
+        // Deduplicate BEFORE suppression accounting so suppressedCount is exact
         $unique = [];
-        $deduped = [];
-        foreach ($findings as $finding) {
+        $dedupedAll = [];
+        foreach ($rawFindings as $finding) {
             $key = $finding->ruleId . '|' . $finding->target . '|' . ($finding->line ?? 0) . '|' . md5($finding->description);
             if (!isset($unique[$key])) {
                 $unique[$key] = true;
-                $deduped[] = $finding;
+                $dedupedAll[] = $finding;
             }
         }
 
-        // Sort: highest severity first, then target path, then line number
-        usort($deduped, static function (Finding $a, Finding $b): int {
+        $findings = [];
+        $suppressedBreakdown = ['inline' => 0, 'baseline' => 0, 'config' => 0];
+        $suppressedDetails = [];
+
+        foreach ($dedupedAll as $finding) {
+            $inlineMap = $inlineSuppressionsByPath[$finding->target] ?? null;
+            if ($inlineMap !== null) {
+                $inlineMatch = $this->suppressionParser->matchSuppression($inlineMap, $finding->ruleId, $finding->line);
+                if ($inlineMatch !== null) {
+                    $suppressedBreakdown['inline']++;
+                    $suppressedDetails[] = [
+                        'rule_id' => $finding->ruleId,
+                        'target' => $finding->target,
+                        'line' => $finding->line,
+                        'source' => 'inline',
+                        'reason' => $inlineMatch['reason'],
+                    ];
+                    continue;
+                }
+            }
+
+            if ($config->isFindingIgnored($finding)) {
+                $suppressedBreakdown['config']++;
+                $suppressedDetails[] = [
+                    'rule_id' => $finding->ruleId,
+                    'target' => $finding->target,
+                    'line' => $finding->line,
+                    'source' => 'config',
+                    'reason' => null,
+                ];
+                continue;
+            }
+
+            if (isset($baselineFingerprints[$finding->fingerprint()])) {
+                $suppressedBreakdown['baseline']++;
+                $suppressedDetails[] = [
+                    'rule_id' => $finding->ruleId,
+                    'target' => $finding->target,
+                    'line' => $finding->line,
+                    'source' => 'baseline',
+                    'reason' => null,
+                ];
+                continue;
+            }
+
+            $findings[] = $finding;
+        }
+
+        // Sort: highest severity first, then target path, then line number, then ruleId & description
+        usort($findings, static function (Finding $a, Finding $b): int {
             $sevCmp = $b->severity->weight() <=> $a->severity->weight();
             if ($sevCmp !== 0) {
                 return $sevCmp;
@@ -150,18 +228,38 @@ final class ScannerEngine
             if ($targetCmp !== 0) {
                 return $targetCmp;
             }
+            $lineCmp = ($a->line ?? 0) <=> ($b->line ?? 0);
+            if ($lineCmp !== 0) {
+                return $lineCmp;
+            }
+            $ruleCmp = strcmp($a->ruleId, $b->ruleId);
+            if ($ruleCmp !== 0) {
+                return $ruleCmp;
+            }
 
-            return ($a->line ?? 0) <=> ($b->line ?? 0);
+            return strcmp($a->description, $b->description);
         });
 
+        $totalSuppressed = $suppressedBreakdown['inline'] + $suppressedBreakdown['baseline'] + $suppressedBreakdown['config'];
+
         return new ScanResult(
-            $deduped,
-            count($targets),
+            $findings,
+            $reportedTargetCount,
             count($enabledRules),
-            $suppressedCount,
+            $totalSuppressed,
             round(microtime(true) - $start, 4),
             $errors,
-            $allRelativePaths,
+            $reportedPaths,
+            $suppressedBreakdown,
+            $suppressedDetails
         );
+    }
+
+    private static function normalizeRelativePath(string $path): string
+    {
+        $normalized = str_replace('\\', '/', $path);
+        $stripped = preg_replace('#^(?:\./|/)+#', '', $normalized);
+
+        return $stripped !== null ? $stripped : $normalized;
     }
 }

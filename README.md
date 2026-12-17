@@ -6,10 +6,12 @@
 
 An extensible Composer security scanner for **PHP, Laravel, Vue, compiled static sites (`dist/`/`build/`), and live web applications (DAST)**—with granular configuration/ignore controls, declarative custom rules, baseline support, and SARIF 2.1.0 output.
 
+> **Authorized Use Only:** By using Sentinel Audit, you agree to scan **only** systems, repositories, and live domains that you own or have explicit prior written consent to test. Live remote URL scans require the `--authorized` flag (or `"live": { "authorized": true }`). See [LEGAL.md](LEGAL.md) for the full Acceptable Use Policy & Liability Disclaimer.
+
 ## Key Capabilities
 
 - **Legacy PHP 7.4+ Ready:** Runs natively on **PHP 7.4 through 8.5+**; automatically emits an upfront **upgrade-to-PHP-8.2+ warning** (`PHP_RUNTIME_CVE`) on legacy/EOL runtimes, falls back to PHP 7.4/7.0 AST parsing for legacy codebases, and scans all `.php`/`.phtml`/`.php5`/`.php7`/`.inc`, `.html`/`.htm`/`.index`/`.shtml`/`.xhtml`/`.tpl` pages (including embedded `<?php` blocks and inline `<script>` tags).
-- **Repo-Level Static Analysis:** PHP AST scanning (`nikic/php-parser`), intra-procedural and cross-file taint tracking, Laravel routes/controllers/models/configs, **Doctrine ORM/DBAL & `laravel-doctrine/orm`** (DQL/native SQL/QueryBuilder sinks, repository cross-file taint, IDOR, and automatic `#[ORM\Entity]`/`#[ORM\Table]`/`#[ORM\Column]`/migration schema discovery), custom middleware resolution (`bootstrap/app.php`, `Kernel.php`, `::class`, controller `$this->middleware()`, PHP 8 `#[Route]`/`#[IsGranted]` attributes), Blade templates, HTML, Vue SFCs (`.vue`), JS/TS, `.env`, and auto-discovered DB tables/columns.
+- **Repo-Level Static Analysis & Native Multi-Hop Taint:** PHP AST scanning (`nikic/php-parser`), statement-sequential sink-aware bitmask taint (`TaintState`), **native multi-hop inter-procedural taint** (up to 6 hops across services, constructor DI properties, DTOs, helpers, traits/interfaces, Eloquent scopes, and Laravel Jobs — zero Psalm required), Laravel/Inertia/Livewire/Stripe/S3 rules, **Doctrine ORM/DBAL & `laravel-doctrine/orm`**, custom middleware resolution, Blade, HTML, Vue SFCs, JS/TS, `.env`, Dockerfile/Nginx/Apache hardening, and supply-chain / `composer audit` CVE scanning.
 - **Compiled / Static Site Scanning:** Inspects `dist/`, `build/`, and `public/build/` outputs for exposed sourcemaps (`.js.map`), baked-in secrets, insecure forms, and unsafe scripts.
 - **Laravel Runtime Introspection:** Auto-discovered `SentinelServiceProvider` and `php artisan sentinel:scan --runtime` audit live registered routes, middleware stacks, resolved `config()` values, secrets, and Eloquent models.
 - **Live Site DAST Scanning:** Crawls same-origin pages and linked JS bundles to catch client-controlled DB inputs (`<input name="delete" value="users">`), missing CSRF tokens, missing HTTP security headers, insecure cookies, debug stack-trace leaks, reflected XSS, and exposed sensitive paths (`/.env`, `/.git/HEAD`, `/phpinfo.php`, etc.).
@@ -57,45 +59,63 @@ vendor/bin/sentinel-audit scan . --no-compiled
 # Include tests/ directories (excluded by default to avoid noise on test fixtures)
 vendor/bin/sentinel-audit scan . --include-tests
 
-# Output JSON or SARIF 2.1.0 for GitHub Code Scanning / CI
+# Compact summary table or grouped output (great for initial audits!)
+vendor/bin/sentinel-audit scan . --summary
+vendor/bin/sentinel-audit scan . --group-by=rule
+
+# PR / git-diff mode — scan only changed files since main (or local edits)
+vendor/bin/sentinel-audit scan . --changed
+vendor/bin/sentinel-audit scan . --since=origin/main
+
+# Include live Composer dependency CVEs (`composer audit`)
+vendor/bin/sentinel-audit scan . --with-composer-audit
+
+# Generate a self-contained offline HTML report, JSON, or SARIF 2.1.0
+vendor/bin/sentinel-audit scan . --format=html --output=sentinel-report.html
 vendor/bin/sentinel-audit scan . --format=sarif --output=sentinel.sarif
 vendor/bin/sentinel-audit scan . --format=json
 ```
 
 ### 2. Scan a Live Site (DAST)
 
-> Only scan systems and URLs you own or have explicit authorization to test.
+> **Authorized Use Only ([LEGAL.md](LEGAL.md)):** Only scan domains and systems you own or have explicit prior written authorization to test. Local loopback targets (`localhost`, `127.0.0.1`, `*.test`) work directly; remote domains require `--authorized` (or `"live": { "authorized": true }` in config) before any HTTP request is sent.
 
 ```bash
-# Crawl and audit a live site (headers, cookies, rendered forms, linked JS bundles, sensitive paths)
-vendor/bin/sentinel-audit scan https://staging.example.com --crawl-depth=2 --max-pages=20
+# Scan a local dev server (no extra flag needed for localhost / 127.0.0.1 / *.test)
+vendor/bin/sentinel-audit scan http://localhost:8000
+
+# Crawl and audit an authorized staging/production domain you own
+vendor/bin/sentinel-audit scan https://staging.example.com --authorized --crawl-depth=2 --max-pages=20
 
 # Authenticated live scan (passing session cookie or bearer token)
-vendor/bin/sentinel-audit scan --url=https://staging.example.com -H "Authorization: Bearer YOUR_TOKEN"
+vendor/bin/sentinel-audit scan --url=https://staging.example.com --authorized -H "Authorization: Bearer YOUR_TOKEN"
 
-# Hybrid scan: repo + live staging URL in one run
-vendor/bin/sentinel-audit scan . --url=https://staging.example.com
+# Hybrid scan: repo + authorized live staging URL in one run
+vendor/bin/sentinel-audit scan . --url=https://staging.example.com --authorized
 ```
 
 ### 3. Laravel Artisan Command (with Runtime Introspection)
 
 ```bash
 php artisan sentinel:scan --runtime
-php artisan sentinel:scan --runtime --url=https://staging.example.com --format=sarif --output=report.sarif
+php artisan sentinel:scan --runtime --url=https://staging.example.com --authorized --format=sarif --output=report.sarif
 php artisan sentinel:rules
 ```
 
-### 4. Inspect All Rules
+### 4. Inspect & Explain Rules
 
 ```bash
 vendor/bin/sentinel-audit rules
 vendor/bin/sentinel-audit rules --pack=forms-db
 vendor/bin/sentinel-audit rules --json
+vendor/bin/sentinel-audit explain PHP_DYNAMIC_DB_QUERY
 ```
 
 ---
 
 ## Configuration & Ignoring Rules (`sentinel.json` or `config/sentinel.php`)
+
+> **Security Note:** For safety when scanning untrusted repositories, the standalone CLI only auto-discovers JSON config files (`sentinel.json` / `.sentinel.json`) and ignores privileged auto-discovered flags (`live.authorized`, `composer_audit`). PHP config files (`sentinel.php` or `config/sentinel.php`) are never executed automatically by the standalone CLI — pass `--config=path/to/sentinel.php` explicitly if you trust the file.
 
 Every pack, rule, severity, threshold, and ignore list is configurable:
 
@@ -185,16 +205,16 @@ vendor/bin/sentinel-audit scan . --baseline=sentinel-baseline.json
 
 ---
 
-## Built-in Rule Packs (52 Rules + Declarative Custom Engine)
+## Built-in Rule Packs (60 Rules + Declarative Custom Engine)
 
-Browse the **[Complete Vulnerability Reference (all 52 rules with vulnerable & safe code examples)](docs/vulnerabilities/README.md)** or jump directly to a pack:
+Browse the **[Complete Vulnerability Reference (all 60 rules with vulnerable & safe code examples)](docs/vulnerabilities/README.md)** or jump directly to a pack:
 
 | Pack | Focus | Guide & Examples |
 |---|---|---|
 | `forms-db` *(5 rules)* | Client-controlled DB actions/columns in HTML/Blade/Vue forms, CSRF, insecure actions, GET credentials | [Forms & Database Exposure](docs/vulnerabilities/forms-db.md) |
-| `auth-access` *(11 rules)* | Laravel routes, custom middleware, PHP 8 attributes, CSRF exclusions, sessions, CORS, throttling, IDOR (Eloquent & Doctrine), `=` in conditions, weak regex/path checks, Laravel logic | [Authentication & Access Control](docs/vulnerabilities/auth-access.md) |
-| `secrets-config` *(8 rules)* | Key length, Shannon entropy, hardcoded keys, public frontend env leaks, debug mode, sensitive files, credential logging, **PHP runtime & server CVEs (PHP2Shell / phpAfterShell / FPM smuggling)** | [Secrets & Configuration](docs/vulnerabilities/secrets-config.md) |
-| `php-laravel` *(14 rules)* | PHP AST + cross-file taint: SQLi (PDO/Eloquent/Doctrine ORM & DBAL), mass assignment, RCE, deserialization, crypto, Blade/PHP XSS, open redirect, LFI, uploads, SSRF/TLS, XXE, SSTI | [PHP, Laravel, Doctrine & Blade](docs/vulnerabilities/php-laravel.md) |
+| `auth-access` *(13 rules)* | Laravel routes, custom middleware, PHP 8 attributes, CSRF exclusions, sessions, CORS, throttling, IDOR (Eloquent & Doctrine), `=` in conditions, weak regex/ReDoS, JWT/OAuth2, payment webhooks, GraphQL, Laravel logic | [Authentication & Access Control](docs/vulnerabilities/auth-access.md) |
+| `secrets-config` *(11 rules)* | Key length, Shannon entropy, hardcoded keys, public frontend env leaks, debug mode, sensitive files, credential logging, **PHP runtime & server CVEs (Dec 2026 / PHP2Shell / phpAfterShell)**, Composer/npm supply-chain & `composer audit` CVEs, Dockerfile/Nginx/Apache hardening | [Secrets & Configuration](docs/vulnerabilities/secrets-config.md) |
+| `php-laravel` *(17 rules)* | PHP AST + native multi-hop taint: SQLi (PDO/Eloquent/Doctrine + dynamic keys), mass assignment, RCE, deserialization, crypto, Blade/PHP XSS, open redirect, LFI, uploads, SSRF/redirects/TLS, XXE, SSTI, Inertia/Livewire, S3/cloud storage, `chmod`/`/tmp` races | [PHP, Laravel, Doctrine & Blade](docs/vulnerabilities/php-laravel.md) |
 | `vue-frontend` *(9 rules)* | Vue SFCs (`v-html`, `:innerHTML`, `:srcdoc`, `v-bind`, `h()`), JS DOM sinks, `import(var)`, token storage, `:href`, sourcemaps, `postMessage`, prototype pollution, insecure transport | [Vue, JavaScript & Compiled Bundles](docs/vulnerabilities/vue-frontend.md) |
 | `live-http` *(5 rules)* | Live site DAST: HTTP security headers, cookie flags, sensitive path probes, verbose error leaks, reflected XSS | [Live Site DAST](docs/vulnerabilities/live-http.md) |
 | `custom` *(∞)* | Declarative `regex`, `html_input`, `env_policy`, `http_header` rules & custom PHP `RuleInterface` classes | [Custom Rules & Suppressions](docs/custom-rules.md) |
@@ -212,3 +232,10 @@ Browse the **[Complete Vulnerability Reference (all 52 rules with vulnerable & s
 ```bash
 composer test
 ```
+
+---
+
+## License & Acceptable Use
+
+- Licensed under the **[MIT License](LICENSE)**.
+- By using Sentinel Audit, you agree to abide by the **[Acceptable Use Policy & Legal Disclaimer](LEGAL.md)**: never scan, probe, or exploit vulnerabilities in systems or live domains you do not own or lack explicit written consent to test.

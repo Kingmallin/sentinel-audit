@@ -65,6 +65,13 @@ final class JsPostMessageOriginRule extends AbstractRule
 
     public function analyze(ScanTarget $target, ScanContext $context): array
     {
+        if (
+            in_array($target->language, ['javascript', 'typescript'], true)
+            && $this->isKnownVendorLibrary($target->relativePath)
+        ) {
+            return [];
+        }
+
         $blocks = $this->extractScriptBlocks($target, $context);
         if ($blocks === []) {
             return [];
@@ -137,8 +144,29 @@ final class JsPostMessageOriginRule extends AbstractRule
         if (preg_match_all('/\.postMessage\s*\(\s*(\{[^}]*\}|[^,]+),\s*[\'"]\*[\'"]\s*\)/is', $code, $matches, PREG_SET_ORDER | PREG_OFFSET_CAPTURE)) {
             foreach ($matches as $m) {
                 $payload = $m[1][0];
+                $trimmedPayload = trim($payload);
+
+                // Skip standard setImmediate polyfill feature-detection / dispatch patterns
+                if (
+                    preg_match('/^(?:\'\'|""|``)$/', $trimmedPayload) === 1
+                    || stripos($trimmedPayload, 'setImmediate$') !== false
+                ) {
+                    continue;
+                }
+
+                $offset = (int) $m[0][1];
                 $isSensitive = preg_match('/token|session|auth|secret|jwt|password|user|cookie/i', $payload) === 1;
-                $line = substr_count(substr($code, 0, (int) $m[0][1]), "\n") + 1 + $lineOffset;
+                if (!$isSensitive) {
+                    $before = substr($code, max(0, $offset - 500), min($offset, 500));
+                    if (
+                        stripos($before, 'setImmediate$') !== false
+                        && preg_match('/^[a-zA-Z_$][\w$]*\s*\+\s*[a-zA-Z_$][\w$]*$/', $trimmedPayload) === 1
+                    ) {
+                        continue;
+                    }
+                }
+
+                $line = substr_count(substr($code, 0, $offset), "\n") + 1 + $lineOffset;
                 $findings[] = $this->finding(
                     $target,
                     sprintf(
@@ -182,5 +210,17 @@ final class JsPostMessageOriginRule extends AbstractRule
         }
 
         return $findings;
+    }
+
+    private function isKnownVendorLibrary(string $relativePath): bool
+    {
+        $path = strtolower(str_replace('\\', '/', $relativePath));
+        $base = basename($path);
+
+        if (preg_match('#(?:^|/)(?:assets/js/(?:plugins|core)|public/vendor)/#i', $path) === 1) {
+            return true;
+        }
+
+        return preg_match('/^(?:sweetalert2?|jquery|bootstrap|chartist|popper|datatables|moment|material-dashboard)(?:[._-].*)?\.min\.js$/i', $base) === 1;
     }
 }

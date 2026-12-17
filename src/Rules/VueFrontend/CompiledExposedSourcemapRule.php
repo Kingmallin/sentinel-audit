@@ -60,6 +60,10 @@ final class CompiledExposedSourcemapRule extends AbstractRule
 
     public function analyze(ScanTarget $target, ScanContext $context): array
     {
+        if ($this->isKnownVendorAsset($target->relativePath)) {
+            return [];
+        }
+
         if ($target->language === 'sourcemap') {
             return [$this->finding(
                 $target,
@@ -70,18 +74,54 @@ final class CompiledExposedSourcemapRule extends AbstractRule
             )];
         }
 
-        if (preg_match('/[#@]\s*sourceMappingURL\s*=\s*([^\s*]+)/i', $target->content, $match, PREG_OFFSET_CAPTURE)) {
-            $line = $target->lineFromOffset((int) $match[0][1]);
+        // Only match actual JS/CSS sourceMappingURL comments (not string literals like webpack style-loader's "/*# sourceMappingURL=...")
+        if (preg_match(
+            '/(?:^|[\r\n;\}\)])[ \t]*(?:\/\/[#@]\s*sourceMappingURL\s*=\s*([^\s\'"*`]+)[ \t]*(?=\r?\n|<\/script>|$)|\/\*[#@]\s*sourceMappingURL\s*=\s*([^\s\'"*`]+)\s*\*\/[ \t]*(?=\r?\n|<\/script>|$))/m',
+            $target->content,
+            $match,
+            PREG_OFFSET_CAPTURE
+        )) {
+            $mapUrl = ($match[1][0] ?? '') !== '' ? $match[1][0] : ($match[2][0] ?? '');
+            $rawOffset = (int) $match[0][1];
+            $slashPos = strpos($match[0][0], '/');
+            $commentOffset = $slashPos !== false ? $rawOffset + $slashPos : $rawOffset;
+            $commentSnippet = $slashPos !== false ? trim(substr($match[0][0], $slashPos)) : trim($match[0][0]);
+            $line = $target->lineFromOffset($commentOffset);
 
             return [$this->finding(
                 $target,
-                sprintf('Compiled asset references a source map (%s), exposing original application source if publicly served.', $match[1][0]),
+                sprintf('Compiled asset references a source map (%s), exposing original application source if publicly served.', $mapUrl),
                 'Strip sourceMappingURL comments from publicly served production bundles (vite build.sourcemap = "hidden" or false).',
                 $line,
-                $match[0][0],
+                $commentSnippet,
             )];
         }
 
         return [];
+    }
+
+    private function isKnownVendorAsset(string $relativePath): bool
+    {
+        $path = strtolower(str_replace('\\', '/', $relativePath));
+        $base = basename($path);
+
+        if (preg_match('#(?:^|/)(?:assets/js/(?:plugins|core)|public/vendor)/#i', $path) === 1) {
+            return true;
+        }
+
+        // Known third-party open-source vendor library sourcemaps and minified files
+        if (preg_match('/^(?:bootstrap|material-dashboard|jquery|chartist|popper|sweetalert2?|datatables|moment)(?:[._-].*)?(?:\.min\.js|\.css\.map|\.js\.map|\.map)$/i', $base) === 1) {
+            return true;
+        }
+
+        // Vendor template CSS stylesheet maps outside compiled app build outputs (e.g. admin/assets/css/style.css.map)
+        if (
+            preg_match('#(?:^|/)assets/css/style\.css\.map$#i', $path) === 1
+            && preg_match('#(?:^|/)(?:dist|build)/#i', $path) !== 1
+        ) {
+            return true;
+        }
+
+        return false;
     }
 }

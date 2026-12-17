@@ -42,6 +42,11 @@ final class LanguageDetector
             return ['language' => 'blade', 'targetType' => TargetType::sourceFile()];
         }
 
+        // Composer lockfile (JSON format with .lock extension)
+        if ($lowerBase === 'composer.lock') {
+            return ['language' => 'composer-lock', 'targetType' => TargetType::configFile()];
+        }
+
         // Dockerfiles
         if ($lowerBase === 'dockerfile' || str_starts_with($lowerBase, 'dockerfile.') || str_ends_with($lowerBase, '.dockerfile')) {
             return ['language' => 'dockerfile', 'targetType' => TargetType::configFile()];
@@ -99,13 +104,19 @@ final class LanguageDetector
             case 'jsx':
                 return [
                     'language' => 'javascript',
-                    'targetType' => ($isCompiledDir || str_ends_with($lowerBase, '.min.js'))
+                    'targetType' => ($isCompiledDir
+                        || str_ends_with($lowerBase, '.min.js')
+                        || str_ends_with($lowerBase, '.min.mjs')
+                        || str_ends_with($lowerBase, '.min.cjs'))
                         ? TargetType::compiledAsset()
                         : TargetType::sourceFile(),
                 ];
             case 'ts':
             case 'tsx':
-                return ['language' => 'typescript', 'targetType' => TargetType::sourceFile()];
+                return [
+                    'language' => 'typescript',
+                    'targetType' => $isCompiledDir ? TargetType::compiledAsset() : TargetType::sourceFile(),
+                ];
             case 'sql':
                 return ['language' => 'sql', 'targetType' => TargetType::sourceFile()];
             case 'json':

@@ -5,17 +5,23 @@ declare(strict_types=1);
 namespace SentinelAudit\Rules\PhpLaravel;
 
 use PhpParser\Node;
+use PhpParser\Node\Expr;
 use PhpParser\Node\Expr\FuncCall;
 use PhpParser\Node\Expr\MethodCall;
+use PhpParser\Node\Expr\PropertyFetch;
 use PhpParser\Node\Expr\StaticCall;
+use PhpParser\Node\Expr\Variable;
 use PhpParser\Node\Identifier;
 use PhpParser\Node\Name;
+use PhpParser\Node\Stmt\ClassMethod;
+use PhpParser\Node\Stmt\Function_;
 use PhpParser\NodeFinder;
 use SentinelAudit\Core\AbstractRule;
 use SentinelAudit\Core\Category;
 use SentinelAudit\Core\ScanContext;
 use SentinelAudit\Core\ScanTarget;
 use SentinelAudit\Core\Severity;
+use SentinelAudit\Parsers\TaintState;
 
 final class PhpOpenRedirectRule extends AbstractRule
 {
@@ -71,10 +77,12 @@ final class PhpOpenRedirectRule extends AbstractRule
 
         foreach ($context->taintAnalyzer->analyzeScopes($ast) as $scope) {
             $stmts = $scope['stmts'];
-            $tainted = $scope['taintedVars'];
 
             foreach ($finder->findInstanceOf($stmts, FuncCall::class) as $call) {
                 if (!$call->name instanceof Name) {
+                    continue;
+                }
+                if (method_exists($call, 'isFirstClassCallable') && $call->isFirstClassCallable()) {
                     continue;
                 }
                 $fn = strtolower($call->name->toString());
@@ -83,7 +91,7 @@ final class PhpOpenRedirectRule extends AbstractRule
                     continue;
                 }
 
-                $src = $context->taintAnalyzer->taintSource($args[0]->value, $tainted);
+                $src = $context->taintAnalyzer->taintSourceForScope($args[0]->value, $scope, TaintState::REDIRECT);
                 if ($src === null) {
                     continue;
                 }
@@ -113,6 +121,9 @@ final class PhpOpenRedirectRule extends AbstractRule
                 if (!$call->name instanceof Identifier) {
                     continue;
                 }
+                if (method_exists($call, 'isFirstClassCallable') && $call->isFirstClassCallable()) {
+                    continue;
+                }
                 $method = strtolower($call->name->toString());
                 if (!in_array($method, ['to', 'away', 'intended'], true)) {
                     continue;
@@ -121,13 +132,13 @@ final class PhpOpenRedirectRule extends AbstractRule
                 if ($args === []) {
                     continue;
                 }
-                $line = $call->name->getStartLine();
-                $lineText = (string) $target->lineAt($line);
-                if (stripos($lineText, 'redirect') === false) {
+                if (!$this->isRedirectReceiver($call->var, $scope)) {
                     continue;
                 }
+                $line = $call->name->getStartLine();
+                $lineText = (string) $target->lineAt($line);
 
-                $src = $context->taintAnalyzer->taintSource($args[0]->value, $tainted);
+                $src = $context->taintAnalyzer->taintSourceForScope($args[0]->value, $scope, TaintState::REDIRECT);
                 if ($src !== null) {
                     $findings[] = $this->finding(
                         $target,
@@ -143,9 +154,12 @@ final class PhpOpenRedirectRule extends AbstractRule
                 if (!$call->class instanceof Name || !$call->name instanceof Identifier) {
                     continue;
                 }
+                if (method_exists($call, 'isFirstClassCallable') && $call->isFirstClassCallable()) {
+                    continue;
+                }
                 if (strtolower($call->class->getLast()) === 'redirect' && in_array(strtolower($call->name->toString()), ['to', 'away'], true)) {
                     $args = $call->getArgs();
-                    if ($args !== [] && $context->taintAnalyzer->taintSource($args[0]->value, $tainted) !== null) {
+                    if ($args !== [] && $context->taintAnalyzer->taintSourceForScope($args[0]->value, $scope, TaintState::REDIRECT) !== null) {
                         $line = $call->getStartLine();
                         $findings[] = $this->finding(
                             $target,
@@ -160,5 +174,75 @@ final class PhpOpenRedirectRule extends AbstractRule
         }
 
         return $findings;
+    }
+
+    /**
+     * Traverses the AST receiver chain (including multi-line fluent calls like `redirect()\n    ->to($url)`,
+     * `redirect()->with(...)->away($url)`, `Redirect::...`, `$redirector = redirect(); $redirector->to($url)`,
+     * and `Redirector`-typed parameters) instead of relying on a fragile single-line string check.
+     *
+     * @param array<string, mixed> $scope
+     * @param array<string, bool> $visited
+     */
+    private function isRedirectReceiver(Expr $expr, array $scope, array $visited = [], int $depth = 0): bool
+    {
+        if ($depth > 10) {
+            return false;
+        }
+
+        if ($expr instanceof FuncCall && $expr->name instanceof Name) {
+            return strtolower($expr->name->toString()) === 'redirect';
+        }
+
+        if ($expr instanceof StaticCall && $expr->class instanceof Name) {
+            return strtolower($expr->class->getLast()) === 'redirect';
+        }
+
+        if ($expr instanceof MethodCall) {
+            if ($expr->name instanceof Identifier && stripos($expr->name->toString(), 'redirect') !== false) {
+                return true;
+            }
+
+            return $this->isRedirectReceiver($expr->var, $scope, $visited, $depth + 1);
+        }
+
+        if ($expr instanceof PropertyFetch && $expr->name instanceof Identifier) {
+            return stripos($expr->name->toString(), 'redirect') !== false;
+        }
+
+        if ($expr instanceof Variable && is_string($expr->name)) {
+            if (stripos($expr->name, 'redirect') !== false) {
+                return true;
+            }
+            if (!isset($visited[$expr->name])) {
+                /** @var array<string, Expr> $varExprs */
+                $varExprs = $scope['varExprs'] ?? [];
+                if (isset($varExprs[$expr->name])) {
+                    $visited[$expr->name] = true;
+                    if ($this->isRedirectReceiver($varExprs[$expr->name], $scope, $visited, $depth + 1)) {
+                        return true;
+                    }
+                }
+            }
+
+            $scopeNode = $scope['node'] ?? null;
+            if ($scopeNode instanceof ClassMethod || $scopeNode instanceof Function_) {
+                foreach ($scopeNode->getParams() as $param) {
+                    if ($param->var instanceof Variable && $param->var->name === $expr->name && $param->type !== null) {
+                        $typeName = null;
+                        if ($param->type instanceof Name) {
+                            $typeName = strtolower($param->type->getLast());
+                        } elseif ($param->type instanceof Node\NullableType && $param->type->type instanceof Name) {
+                            $typeName = strtolower($param->type->type->getLast());
+                        }
+                        if ($typeName !== null && str_contains($typeName, 'redirect')) {
+                            return true;
+                        }
+                    }
+                }
+            }
+        }
+
+        return false;
     }
 }

@@ -29,6 +29,17 @@ final class FormDbColumnExposureRule extends AbstractFormRule
         'user_id', 'owner_id', 'account_id', 'tenant_id', 'organization_id', 'org_id', 'company_id', 'author_id',
     ];
 
+    /**
+     * Commerce/catalog/status fields that admins legitimately edit via visible inputs
+     * (type="text|number|checkbox|date|select") inside admin CRUD views.
+     */
+    private const ADMIN_VISIBLE_CRUD_COLUMNS = [
+        'price', 'unit_price', 'total_price', 'subtotal', 'total_amount',
+        'discount', 'discount_percent', 'plan_id', 'subscription_status',
+        'is_paid', 'paid', 'verified', 'is_verified', 'email_verified_at',
+        'approved', 'is_approved', 'deleted_at', 'created_at', 'updated_at',
+    ];
+
     private const DB_CONTROL_INPUT_NAMES = [
         'delete', 'insert', 'update', 'table', 'tbl', 'table_name', 'db_table', 'sql', 'query', 'action', 'op',
     ];
@@ -73,6 +84,8 @@ final class FormDbColumnExposureRule extends AbstractFormRule
 
         $findings = [];
         $forms = $this->extractForms($target, $context);
+        $normPath = '/' . ltrim(str_replace('\\', '/', strtolower($target->relativePath)), '/');
+        $isAdminCrudView = preg_match('#/(?:admin|admins|backoffice)/#', $normPath) === 1;
 
         foreach ($forms as $form) {
             $hasDbControlInput = false;
@@ -90,6 +103,17 @@ final class FormDbColumnExposureRule extends AbstractFormRule
 
                 if ($context->schema->hasColumn($baseName)) {
                     $matchedSchemaColumns[] = $input;
+                }
+
+                // Inside admin CRUD views (e.g. resources/views/admin/..., admin/admin/...),
+                // do not flag visible catalog/price inputs or user_id target selectors as customer tampering
+                if ($isAdminCrudView) {
+                    if (in_array($baseName, self::OWNERSHIP_HIDDEN_COLUMNS, true)) {
+                        continue;
+                    }
+                    if (!$input->isHidden() && in_array($baseName, self::ADMIN_VISIBLE_CRUD_COLUMNS, true)) {
+                        continue;
+                    }
                 }
 
                 // 1. Privileged / sensitive DB columns exposed in client form

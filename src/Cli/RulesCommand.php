@@ -66,7 +66,7 @@ final class RulesCommand extends Command
         }
 
         if ((bool) $input->getOption('json')) {
-            $output->writeln(json_encode($jsonItems, JSON_PRETTY_PRINT | JSON_UNESCAPED_SLASHES | JSON_THROW_ON_ERROR));
+            $output->writeln(json_encode($jsonItems, JSON_PRETTY_PRINT | JSON_UNESCAPED_SLASHES | JSON_INVALID_UTF8_SUBSTITUTE | JSON_THROW_ON_ERROR));
 
             return Command::SUCCESS;
         }

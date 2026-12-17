@@ -5,18 +5,26 @@ declare(strict_types=1);
 namespace SentinelAudit\Rules\AuthAccess;
 
 use PhpParser\Node;
+use PhpParser\Node\Expr;
 use PhpParser\Node\Expr\Array_;
+use PhpParser\Node\Expr\ArrayDimFetch;
 use PhpParser\Node\Expr\ArrowFunction;
+use PhpParser\Node\Expr\Assign;
+use PhpParser\Node\Expr\BinaryOp\Concat;
 use PhpParser\Node\Expr\BinaryOp\NotIdentical;
 use PhpParser\Node\Expr\Cast\Bool_;
 use PhpParser\Node\Expr\ClassConstFetch;
 use PhpParser\Node\Expr\Closure;
 use PhpParser\Node\Expr\ConstFetch;
+use PhpParser\Node\Expr\FuncCall;
 use PhpParser\Node\Expr\MethodCall;
+use PhpParser\Node\Expr\New_;
 use PhpParser\Node\Expr\StaticCall;
 use PhpParser\Node\Expr\Variable;
 use PhpParser\Node\Identifier;
+use PhpParser\Node\InterpolatedStringPart;
 use PhpParser\Node\Name;
+use PhpParser\Node\Scalar\InterpolatedString;
 use PhpParser\Node\Scalar\String_;
 use PhpParser\Node\Stmt\Return_;
 use PhpParser\NodeFinder;
@@ -92,6 +100,9 @@ final class LaravelSecurityLogicRule extends AbstractRule
             if (!$call->name instanceof Identifier || strtolower($call->name->toString()) !== 'withoutmiddleware') {
                 continue;
             }
+            if (method_exists($call, 'isFirstClassCallable') && $call->isFirstClassCallable()) {
+                continue;
+            }
             $args = $call->getArgs();
             if ($args === []) {
                 continue;
@@ -122,6 +133,9 @@ final class LaravelSecurityLogicRule extends AbstractRule
         // 2. Broadcast::channel('orders.{orderId}', fn ($user) => $user !== null) — weak channel auth (CWE-639)
         foreach ($finder->findInstanceOf($ast, StaticCall::class) as $call) {
             if (!$call->class instanceof Name || !$call->name instanceof Identifier) {
+                continue;
+            }
+            if (method_exists($call, 'isFirstClassCallable') && $call->isFirstClassCallable()) {
                 continue;
             }
             $cls = strtolower($call->class->getLast());
@@ -182,60 +196,43 @@ final class LaravelSecurityLogicRule extends AbstractRule
         }
 
         // 4. Password reset / verification / invite links constructed from untrusted request Host header (CWE-640)
+        // Require actual dataflow from $request->getHost() / $_SERVER['HTTP_HOST'] into a URL/link/mail/notification expression
+        $seenHostLines = [];
         foreach ($context->taintAnalyzer->analyzeScopes($ast) as $scope) {
             $scopeText = $this->nodeSlice($target, $scope['node']);
             if (preg_match('/reset|password|verify|confirm|invite|magic|activate|token/i', $scopeText) !== 1) {
                 continue;
             }
-
-            $stmts = $scope['stmts'];
-            $flaggedHostLines = [];
-
-            foreach ($finder->findInstanceOf($stmts, MethodCall::class) as $call) {
-                if (!$call->name instanceof Identifier) {
-                    continue;
-                }
-                $m = strtolower($call->name->toString());
-                $isHostCall = in_array($m, ['getschemeandhttphost', 'gethttphost', 'gethost', 'root'], true);
-                if (!$isHostCall && $m === 'header') {
-                    $args = $call->getArgs();
-                    if (isset($args[0]) && $args[0]->value instanceof String_
-                        && in_array(strtolower($args[0]->value->value), ['host', 'x-forwarded-host'], true)) {
-                        $isHostCall = true;
-                    }
-                }
-                if ($isHostCall) {
-                    $ln = $call->name->getStartLine();
-                    if (!isset($flaggedHostLines[$ln])) {
-                        $flaggedHostLines[$ln] = true;
-                        $findings[] = $this->finding(
-                            $target,
-                            'Security-sensitive link (password reset/invite/verification) is built using the client-influenced HTTP Host header (Host Header Poisoning, CWE-640).',
-                            'Build reset and verification URLs from trusted server configuration (`config("app.url")` or `URL::signedRoute(...)` with trusted hosts configured).',
-                            $ln,
-                            $target->lineAt($ln),
-                            Severity::high(),
-                        );
-                    }
-                }
+            $hasUrlOrMailContext = preg_match(
+                '/https?:\/\/|\/(?:reset|password|verify|confirm|invite|magic|activate)\b|[?&]token=|Mail::|->notify\s*\(|Notification::|\bmail\s*\(|Mailable|ResetPassword|VerifyEmail|\$(?:reset|verify|confirm|invite|magic|activate|password|auth)?_?(?:url|link)\b/i',
+                $scopeText
+            ) === 1;
+            if (!$hasUrlOrMailContext) {
+                continue;
             }
 
-            foreach ($finder->findInstanceOf($stmts, Node\Expr\ArrayDimFetch::class) as $dim) {
-                if ($dim->var instanceof Variable && $dim->var->name === '_SERVER'
-                    && $dim->dim instanceof String_
-                    && in_array(strtoupper($dim->dim->value), ['HTTP_HOST', 'HTTP_X_FORWARDED_HOST'], true)) {
-                    $ln = $dim->getStartLine();
-                    if (!isset($flaggedHostLines[$ln])) {
-                        $flaggedHostLines[$ln] = true;
-                        $findings[] = $this->finding(
-                            $target,
-                            'Security-sensitive link (password reset/invite/verification) is built using $_SERVER["HTTP_HOST"] (Host Header Poisoning, CWE-640).',
-                            'Build reset and verification URLs from trusted server configuration (`config("app.url")`).',
-                            $ln,
-                            $target->lineAt($ln),
-                            Severity::high(),
-                        );
-                    }
+            $stmts = $scope['stmts'];
+            $hostFlows = $this->findHostHeaderUrlOrMailFlows($stmts, $finder, $target);
+            foreach ($hostFlows as $flow) {
+                $ln = $flow['line'];
+                $srcKey = 'src:' . $flow['sourceLine'];
+                $lineText = (string) $target->lineAt($ln);
+                if ($this->isPureLoggingLine($lineText)) {
+                    continue;
+                }
+                if (!isset($seenHostLines[$ln]) && !isset($seenHostLines[$srcKey])) {
+                    $seenHostLines[$ln] = true;
+                    $seenHostLines[$srcKey] = true;
+                    $findings[] = $this->finding(
+                        $target,
+                        $flow['isServerSuperglobal']
+                            ? 'Security-sensitive link (password reset/invite/verification) is built using $_SERVER["HTTP_HOST"] (Host Header Poisoning, CWE-640).'
+                            : 'Security-sensitive link (password reset/invite/verification) is built using the client-influenced HTTP Host header (Host Header Poisoning, CWE-640).',
+                        'Build reset and verification URLs from trusted server configuration (`config("app.url")` or `URL::signedRoute(...)` with trusted hosts configured).',
+                        $ln,
+                        $lineText,
+                        Severity::high(),
+                    );
                 }
             }
         }
@@ -243,6 +240,9 @@ final class LaravelSecurityLogicRule extends AbstractRule
         // 5. Gate::before(...) granting super-admin via email substring (str_contains / str_ends_with without @) (CWE-863)
         foreach ($finder->findInstanceOf($ast, StaticCall::class) as $call) {
             if (!$call->class instanceof Name || !$call->name instanceof Identifier) {
+                continue;
+            }
+            if (method_exists($call, 'isFirstClassCallable') && $call->isFirstClassCallable()) {
                 continue;
             }
             if (strtolower($call->class->getLast()) === 'gate' && in_array(strtolower($call->name->toString()), ['before', 'define'], true)) {
@@ -335,10 +335,18 @@ final class LaravelSecurityLogicRule extends AbstractRule
 
             // 7b. Mismatched permission verb: state-changing action (publish/delete/destroy/update/approve/archive/revoke) calling authorize('view' | 'viewAny', ...)
             $methodName = strtolower((string) ($scope['name'] ?? ''));
-            $mutatingActionVerbs = ['publish', 'unpublish', 'delete', 'destroy', 'remove', 'update', 'edit', 'approve', 'reject', 'archive', 'revoke', 'ban', 'transfer', 'refund'];
+            $mutatingActionVerbs = ['publish', 'unpublish', 'delete', 'destroy', 'remove', 'update', 'approve', 'reject', 'archive', 'revoke', 'ban', 'transfer', 'refund'];
             if ($methodName !== '' && in_array($methodName, $mutatingActionVerbs, true)) {
-                foreach ($finder->find($stmts, static fn (Node $n): bool => $n instanceof MethodCall || $n instanceof StaticCall) as $call) {
+                $authzCalls = $finder->find($stmts, static fn (Node $n): bool => $n instanceof MethodCall || $n instanceof StaticCall);
+                $mutatingAbilities = array_merge($mutatingActionVerbs, ['edit', 'manage', 'admin', 'write', 'create', 'store', 'modify', 'forcedelete', 'restore']);
+
+                // Skip if the method ALSO explicitly authorizes a mutating ability via authorize()/can()/cannot()/allows()/denies() (including prefix/suffix matches like update-post / posts.update)
+                $hasMutatingAuthorize = false;
+                foreach ($authzCalls as $call) {
                     if (!$call->name instanceof Identifier) {
+                        continue;
+                    }
+                    if (method_exists($call, 'isFirstClassCallable') && $call->isFirstClassCallable()) {
                         continue;
                     }
                     $callName = strtolower($call->name->toString());
@@ -347,17 +355,39 @@ final class LaravelSecurityLogicRule extends AbstractRule
                     }
                     $args = $call->getArgs();
                     if (isset($args[0]) && $args[0]->value instanceof String_) {
-                        $checkedAbility = strtolower($args[0]->value->value);
-                        if (in_array($checkedAbility, ['view', 'viewany', 'read', 'show', 'index'], true)) {
-                            $line = $call->getStartLine();
-                            $findings[] = $this->finding(
-                                $target,
-                                sprintf('State-changing action "%s()" checks read-only permission "%s" instead of a matching mutation ability (CWE-863).', $scope['name'], $args[0]->value->value),
-                                sprintf('Check the specific ability matching this action (e.g. `$this->authorize("%s", $model)`).', $methodName),
-                                $line,
-                                $target->lineAt($line),
-                                Severity::high(),
-                            );
+                        if ($this->isMutatingAbility($args[0]->value->value, $mutatingAbilities)) {
+                            $hasMutatingAuthorize = true;
+                            break;
+                        }
+                    }
+                }
+
+                if (!$hasMutatingAuthorize) {
+                    foreach ($authzCalls as $call) {
+                        if (!$call->name instanceof Identifier) {
+                            continue;
+                        }
+                        if (method_exists($call, 'isFirstClassCallable') && $call->isFirstClassCallable()) {
+                            continue;
+                        }
+                        $callName = strtolower($call->name->toString());
+                        if (!in_array($callName, ['authorize', 'can', 'cannot', 'allows', 'denies'], true)) {
+                            continue;
+                        }
+                        $args = $call->getArgs();
+                        if (isset($args[0]) && $args[0]->value instanceof String_) {
+                            $checkedAbility = strtolower($args[0]->value->value);
+                            if (in_array($checkedAbility, ['view', 'viewany', 'read', 'show', 'index'], true)) {
+                                $line = $call->getStartLine();
+                                $findings[] = $this->finding(
+                                    $target,
+                                    sprintf('State-changing action "%s()" checks read-only permission "%s" instead of a matching mutation ability (CWE-863).', $scope['name'], $args[0]->value->value),
+                                    sprintf('Check the specific ability matching this action (e.g. `$this->authorize("%s", $model)`).', $methodName),
+                                    $line,
+                                    $target->lineAt($line),
+                                    Severity::high(),
+                                );
+                            }
                         }
                     }
                 }
@@ -446,15 +476,275 @@ final class LaravelSecurityLogicRule extends AbstractRule
         return true;
     }
 
+    /**
+     * Tracks actual dataflow from Host header expressions (`$request->getHost()`, `getSchemeAndHttpHost()`,
+     * `getHttpHost()`, `root()`, `header('Host')`, `$_SERVER['HTTP_HOST']`) into URL/link construction,
+     * Mail/Notification calls, or reset/invite link returns — avoiding FPs when `$request->getHost()` is
+     * only used for DB tenant lookup (`Tenant::where('domain', $r->getHost())`) while links use `config('app.url')`.
+     *
+     * @param list<Node> $stmts
+     * @return list<array{line: int, sourceLine: int, isServerSuperglobal: bool}>
+     */
+    private function findHostHeaderUrlOrMailFlows(array $stmts, NodeFinder $finder, ScanTarget $target): array
+    {
+        // Map of host-derived variable name => ['line' => int, 'isServerSuperglobal' => bool]
+        $hostVars = [];
+        $flows = [];
+
+        // 1. Track variables assigned directly from host-header expressions (or string expressions built from them)
+        foreach ($finder->findInstanceOf($stmts, Assign::class) as $assign) {
+            if (!$assign->var instanceof Variable || !is_string($assign->var->name)) {
+                continue;
+            }
+            $hostInfo = $this->extractDirectHostHeaderExpr($assign->expr, $hostVars);
+            if ($hostInfo !== null) {
+                $hostVars[$assign->var->name] = $hostInfo;
+                // If this assignment builds a URL/link (e.g. $resetUrl = "https://{$host}/reset?token=..." or $url = $r->root() . '/reset')
+                if (
+                    $this->exprBuildsUrlOrLink($assign->expr, $target)
+                    || preg_match('/url|link|endpoint|href|redirect|callback/i', $assign->var->name) === 1
+                ) {
+                    $flows[] = [
+                        'line' => $assign->getStartLine(),
+                        'sourceLine' => $hostInfo['line'],
+                        'isServerSuperglobal' => $hostInfo['isServerSuperglobal'],
+                    ];
+                }
+            }
+        }
+
+        // 2. Check standalone Concat / InterpolatedString / sprintf expressions that build URLs directly from host headers
+        foreach ($finder->find($stmts, static fn (Node $n): bool => $n instanceof Concat || $n instanceof InterpolatedString) as $strExpr) {
+            $hostInfo = $this->extractDirectHostHeaderExpr($strExpr, $hostVars);
+            if ($hostInfo !== null && $this->exprBuildsUrlOrLink($strExpr, $target)) {
+                $flows[] = [
+                    'line' => $strExpr->getStartLine(),
+                    'sourceLine' => $hostInfo['line'],
+                    'isServerSuperglobal' => $hostInfo['isServerSuperglobal'],
+                ];
+            }
+        }
+
+        foreach ($finder->findInstanceOf($stmts, FuncCall::class) as $fc) {
+            if (!$fc->name instanceof Name) {
+                continue;
+            }
+            if (method_exists($fc, 'isFirstClassCallable') && $fc->isFirstClassCallable()) {
+                continue;
+            }
+            $fn = strtolower($fc->name->toString());
+            $args = $fc->getArgs();
+            if ($fn === 'sprintf' && isset($args[0]) && $args[0]->value instanceof String_) {
+                if (preg_match('/https?:\/\/|\/(?:reset|password|verify|confirm|invite|magic|activate)\b|[?&]token=/i', $args[0]->value->value) === 1) {
+                    foreach ($args as $idx => $arg) {
+                        if ($idx === 0) {
+                            continue;
+                        }
+                        $hostInfo = $this->extractDirectHostHeaderExpr($arg->value, $hostVars);
+                        if ($hostInfo !== null) {
+                            $flows[] = [
+                                'line' => $fc->getStartLine(),
+                                'sourceLine' => $hostInfo['line'],
+                                'isServerSuperglobal' => $hostInfo['isServerSuperglobal'],
+                            ];
+                            break;
+                        }
+                    }
+                }
+            } elseif ($fn === 'mail') {
+                foreach ($args as $arg) {
+                    $hostInfo = $this->extractDirectHostHeaderExpr($arg->value, $hostVars);
+                    if ($hostInfo !== null) {
+                        $flows[] = [
+                            'line' => $fc->getStartLine(),
+                            'sourceLine' => $hostInfo['line'],
+                            'isServerSuperglobal' => $hostInfo['isServerSuperglobal'],
+                        ];
+                        break;
+                    }
+                }
+            }
+        }
+
+        // 3. Check Mail::* / Notification::* / ->send() / ->notify() / new *Mail*/*Reset*/*Invite*/*Verify*() args carrying host header
+        foreach ($finder->find($stmts, static fn (Node $n): bool => $n instanceof MethodCall || $n instanceof StaticCall || $n instanceof New_) as $callNode) {
+            if (method_exists($callNode, 'isFirstClassCallable') && $callNode->isFirstClassCallable()) {
+                continue;
+            }
+            $isMailOrNotifySink = false;
+            if ($callNode instanceof MethodCall && $callNode->name instanceof Identifier) {
+                $m = strtolower($callNode->name->toString());
+                $isMailOrNotifySink = in_array($m, ['notify', 'notifynow', 'send', 'queue', 'later'], true);
+            } elseif ($callNode instanceof StaticCall && $callNode->class instanceof Name) {
+                $cls = strtolower($callNode->class->getLast());
+                $isMailOrNotifySink = in_array($cls, ['mail', 'notification'], true);
+            } elseif ($callNode instanceof New_ && $callNode->class instanceof Name) {
+                $cls = strtolower($callNode->class->getLast());
+                $isMailOrNotifySink = preg_match('/mail|notif|reset|verify|invite|magic|activate|password/i', $cls) === 1;
+            }
+            if (!$isMailOrNotifySink) {
+                continue;
+            }
+            foreach ($callNode->getArgs() as $arg) {
+                $hostInfo = $this->extractDirectHostHeaderExpr($arg->value, $hostVars);
+                if ($hostInfo !== null) {
+                    $flows[] = [
+                        'line' => $callNode->getStartLine(),
+                        'sourceLine' => $hostInfo['line'],
+                        'isServerSuperglobal' => $hostInfo['isServerSuperglobal'],
+                    ];
+                    break;
+                }
+            }
+        }
+
+        // 4. Check array items with URL/link keys (e.g. ['reset_url' => $host . '/reset'])
+        foreach ($finder->findInstanceOf($stmts, Array_::class) as $arr) {
+            foreach ($arr->items as $item) {
+                if ($item === null || !$item->key instanceof String_) {
+                    continue;
+                }
+                if (preg_match('/url|link|href|action|redirect/i', $item->key->value) !== 1) {
+                    continue;
+                }
+                $hostInfo = $this->extractDirectHostHeaderExpr($item->value, $hostVars);
+                if ($hostInfo !== null) {
+                    $flows[] = [
+                        'line' => $item->getStartLine(),
+                        'sourceLine' => $hostInfo['line'],
+                        'isServerSuperglobal' => $hostInfo['isServerSuperglobal'],
+                    ];
+                }
+            }
+        }
+
+        return $flows;
+    }
+
+    /**
+     * Checks whether $expr IS a Host-header expression or a string expression directly derived from one
+     * (does NOT taint unrelated DB query chains like `Tenant::where('domain', $request->getHost())->first()`).
+     *
+     * @param array<string, array{line: int, isServerSuperglobal: bool}> $hostVars
+     * @return array{line: int, isServerSuperglobal: bool}|null
+     */
+    private function extractDirectHostHeaderExpr(Expr $expr, array $hostVars, int $depth = 0): ?array
+    {
+        if ($depth > 6) {
+            return null;
+        }
+
+        if ($expr instanceof MethodCall && $expr->name instanceof Identifier) {
+            $m = strtolower($expr->name->toString());
+            if (in_array($m, ['getschemeandhttphost', 'gethttphost', 'gethost', 'root'], true)) {
+                return ['line' => $expr->name->getStartLine(), 'isServerSuperglobal' => false];
+            }
+            if ($m === 'header' && (!method_exists($expr, 'isFirstClassCallable') || !$expr->isFirstClassCallable())) {
+                $args = $expr->getArgs();
+                if (isset($args[0]) && $args[0]->value instanceof String_
+                    && in_array(strtolower($args[0]->value->value), ['host', 'x-forwarded-host'], true)) {
+                    return ['line' => $expr->name->getStartLine(), 'isServerSuperglobal' => false];
+                }
+            }
+
+            return null;
+        }
+
+        if (
+            $expr instanceof ArrayDimFetch
+            && $expr->var instanceof Variable && $expr->var->name === '_SERVER'
+            && $expr->dim instanceof String_
+            && in_array(strtoupper($expr->dim->value), ['HTTP_HOST', 'HTTP_X_FORWARDED_HOST'], true)
+        ) {
+            return ['line' => $expr->getStartLine(), 'isServerSuperglobal' => true];
+        }
+
+        if ($expr instanceof Variable && is_string($expr->name) && isset($hostVars[$expr->name])) {
+            return $hostVars[$expr->name];
+        }
+
+        if ($expr instanceof Concat) {
+            return $this->extractDirectHostHeaderExpr($expr->left, $hostVars, $depth + 1)
+                ?? $this->extractDirectHostHeaderExpr($expr->right, $hostVars, $depth + 1);
+        }
+
+        if ($expr instanceof InterpolatedString) {
+            foreach ($expr->parts as $part) {
+                if ($part instanceof Expr) {
+                    $found = $this->extractDirectHostHeaderExpr($part, $hostVars, $depth + 1);
+                    if ($found !== null) {
+                        return $found;
+                    }
+                }
+            }
+
+            return null;
+        }
+
+        if ($expr instanceof FuncCall && $expr->name instanceof Name) {
+            if (method_exists($expr, 'isFirstClassCallable') && $expr->isFirstClassCallable()) {
+                return null;
+            }
+            $fn = strtolower($expr->name->toString());
+            if (in_array($fn, ['trim', 'rtrim', 'ltrim', 'strtolower', 'sprintf', 'str_replace', 'url'], true)) {
+                foreach ($expr->getArgs() as $arg) {
+                    $found = $this->extractDirectHostHeaderExpr($arg->value, $hostVars, $depth + 1);
+                    if ($found !== null) {
+                        return $found;
+                    }
+                }
+            }
+        }
+
+        return null;
+    }
+
+    private function exprBuildsUrlOrLink(Expr $expr, ScanTarget $target): bool
+    {
+        $text = $this->nodeSlice($target, $expr);
+
+        return preg_match('/https?:\/\/|\/(?:reset|password|verify|confirm|invite|magic|activate|auth|login)\b|[?&]token=|[\'"`]\s*\/[a-z0-9_\/-]/i', $text) === 1;
+    }
+
+    /**
+     * @param list<string> $mutatingAbilities
+     */
+    private function isMutatingAbility(string $ability, array $mutatingAbilities): bool
+    {
+        $lower = strtolower(trim($ability));
+        if (in_array($lower, $mutatingAbilities, true)) {
+            return true;
+        }
+        $parts = preg_split('/[-_.:\/\s]+/', $lower) ?: [];
+        foreach ($parts as $part) {
+            if (in_array($part, $mutatingAbilities, true)) {
+                return true;
+            }
+        }
+        foreach ($mutatingAbilities as $verb) {
+            if (
+                preg_match('/^' . preg_quote($verb, '/') . '[A-Z]/', $ability) === 1
+                || preg_match('/[a-z]' . ucfirst($verb) . '$/', $ability) === 1
+            ) {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    private function isPureLoggingLine(string $lineText): bool
+    {
+        return preg_match('/\b(?:Log::|logger\s*\(|error_log\s*\(|syslog\s*\(|Metrics::|->(?:info|debug|warning|error|notice|alert|critical|log|audit)\s*\()/i', $lineText) === 1
+            && preg_match('/https?:\/\/|\/(?:reset|password|verify|confirm|invite|magic|activate)\b|[?&]token=/i', $lineText) !== 1;
+    }
+
     private function nodeSlice(ScanTarget $target, ?Node $node): string
     {
         if ($node === null) {
             return $target->content;
         }
-        $lines = $target->lines();
-        $start = max(0, $node->getStartLine() - 1);
-        $end = max($start, $node->getEndLine() - 1);
 
-        return implode("\n", array_slice($lines, $start, $end - $start + 1));
+        return $target->sliceLines($node->getStartLine(), $node->getEndLine());
     }
 }

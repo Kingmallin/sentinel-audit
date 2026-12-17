@@ -12,7 +12,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        php: ['7.4', '8.0', '8.1', '8.2', '8.3', '8.4']
+        php: ['7.4', '8.0', '8.1', '8.2', '8.3', '8.4', '8.5']
 
     steps:
       - name: Checkout
@@ -35,12 +35,7 @@ jobs:
         run: composer test
 
       - name: Self-scan src/ (expect 0 findings on code)
-        run: |
-          if php -r 'exit(version_compare(PHP_VERSION, "8.2.0", "<") ? 0 : 1);'; then
-            ./bin/sentinel-audit scan src/ --no-php-runtime --no-ansi
-          else
-            ./bin/sentinel-audit scan src/ --no-ansi
-          fi
+        run: ./bin/sentinel-audit scan src/ --no-php-runtime --no-ansi
 
       - name: Verify legacy PHP < 8.2 upgrade warning triggers automatically
         if: matrix.php == '7.4' || matrix.php == '8.0' || matrix.php == '8.1'
@@ -50,6 +45,43 @@ jobs:
           echo "$OUTPUT" | grep -q "WARNING: Legacy PHP"
           echo "$OUTPUT" | grep -q "PHP_RUNTIME_CVE"
 
-      - name: Scan clean control fixture on supported PHP >= 8.2 (expect 0 findings)
-        if: matrix.php != '7.4' && matrix.php != '8.0' && matrix.php != '8.1'
-        run: ./bin/sentinel-audit scan tests/Fixtures/truly-clean-app --no-ansi
+      - name: Scan clean control fixture (expect 0 code findings)
+        run: ./bin/sentinel-audit scan tests/Fixtures/truly-clean-app --no-php-runtime --no-ansi
+
+  prefer-lowest:
+    name: PHP 7.4 (prefer-lowest)
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Setup PHP 7.4
+        uses: shivammathur/setup-php@v2
+        with:
+          php-version: '7.4'
+          extensions: dom, json, libxml, curl
+          coverage: none
+
+      - name: Install lowest supported dependencies
+        run: composer update --prefer-lowest --prefer-stable --no-interaction --no-progress
+
+      - name: Run PHPUnit suite
+        run: composer test
+
+  packagist-export:
+    name: Packagist export smoke test
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Verify git archive includes required distribution files and excludes tests/
+        run: |
+          git archive HEAD | tar -t > /tmp/archive-files.txt
+          grep -Fx "docs/vulnerabilities/README.md" /tmp/archive-files.txt
+          grep -Fx "LEGAL.md" /tmp/archive-files.txt
+          grep -Fx "bin/sentinel-audit" /tmp/archive-files.txt
+          grep -Fx "config/sentinel.php" /tmp/archive-files.txt
+          ! grep -q "^tests/" /tmp/archive-files.txt

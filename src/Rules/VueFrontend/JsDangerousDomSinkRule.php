@@ -16,12 +16,12 @@ final class JsDangerousDomSinkRule extends AbstractRule
     /** @var array<string, array{regex: string, message: string, severity: string}> */
     private const SINKS = [
         'innerHTML' => [
-            'regex' => '/\.(?:innerHTML|outerHTML)\s*(?:\+)?=\s*(?![\'"][\'"]\s*;)/',
+            'regex' => '/\.(?:innerHTML|outerHTML)\s*(?:\+)?=(?!=)/',
             'message' => 'Direct assignment to innerHTML/outerHTML introduces DOM-based XSS risk if any part of the value is untrusted.',
             'severity' => Severity::HIGH,
         ],
         'srcdoc' => [
-            'regex' => '/\.srcdoc\s*=\s*(?![\'"][\'"]\s*;)/',
+            'regex' => '/\.srcdoc\s*=(?!=)/',
             'message' => 'Direct assignment to iframe.srcdoc renders raw HTML in the iframe (DOM XSS risk).',
             'severity' => Severity::HIGH,
         ],
@@ -234,8 +234,27 @@ final class JsDangerousDomSinkRule extends AbstractRule
 
                 foreach ($matches as $match) {
                     $offset = (int) $match[0][1];
+                    $matchEnd = $offset + strlen($match[0][0]);
                     $line = substr_count(substr($code, 0, $offset), "\n") + 1 + $lineOffset;
                     $snippet = $this->sliceAround($code, $offset);
+
+                    // Skip pure constant string literals assigned to innerHTML/outerHTML (e.g. '', "", '<i class="..."></i>')
+                    if ($sinkName === 'innerHTML' && $this->isPureConstantStringRhs(substr($code, $matchEnd))) {
+                        continue;
+                    }
+
+                    // Skip empty-string reset on iframe.srcdoc = '' / ""
+                    if ($sinkName === 'srcdoc' && preg_match('/^\s*(?:\'\'|""|``)\s*(?:;|,|\)|\}|\/\/|\/\*|\r?\n|$)/', substr($code, $matchEnd)) === 1) {
+                        continue;
+                    }
+
+                    // Skip safe document.write(new Date().getFullYear()) or pure constant string literals
+                    if ($sinkName === 'document_write') {
+                        $writeArg = $this->extractCallArguments($code, $matchEnd);
+                        if ($writeArg !== null && $this->isSafeDocumentWriteArgument($writeArg)) {
+                            continue;
+                        }
+                    }
 
                     // Skip safe DOMPurify.sanitize(...) single call on innerHTML/srcdoc/createContextualFragment
                     if (
@@ -346,5 +365,139 @@ final class JsDangerousDomSinkRule extends AbstractRule
         }
 
         return $line;
+    }
+
+    private function isPureConstantStringRhs(string $afterEquals): bool
+    {
+        $trimmed = ltrim($afterEquals);
+        if ($trimmed === '') {
+            return false;
+        }
+
+        if (preg_match('/^(?:\'(?:[^\'\\\\]|\\\\.)*\'|"(?:[^"\\\\]|\\\\.)*"|`(?:[^`\\\\$]|\\\\.|\$(?!\{))*`)/s', $trimmed, $m) !== 1) {
+            return false;
+        }
+
+        $literal = $m[0];
+        if ($this->containsServerTemplateInterpolation($literal)) {
+            return false;
+        }
+
+        $rest = substr($trimmed, strlen($literal));
+        $restNoHoriz = ltrim($rest, " \t");
+        if ($restNoHoriz === '') {
+            return true;
+        }
+
+        $first = $restNoHoriz[0];
+        if ($first === ';' || $first === ',' || $first === ')' || $first === '}') {
+            return true;
+        }
+
+        if (substr($restNoHoriz, 0, 2) === '//') {
+            $nlPos = strpos($restNoHoriz, "\n");
+            if ($nlPos === false) {
+                return true;
+            }
+
+            return !$this->startsWithContinuationOperator(ltrim(substr($restNoHoriz, $nlPos + 1)));
+        }
+
+        if (substr($restNoHoriz, 0, 2) === '/*') {
+            $endComment = strpos($restNoHoriz, '*/');
+            if ($endComment === false) {
+                return true;
+            }
+            $afterComment = ltrim(substr($restNoHoriz, $endComment + 2));
+            if ($afterComment === '' || in_array($afterComment[0], [';', ',', ')', '}'], true)) {
+                return true;
+            }
+
+            return !$this->startsWithContinuationOperator($afterComment);
+        }
+
+        if ($first === "\n" || $first === "\r") {
+            return !$this->startsWithContinuationOperator(ltrim($restNoHoriz));
+        }
+
+        return false;
+    }
+
+    private function startsWithContinuationOperator(string $trimmed): bool
+    {
+        if ($trimmed === '') {
+            return false;
+        }
+
+        return preg_match('/^(?:\+|\.(?!\.)|\?(?!\.)|\|\||&&|\?\?|\[|\()/', $trimmed) === 1;
+    }
+
+    private function extractCallArguments(string $code, int $openParenEndOffset): ?string
+    {
+        $len = strlen($code);
+        $limit = min($len, $openParenEndOffset + 2000);
+        $depth = 1;
+        $quote = null;
+
+        for ($i = $openParenEndOffset; $i < $limit; $i++) {
+            $ch = $code[$i];
+
+            if ($quote !== null) {
+                if ($ch === '\\') {
+                    $i++;
+                    continue;
+                }
+                if ($ch === $quote) {
+                    $quote = null;
+                }
+                continue;
+            }
+
+            if ($ch === "'" || $ch === '"' || $ch === '`') {
+                $quote = $ch;
+                continue;
+            }
+
+            if ($ch === '(') {
+                $depth++;
+                continue;
+            }
+
+            if ($ch === ')') {
+                $depth--;
+                if ($depth === 0) {
+                    return substr($code, $openParenEndOffset, $i - $openParenEndOffset);
+                }
+            }
+        }
+
+        return null;
+    }
+
+    private function isSafeDocumentWriteArgument(string $arg): bool
+    {
+        $trimmed = trim($arg);
+        if ($trimmed === '') {
+            return true;
+        }
+
+        // Pure copyright year pattern: document.write(new Date().getFullYear())
+        if (preg_match('/^(?:\(\s*)?new\s+Date\s*\(\s*\)\s*(?:\)\s*)?\.\s*get(?:UTC)?FullYear\s*\(\s*\)$/i', $trimmed) === 1) {
+            return true;
+        }
+
+        // Pure constant string literal (single/double/backtick without ${...}, no concatenation, no extra args)
+        if (preg_match('/^(?:\'(?:[^\'\\\\]|\\\\.)*\'|"(?:[^"\\\\]|\\\\.)*"|`(?:[^`\\\\$]|\\\\.|\$(?!\{))*`)$/s', $trimmed) === 1) {
+            return !$this->containsServerTemplateInterpolation($trimmed);
+        }
+
+        return false;
+    }
+
+    private function containsServerTemplateInterpolation(string $literal): bool
+    {
+        return strpos($literal, '{{') !== false
+            || strpos($literal, '{!!') !== false
+            || strpos($literal, '<?') !== false;
     }
 }

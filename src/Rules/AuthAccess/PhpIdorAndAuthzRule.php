@@ -10,6 +10,7 @@ use PhpParser\Node\Expr\StaticCall;
 use PhpParser\Node\Expr\Variable;
 use PhpParser\Node\Identifier;
 use PhpParser\Node\Name;
+use PhpParser\Node\Stmt\Class_;
 use PhpParser\Node\Stmt\ClassMethod;
 use PhpParser\Node\Stmt\Function_;
 use PhpParser\NodeFinder;
@@ -18,6 +19,7 @@ use SentinelAudit\Core\Category;
 use SentinelAudit\Core\ScanContext;
 use SentinelAudit\Core\ScanTarget;
 use SentinelAudit\Core\Severity;
+use SentinelAudit\Parsers\PhpSymbolIndex;
 
 /**
  * Detects Insecure Direct Object Reference (IDOR / CWE-639), Missing Authorization (CWE-862),
@@ -29,6 +31,8 @@ final class PhpIdorAndAuthzRule extends AbstractRule
     private const AUTHZ_SIGNAL_REGEX = '/->authorize\s*\(|Gate::(?:authorize|allows|denies)|->can\s*\(|->cannot\s*\(|abort_if\s*\(|abort_unless\s*\(|policy\s*\(|->where\s*\(\s*[\'"](?:user_id|owner_id|tenant_id|author_id|account_id)[\'"]|\$_SESSION\s*\[\s*[\'"]user_id[\'"]\s*\]|auth\(\)->id\(\)|->user\(\)->id\b|->user\(\)->tenant_id\b|->get(?:Tenant|User|Owner|Account|Customer)Id\s*\(|findOneBy\s*\(\s*\[[^\]]*[\'"](?:tenant|tenantId|user|userId|owner|ownerId|customer|customerId|account|accountId)[\'"]|AuthenticatedShopContext|TenantUnitOfWork|AccessDeniedException|AuthorizationException|->isOwnedBy\s*\(|->belongsTo\s*\(/i';
 
     private const MODEL_LOOKUP_METHODS = ['find', 'findorfail', 'destroy'];
+
+    private const NON_CONTROLLER_PATH_REGEX = '#/(?:actions|jobs|repositories|services|http/requests|requests|console|listeners|notifications|mail|observers|policies|models)/#i';
 
     public function id(): string
     {
@@ -80,6 +84,14 @@ final class PhpIdorAndAuthzRule extends AbstractRule
         $finder = new NodeFinder();
         $findings = [];
 
+        $normPath = '/' . ltrim(str_replace('\\', '/', strtolower($target->relativePath)), '/');
+        $isNonControllerPath = !str_contains($normPath, '/controllers/')
+            && preg_match(self::NON_CONTROLLER_PATH_REGEX, $normPath) === 1;
+        $isAdminControllerPath = preg_match('#/controllers/(?:[^/]+/)*admin/#i', $normPath) === 1;
+        $queuedClasses = $this->collectQueuedClasses($ast, $context, $finder);
+        $fileUsesDoctrine = stripos($target->content, 'Doctrine\\') !== false
+            || preg_match('/\bEntityManager(?:Interface)?\b|\$em\s*->\s*(?:find|getRepository|remove|flush|persist)\b/i', $target->content) === 1;
+
         foreach ($context->taintAnalyzer->analyzeScopes($ast) as $scope) {
             $node = $scope['node'];
             if (!$node instanceof ClassMethod && !$node instanceof Function_) {
@@ -113,14 +125,24 @@ final class PhpIdorAndAuthzRule extends AbstractRule
                 }
             }
 
-            if ($hasAuthz) {
+            if ($hasAuthz || $isNonControllerPath || $isAdminControllerPath) {
                 continue;
+            }
+
+            $scopeClassLower = is_string($scope['className']) ? strtolower(ltrim($scope['className'], '\\')) : '';
+            if ($scopeClassLower !== '') {
+                if (isset($queuedClasses[$scopeClassLower]) || preg_match('/(?:^|\\\\)admin\\\\/', $scopeClassLower) === 1) {
+                    continue;
+                }
             }
 
             // 2. Direct Model::findOrFail($id) / Model::destroy($id) without ownership or Policy check
             $flaggedInScope = false;
             foreach ($finder->findInstanceOf($stmts, StaticCall::class) as $call) {
                 if (!$call->class instanceof Name || !$call->name instanceof Identifier) {
+                    continue;
+                }
+                if (method_exists($call, 'isFirstClassCallable') && $call->isFirstClassCallable()) {
                     continue;
                 }
                 $cls = $call->class->getLast();
@@ -181,7 +203,7 @@ final class PhpIdorAndAuthzRule extends AbstractRule
                         continue;
                     }
                     $method = strtolower($call->name->toString());
-                    if (in_array($call->var->name, $modelParamNames, true) && in_array($method, ['update', 'delete', 'forceDelete', 'save'], true)) {
+                    if (in_array($call->var->name, $modelParamNames, true) && in_array($method, ['update', 'delete', 'forcedelete', 'save'], true)) {
                         $line = $call->getStartLine();
                         $findings[] = $this->finding(
                             $target,
@@ -225,19 +247,24 @@ final class PhpIdorAndAuthzRule extends AbstractRule
                     }
                 }
             }
-            // 5. Doctrine EntityManager/Repository ->find($id) without ownership/tenant/authorization check (IDOR, CWE-639)
+            // 5. Doctrine EntityManager / Repository ->find($id) without ownership/tenant/authorization check (IDOR, CWE-639)
             foreach ($finder->findInstanceOf($stmts, MethodCall::class) as $call) {
                 if (!$call->name instanceof Identifier || strtolower($call->name->toString()) !== 'find') {
                     continue;
                 }
+                if (method_exists($call, 'isFirstClassCallable') && $call->isFirstClassCallable()) {
+                    continue;
+                }
                 $args = $call->getArgs();
                 $idArg = null;
-                $entityLabel = 'Doctrine entity';
+                $entityLabel = $fileUsesDoctrine ? 'Doctrine entity' : 'repository';
+                $isDoctrineEmPattern = false;
 
                 // Pattern A: $em->find(Order::class, $id)
                 if (count($args) >= 2 && $args[0]->value instanceof Node\Expr\ClassConstFetch && $args[0]->value->class instanceof Name) {
                     $entityLabel = $args[0]->value->class->getLast();
                     $idArg = $args[1]->value;
+                    $isDoctrineEmPattern = true;
                 }
                 // Pattern B: $em->getRepository(Order::class)->find($id)
                 elseif (
@@ -245,12 +272,14 @@ final class PhpIdorAndAuthzRule extends AbstractRule
                     && $call->var instanceof MethodCall
                     && $call->var->name instanceof Identifier
                     && strtolower($call->var->name->toString()) === 'getrepository'
+                    && !(method_exists($call->var, 'isFirstClassCallable') && $call->var->isFirstClassCallable())
                 ) {
                     $repoArgs = $call->var->getArgs();
                     if (isset($repoArgs[0]) && $repoArgs[0]->value instanceof Node\Expr\ClassConstFetch && $repoArgs[0]->value->class instanceof Name) {
                         $entityLabel = $repoArgs[0]->value->class->getLast();
                     }
                     $idArg = $args[0]->value;
+                    $isDoctrineEmPattern = true;
                 }
                 // Pattern C: $orderRepository->find($id) / $this->orderRepo->find($id)
                 elseif (count($args) === 1) {
@@ -275,14 +304,18 @@ final class PhpIdorAndAuthzRule extends AbstractRule
 
                 if ($isUserIdOrRouteId) {
                     $line = $call->name->getStartLine();
-                    $isDestructive = preg_match('/->(?:remove|flush|delete|set\w+)\s*\(/i', $scopeText) === 1;
+                    $isDestructive = preg_match('/->(?:remove|flush|delete|update|save|set\w+)\s*\(/i', $scopeText) === 1;
+                    $useDoctrineWording = $fileUsesDoctrine || $isDoctrineEmPattern;
                     $findings[] = $this->finding(
                         $target,
                         sprintf(
-                            'Doctrine ->find() on "%s" loads a record solely by client/route ID without verifying ownership, tenant scope, or authorization policy (IDOR / CWE-639).',
+                            '%s ->find() on "%s" loads a record solely by client/route ID without verifying ownership, tenant scope, or authorization policy (IDOR / CWE-639).',
+                            $useDoctrineWording ? 'Doctrine' : 'Repository',
                             $entityLabel
                         ),
-                        'Scope the lookup with findOneBy(["id" => $id, "tenantId" => $tenantId]) / userId filter or verify ownership via an authorization policy/voter before returning or mutating the entity.',
+                        $useDoctrineWording
+                            ? 'Scope the lookup with findOneBy(["id" => $id, "tenantId" => $tenantId]) / userId filter or verify ownership via an authorization policy/voter before returning or mutating the entity.'
+                            : 'Scope the lookup to the authenticated user/tenant or verify ownership via $this->authorize(...) / an authorization policy before returning or mutating the record.',
                         $line,
                         $target->lineAt($line),
                         $isDestructive ? Severity::critical() : Severity::high(),
@@ -293,6 +326,48 @@ final class PhpIdorAndAuthzRule extends AbstractRule
         }
 
         return $findings;
+    }
+
+    /**
+     * Collects lowercase FQCNs of classes in the AST implementing ShouldQueue (directly or transitively).
+     *
+     * @param list<Node> $ast
+     * @return array<string, bool>
+     */
+    private function collectQueuedClasses(array $ast, ScanContext $context, NodeFinder $finder): array
+    {
+        $queued = [];
+        $symbolIndex = $context->symbolIndex();
+
+        foreach ($finder->findInstanceOf($ast, Class_::class) as $classNode) {
+            if ($classNode->name === null) {
+                continue;
+            }
+            $fqcn = PhpSymbolIndex::resolvedNodeName($classNode, $classNode->name->toString());
+            $fqcnLower = strtolower(ltrim($fqcn, '\\'));
+
+            foreach ($classNode->implements as $impl) {
+                $implResolved = strtolower(PhpSymbolIndex::resolvedName($impl));
+                $implShort = str_contains($implResolved, '\\') ? substr($implResolved, (int) strrpos($implResolved, '\\') + 1) : $implResolved;
+                if ($implShort === 'shouldqueue') {
+                    $queued[$fqcnLower] = true;
+                    break;
+                }
+            }
+
+            if (!isset($queued[$fqcnLower])) {
+                foreach ($symbolIndex->allImplementedInterfaces($fqcn) as $iface) {
+                    $ifaceLower = strtolower(ltrim($iface, '\\'));
+                    $ifaceShort = str_contains($ifaceLower, '\\') ? substr($ifaceLower, (int) strrpos($ifaceLower, '\\') + 1) : $ifaceLower;
+                    if ($ifaceShort === 'shouldqueue') {
+                        $queued[$fqcnLower] = true;
+                        break;
+                    }
+                }
+            }
+        }
+
+        return $queued;
     }
 
     private function scopeSlice(ScanTarget $target, Node $node): string

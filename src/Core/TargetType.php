@@ -12,6 +12,7 @@ final class TargetType
     public const LIVE_PAGE = 'live-page';
     public const LARAVEL_RUNTIME = 'laravel-runtime';
     public const PHP_RUNTIME = 'php-runtime';
+    public const COMPOSER_AUDIT = 'composer-audit';
 
     /** @var array<string, self> */
     private static array $instances = [];
@@ -51,6 +52,11 @@ final class TargetType
     public static function phpRuntime(): self
     {
         return self::from(self::PHP_RUNTIME);
+    }
+
+    public static function composerAudit(): self
+    {
+        return self::from(self::COMPOSER_AUDIT);
     }
 
     public static function from(string $value): self

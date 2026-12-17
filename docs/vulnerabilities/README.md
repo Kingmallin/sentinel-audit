@@ -1,6 +1,6 @@
 # Vulnerability Reference (`kingmallin/sentinel-audit`)
 
-Sentinel Audit ships with **52 built-in rules** across **6 rule packs**, plus a **declarative custom rule engine** (`custom`) so you can codify project-specific policies without writing PHP.
+Sentinel Audit ships with **60 built-in rules** across **6 rule packs**, plus a **declarative custom rule engine** (`custom`) so you can codify project-specific policies without writing PHP.
 
 Each guide below documents every rule in the pack with its **Rule ID**, **default severity**, **CWE / OWASP mapping**, **vulnerable example**, and **safe counterpart**.
 
@@ -11,16 +11,16 @@ Each guide below documents every rule in the pack with its **Rule ID**, **defaul
 | Pack | Rules | Focus | Guide |
 |---|---:|---|---|
 | `forms-db` | 5 | Client-controlled DB actions/columns in HTML/Blade/Vue forms, CSRF, insecure actions, GET credentials | [Forms & Database Exposure](forms-db.md) |
-| `auth-access` | 11 | Route protection, custom middleware, attribute routes, CSRF exclusions, sessions, CORS, throttling, IDOR (Eloquent & Doctrine), `=` in conditions, weak regex/path checks, Laravel logic | [Authentication & Access Control](auth-access.md) |
-| `secrets-config` | 8 | Secret length & Shannon entropy, hardcoded keys/passwords, public frontend env leaks, debug mode, sensitive files, credential logging, **PHP runtime & server CVE checks (PHP2Shell / phpAfterShell)** | [Secrets & Configuration](secrets-config.md) |
-| `php-laravel` | 14 | PHP AST & cross-file taint: SQLi (PDO/Eloquent/Doctrine ORM & DBAL), mass assignment, RCE/command exec, deserialization, crypto, Blade/PHP XSS, open redirect, LFI/traversal, uploads, SSRF/TLS, XXE, SSTI/LDAP/CSV | [PHP, Laravel, Doctrine & Blade](php-laravel.md) |
+| `auth-access` | 13 | Route protection, custom middleware, attribute routes, CSRF exclusions, sessions, CORS, throttling, IDOR (Eloquent & Doctrine), `=` in conditions, weak regex/path/ReDoS checks, JWT/OAuth2, payment/webhook security, GraphQL hardening, Laravel logic | [Authentication & Access Control](auth-access.md) |
+| `secrets-config` | 11 | Secret length & Shannon entropy, hardcoded keys/passwords, public frontend env leaks, debug mode, sensitive files, credential logging, **PHP runtime & server CVEs (Dec 2026 / PHP2Shell / phpAfterShell)**, Composer/npm supply-chain & live `composer audit` CVEs, Docker/Nginx/Apache hardening | [Secrets & Configuration](secrets-config.md) |
+| `php-laravel` | 17 | PHP AST & native multi-hop cross-file taint: SQLi (PDO/Eloquent/Doctrine ORM & DBAL + dynamic builder keys), mass assignment, RCE/command exec, deserialization, crypto, Blade/PHP XSS, open redirect, LFI/traversal, uploads, SSRF/redirects/TLS, XXE, SSTI, Inertia/Livewire exposure, S3/cloud storage, unsafe `chmod`/`/tmp` races | [PHP, Laravel, Doctrine & Blade](php-laravel.md) |
 | `vue-frontend` | 9 | Vue SFCs (`v-html`, `:innerHTML`, `:srcdoc`, `v-bind`, `h()`), JS DOM sinks, `import(var)`, token storage, `:href`/redirects, exposed sourcemaps, `postMessage`, prototype pollution, insecure transport, weak randomness | [Vue, JavaScript & Compiled Bundles](vue-frontend.md) |
 | `live-http` | 5 | Live site DAST: HTTP security headers, cookie flags, sensitive path probes (`/.env`, `/.git/HEAD`), verbose error leaks, reflected XSS | [Live Site DAST](live-http.md) |
 | `custom` | ∞ | Project-specific declarative rules (`regex`, `html_input`, `env_policy`, `http_header`) & custom PHP `RuleInterface` classes | [Custom Rules & Suppressions](../custom-rules.md) |
 
 ---
 
-## Complete Rule Index (52 Built-in Rules)
+## Complete Rule Index (60 Built-in Rules)
 
 ### Pack 1: `forms-db` ([details & examples](forms-db.md))
 | Rule ID | Severity | CWE | OWASP | Summary |
@@ -45,6 +45,8 @@ Each guide below documents every rule in the pack with its **Rule ID**, **defaul
 | [`PHP_ASSIGNMENT_IN_CONDITION`](auth-access.md#php_assignment_in_condition) | Critical | CWE-481 | A01:2021 | Accidental `=` instead of `===` in `if`, guard, or Policy return |
 | [`AUTH_WEAK_VALIDATION_CHECK`](auth-access.md#auth_weak_validation_check) | High | CWE-185 | A01:2021 | Unanchored regex, unescaped domain dot, or boundary-less `str_starts_with`/`str_ends_with` |
 | [`LARAVEL_SECURITY_LOGIC`](auth-access.md#laravel_security_logic) | High | CWE-306 | A01:2021 | `withoutMiddleware('auth')`, weak Broadcast channel auth, Host-header reset link, shared user cache |
+| [`PAYMENT_WEBHOOK_SECURITY`](auth-access.md#payment_webhook_security) | Critical | CWE-345 | A08:2021 | Unverified Stripe/payment webhooks or client-controlled checkout amounts/prices |
+| [`GRAPHQL_SECURITY`](auth-access.md#graphql_security) | Medium | CWE-200 | A05:2021 | Production GraphQL introspection, missing depth/complexity limits, unconditional GraphiQL/trace |
 
 ### Pack 3: `secrets-config` ([details & examples](secrets-config.md))
 | Rule ID | Severity | CWE | OWASP | Summary |
@@ -56,7 +58,10 @@ Each guide below documents every rule in the pack with its **Rule ID**, **defaul
 | [`CONFIG_DEBUG_ENABLED`](secrets-config.md#config_debug_enabled) | High | CWE-489 | A05:2021 | `APP_DEBUG=true`, debug fallback `true`, or `display_errors=On` |
 | [`CONFIG_SENSITIVE_FILE`](secrets-config.md#config_sensitive_file) | High | CWE-538 | A05:2021 | Private keys, `phpinfo()`, webroot SQLite DBs, or `.env` missing from `.gitignore` |
 | [`PHP_SENSITIVE_DATA_EXPOSURE`](secrets-config.md#php_sensitive_data_exposure) | High | CWE-200 | A02:2021 | Credential logging, `makeVisible('password')`, raw user/token exposure, stack trace echo |
-| [`PHP_RUNTIME_CVE`](secrets-config.md#php_runtime_cve) | Critical | CWE-1104 | A06:2021 | Vulnerable PHP versions (PHP2Shell, phpAfterShell, FPM smuggling, EOL) & CVE-enabling Nginx/INI/code configs |
+| [`PHP_RUNTIME_CVE`](secrets-config.md#php_runtime_cve) | Critical | CWE-1104 | A06:2021 | Vulnerable PHP versions (Dec 2026 / PHP2Shell / phpAfterShell / EOL) & CVE-enabling server/code triggers |
+| [`COMPOSER_DEPENDENCY_CVE`](secrets-config.md#composer_dependency_cve) | High | CWE-1395 | A06:2021 | Vulnerable installed Composer packages reported via `--with-composer-audit` |
+| [`DEPENDENCY_SUPPLY_CHAIN`](secrets-config.md#dependency_supply_chain) | High | CWE-1104 | A06:2021 | Risky `composer.json`/`package.json` settings, offline critical CVEs, dev packages in prod, HTTP dist URLs |
+| [`INFRA_CONFIG_HARDENING`](secrets-config.md#infra_config_hardening) | High | CWE-250 | A05:2021 | Dockerfile `USER root`/secrets, Compose `privileged`/`docker.sock`, Nginx `alias` traversal/`autoindex`, Apache `.htaccess` flaws |
 
 ### Pack 4: `php-laravel` ([details & examples](php-laravel.md))
 | Rule ID | Severity | CWE | OWASP | Summary |
@@ -74,7 +79,10 @@ Each guide below documents every rule in the pack with its **Rule ID**, **defaul
 | [`PHP_SSRF_AND_TLS`](php-laravel.md#php_ssrf_and_tls) | High | CWE-918 | A10:2021 | SSRF via user-supplied URLs or disabled TLS verification |
 | [`PHP_XXE_ENABLED`](php-laravel.md#php_xxe_enabled) | High | CWE-611 | A05:2021 | XML External Entity processing via `LIBXML_NOENT` / `LIBXML_DTDLOAD` |
 | [`PHP_DANGEROUS_INJECTION`](php-laravel.md#php_dangerous_injection) | High | CWE-94 | A03:2021 | `Blade::render()` SSTI, `extract()` overwrite, LDAP/mail header/CSV formula injection |
-| [`PHP_CROSS_FILE_TAINT`](php-laravel.md#php_cross_file_taint) | Critical | CWE-89 | A03:2021 | Cross-file taint into helpers, Doctrine/Eloquent repositories, scopes, or queued Jobs |
+| [`PHP_CROSS_FILE_TAINT`](php-laravel.md#php_cross_file_taint) | Critical | CWE-89 | A03:2021 | Multi-hop cross-file taint into helpers, DI services, DTOs, repositories, scopes, or queued Jobs |
+| [`LARAVEL_INERTIA_LIVEWIRE`](php-laravel.md#laravel_inertia_livewire) | High | CWE-200 | A01:2021 | Inertia raw model prop over-exposure, Livewire tamperable public properties, unprotected Livewire actions |
+| [`CLOUD_STORAGE_SECURITY`](php-laravel.md#cloud_storage_security) | High | CWE-732 | A01:2021 | S3/Flysystem user-controlled object keys, public cloud ACLs on sensitive paths, excessive presigned URL TTLs |
+| [`PHP_UNSAFE_FS_PERMS`](php-laravel.md#php_unsafe_fs_perms) | High | CWE-732 | A01:2021 | World-writable `chmod`/`mkdir` (`0777`/`0666`), `umask(0)`, and predictable `/tmp` symlink/TOCTOU races |
 
 ### Pack 5: `vue-frontend` ([details & examples](vue-frontend.md))
 | Rule ID | Severity | CWE | OWASP | Summary |
@@ -108,6 +116,9 @@ vendor/bin/sentinel-audit scan . --only=forms-db,auth-access
 
 # Run a single rule while investigating a finding
 vendor/bin/sentinel-audit scan . --only-rule=PHP_DYNAMIC_DB_QUERY
+
+# Explain any rule right in your terminal (with Vulnerable & Safe examples)
+vendor/bin/sentinel-audit explain PHP_DYNAMIC_DB_QUERY
 
 # List all active rules and their status
 vendor/bin/sentinel-audit rules

@@ -119,8 +119,8 @@ final class NoRawSqlHelperRule extends AbstractRule
     public function id(): string { return 'APP_NO_RAW_SQL_HELPER'; }
     public function title(): string { return 'Forbidden legacy rawSql() helper'; }
     public function description(): string { return 'Flags calls to LegacyDb::rawSql().'; }
-    public function category(): Category { return Category::PhpLaravel; }
-    public function defaultSeverity(): Severity { return Severity::High; }
+    public function category(): Category { return Category::phpLaravel(); }
+    public function defaultSeverity(): Severity { return Severity::high(); }
     public function supports(ScanTarget $target): bool { return $target->language === 'php'; }
 
     public function analyze(ScanTarget $target, ScanContext $context): array
@@ -129,11 +129,11 @@ final class NoRawSqlHelperRule extends AbstractRule
         if (preg_match('/LegacyDb::rawSql\s*\(/', $target->content, $m, PREG_OFFSET_CAPTURE)) {
             $line = substr_count(substr($target->content, 0, (int) $m[0][1]), "\n") + 1;
             $findings[] = $this->finding(
-                target: $target,
-                description: 'Call to deprecated LegacyDb::rawSql() detected.',
-                remediation: 'Migrate to parameterized Doctrine/Eloquent queries.',
-                line: $line,
-                snippet: $target->lineAt($line),
+                $target,
+                'Call to deprecated LegacyDb::rawSql() detected.',
+                'Migrate to parameterized Doctrine/Eloquent queries.',
+                $line,
+                $target->lineAt($line)
             );
         }
         return $findings;
@@ -145,17 +145,24 @@ final class NoRawSqlHelperRule extends AbstractRule
 
 ## 3. Inline Suppressions & Baseline Adoption
 
-### Inline Suppressions (with optional rule ID)
+### Inline Suppressions (with optional rule ID and `-- reason`)
 ```php
-// sentinel-ignore-next-line: PHP_DYNAMIC_DB_QUERY
+// sentinel-ignore-next-line: PHP_DYNAMIC_DB_QUERY -- allowlisted table validated above
 DB::table($allowlistedTable)->get();
 
-$checksum = md5($fileContents); // sentinel-ignore: PHP_WEAK_CRYPTO_HASH
+// Space-separated syntax is also supported
+// sentinel-ignore PHP_WEAK_CRYPTO_HASH -- non-security file ETag checksum
+$checksum = md5($fileContents);
+
+$hash = md5($fileContents); // sentinel-ignore: PHP_WEAK_CRYPTO_HASH -- cache key only
 ```
 
 ```html
-<!-- sentinel-ignore-next-line: BLADE_UNESCAPED_OUTPUT -->
+<!-- sentinel-ignore-next-line: BLADE_UNESCAPED_OUTPUT -- HTMLPurifier sanitized -->
 <div>{!! $sanitizedMarkdown !!}</div>
+
+{{-- sentinel-ignore-next-line BLADE_UNESCAPED_OUTPUT -- safe server SVG --}}
+{!! $iconSvg !!}
 ```
 
 ### Adopting on an Existing Codebase with Baselines

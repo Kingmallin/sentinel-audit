@@ -310,8 +310,8 @@ return view('greeting', ['name' => $name]);
 
 ## `PHP_CROSS_FILE_TAINT`
 - **Severity:** Critical
-- **CWE / OWASP:** CWE-89 / CWE-78 / CWE-918 / CWE-22 · A03:2021
-- **What it catches:** 2-pass call-graph analysis tracking untrusted request input passed into helper classes, custom Doctrine/Eloquent repositories, Eloquent model scopes (`scopeSearch()`), and queued Laravel Jobs (`MyJob::dispatch($tainted)` → `__construct()` → `handle()`) that reach SQL/DQL injection, command injection, SSRF, or path traversal sinks in another file.
+- **CWE / OWASP:** CWE-89 / CWE-78 / CWE-918 / CWE-22 / CWE-79 / CWE-94 / CWE-601 / CWE-502 · A03:2021
+- **What it catches:** Native multi-hop (up to 6 hops) call-graph and sanitizer-aware taint analysis tracking untrusted request input across helper functions, constructor-injected services (`$this->svc->run()`), DTOs, Doctrine/Eloquent repositories, traits/parent classes/interfaces, Eloquent scopes (`scopeSearch()`), and queued Laravel Jobs (`MyJob::dispatch($tainted)`) into SQL/DQL injection, command injection, SSRF, path traversal, XSS, SSTI, open redirect, or deserialization sinks in another file.
 
 ### Vulnerable
 ```php
@@ -322,9 +322,10 @@ class OrderRepository {
     }
 }
 
-// app/Http/Controllers/OrderController.php — flagged at the call site AND points to sink file:line
-public function index(Request $request, OrderRepository $repo) {
-    return $repo->findByFilter($request->query('filter'));
+// app/Services/OrderService.php -> Controller passes $request->query('filter') through $this->service
+class OrderService {
+    public function __construct(private OrderRepository $repo) {}
+    public function search(string $filter) { return $this->repo->findByFilter($filter); }
 }
 ```
 
@@ -338,4 +339,97 @@ class OrderRepository {
             ->getResult();
     }
 }
+```
+
+---
+
+## `LARAVEL_INERTIA_LIVEWIRE`
+- **Severity:** High
+- **CWE / OWASP:** CWE-200 · A01:2021
+- **What it catches:**
+  - **Inertia prop over-exposure:** Passing raw Eloquent/Doctrine models or collections (`User::all()`, raw `$request->user()`, `compact('user')`) directly into `Inertia::render()` or `HandleInertiaRequests::share()`, serializing internal columns into client-visible `data-page` JSON.
+  - **Livewire tamperable public properties:** `public` properties on `Livewire\Component` subclasses holding ownership/role/billing values (`$userId`, `$tenantId`, `$role`, `$price`, `$amount`, `$orderId`) or Eloquent models without `#[Locked]`.
+  - **Unprotected Livewire public actions:** Public Livewire action methods calling `->delete()`, `->update()`, or `->save()` without `$this->authorize()` / `Gate::` / `abort_unless()`.
+
+### Vulnerable
+```php
+// Inertia over-exposure
+return Inertia::render('Users/Index', [
+    'users' => User::all(),
+    'authUser' => $request->user(),
+]);
+
+// Livewire tamperable public property + unprotected delete
+class EditInvoice extends \Livewire\Component {
+    public int $tenantId;
+    public int $amount;
+    public function deleteInvoice(Invoice $invoice) { $invoice->delete(); }
+}
+```
+
+### Safe
+```php
+return Inertia::render('Users/Index', [
+    'users' => UserResource::collection(User::select(['id', 'name'])->paginate()),
+    'authUser' => $request->user()->only(['id', 'name', 'email']),
+]);
+
+class EditInvoice extends \Livewire\Component {
+    #[\Livewire\Attributes\Locked]
+    public int $tenantId;
+    public function deleteInvoice(Invoice $invoice) {
+        $this->authorize('delete', $invoice);
+        $invoice->delete();
+    }
+}
+```
+
+---
+
+## `CLOUD_STORAGE_SECURITY`
+- **Severity:** High
+- **CWE / OWASP:** CWE-732 · A01:2021
+- **What it catches:**
+  - Cloud disks (`s3`, `gcs`, `azure`) in `config/filesystems.php` configured with `'visibility' => 'public'`.
+  - User-controlled object keys passed directly into `Storage::get/put/delete/download/temporaryUrl()` or AWS S3 SDK `putObject/getObject/deleteObject` without `basename()`, UUID generation, or authenticated tenant/user prefix scoping.
+  - Public ACLs (`public-read-write`, or `public-read` / `storePublicly` on sensitive invoice/KYC/export/private paths).
+  - Overly long presigned URL lifetimes (`> 24 hours`, e.g. `now()->addDays(7)` or `'+30 days'`).
+
+### Vulnerable
+```php
+$key = $request->input('key');
+return Storage::disk('s3')->download($key);
+
+$url = Storage::disk('s3')->temporaryUrl($invoicePath, now()->addDays(30));
+```
+
+### Safe
+```php
+$safeName = basename((string) $request->input('file'));
+$key = sprintf('tenants/%d/exports/%s', $request->user()->tenant_id, $safeName);
+return Storage::disk('s3')->download($key);
+
+$url = Storage::disk('s3')->temporaryUrl($invoicePath, now()->addMinutes(15));
+```
+
+---
+
+## `PHP_UNSAFE_FS_PERMS`
+- **Severity:** High
+- **CWE / OWASP:** CWE-732 · A01:2021
+- **What it catches:**
+  - World-writable file/directory permissions via `chmod()`, `mkdir()`, or `File::makeDirectory()` with `0777` / `0666` / `0776` (or decimal typo `777`/`666`), and `umask(0)`.
+  - Predictable temporary file paths in `/tmp/`, `/var/tmp/`, or `sys_get_temp_dir()` (including `time()`, `rand()`, `uniqid()`, or `$user->id`) passed to file-writing calls, or `unlink()` immediately after `tempnam()` (symlink/TOCTOU race, CWE-377).
+
+### Vulnerable
+```php
+chmod($uploadDir, 0777);
+file_put_contents('/tmp/export_' . $user->id . '.csv', $csv);
+```
+
+### Safe
+```php
+chmod($uploadDir, 0750);
+$tmpFile = tempnam(sys_get_temp_dir(), 'export_');
+file_put_contents($tmpFile, $csv);
 ```

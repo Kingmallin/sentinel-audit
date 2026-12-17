@@ -10,6 +10,7 @@ use PhpParser\Node\Expr\StaticCall;
 use PhpParser\Node\Identifier;
 use PhpParser\Node\Name;
 use PhpParser\Node\Scalar\String_;
+use PhpParser\Node\Stmt\Class_;
 use PhpParser\Node\Stmt\Echo_;
 use PhpParser\NodeFinder;
 use SentinelAudit\Core\AbstractRule;
@@ -17,6 +18,7 @@ use SentinelAudit\Core\Category;
 use SentinelAudit\Core\ScanContext;
 use SentinelAudit\Core\ScanTarget;
 use SentinelAudit\Core\Severity;
+use SentinelAudit\Parsers\PhpSymbolIndex;
 
 /**
  * Detects sensitive data exposure in PHP & Laravel:
@@ -81,6 +83,38 @@ final class PhpSensitiveDataExposureRule extends AbstractRule
 
         $finder = new NodeFinder();
         $findings = [];
+
+        $normPath = ltrim(str_replace('\\', '/', $target->relativePath), './');
+        $isCliFile = preg_match('#(?:^|/)(?:bin|console/commands)/#i', $normPath) === 1
+            || str_starts_with(ltrim($target->content), '#!');
+
+        $cliClassNames = [];
+        foreach ($finder->findInstanceOf($ast, Class_::class) as $classNode) {
+            if ($classNode->name === null) {
+                continue;
+            }
+            $isCliClass = false;
+            if ($classNode->extends instanceof Name) {
+                $extShort = strtolower($classNode->extends->getLast());
+                if ($extShort === 'command' || $extShort === 'consolecommand') {
+                    $isCliClass = true;
+                }
+            }
+            if (!$isCliClass) {
+                foreach ($classNode->implements as $iface) {
+                    if (strtolower($iface->getLast()) === 'messagecomponentinterface') {
+                        $isCliClass = true;
+                        break;
+                    }
+                }
+            }
+            if ($isCliClass) {
+                $short = strtolower($classNode->name->toString());
+                $cliClassNames[$short] = true;
+                $fqcn = strtolower(PhpSymbolIndex::resolvedNodeName($classNode, $classNode->name->toString()));
+                $cliClassNames[$fqcn] = true;
+            }
+        }
 
         foreach ($context->taintAnalyzer->analyzeScopes($ast) as $scope) {
             $stmts = $scope['stmts'];
@@ -177,18 +211,32 @@ final class PhpSensitiveDataExposureRule extends AbstractRule
             }
 
             // 3. Echoing exception message / stack trace directly to client (CWE-209)
-            foreach ($finder->findInstanceOf($stmts, Echo_::class) as $echo) {
-                $line = $echo->getStartLine();
-                $lineText = (string) $target->lineAt($line);
-                if (preg_match('/->getTraceAsString\s*\(|->getMessage\s*\(/i', $lineText) === 1) {
-                    $findings[] = $this->finding(
-                        $target,
-                        'Raw exception message or stack trace is echoed directly to the client, exposing internal paths, schema details, or SQL queries (CWE-209).',
-                        'Log exception details server-side and return a generic error message to the user.',
-                        $line,
-                        $lineText,
-                        Severity::low(),
-                    );
+            // Skip CLI-only files/classes (bin/, Console/Commands/, Command, MessageComponentInterface) where echo writes to server stdout
+            $scopeClassLower = isset($scope['className']) && is_string($scope['className'])
+                ? strtolower($scope['className'])
+                : '';
+            $scopeClassShort = $scopeClassLower;
+            $lastSlash = strrpos($scopeClassShort, '\\');
+            if ($lastSlash !== false) {
+                $scopeClassShort = substr($scopeClassShort, $lastSlash + 1);
+            }
+            $isCliEchoScope = $isCliFile
+                || ($scopeClassLower !== '' && (isset($cliClassNames[$scopeClassLower]) || isset($cliClassNames[$scopeClassShort])));
+
+            if (!$isCliEchoScope) {
+                foreach ($finder->findInstanceOf($stmts, Echo_::class) as $echo) {
+                    $line = $echo->getStartLine();
+                    $lineText = (string) $target->lineAt($line);
+                    if (preg_match('/->getTraceAsString\s*\(|->getMessage\s*\(/i', $lineText) === 1) {
+                        $findings[] = $this->finding(
+                            $target,
+                            'Raw exception message or stack trace is echoed directly to the client, exposing internal paths, schema details, or SQL queries (CWE-209).',
+                            'Log exception details server-side and return a generic error message to the user.',
+                            $line,
+                            $lineText,
+                            Severity::low(),
+                        );
+                    }
                 }
             }
         }

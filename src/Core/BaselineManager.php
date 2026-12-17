@@ -61,11 +61,18 @@ final class BaselineManager
             'entries' => $entries,
         ];
 
+        $encoded = json_encode(
+            $payload,
+            JSON_PRETTY_PRINT | JSON_UNESCAPED_SLASHES | JSON_INVALID_UTF8_SUBSTITUTE | JSON_THROW_ON_ERROR
+        );
+
         $dir = dirname($path);
-        if (!is_dir($dir)) {
+        if ($dir !== '' && $dir !== '.' && !is_dir($dir)) {
             mkdir($dir, 0775, true);
         }
 
-        file_put_contents($path, json_encode($payload, JSON_PRETTY_PRINT | JSON_UNESCAPED_SLASHES) . "\n");
+        if (file_put_contents($path, $encoded . "\n") === false) {
+            throw new \RuntimeException(sprintf('Unable to write baseline file: %s', $path));
+        }
     }
 }

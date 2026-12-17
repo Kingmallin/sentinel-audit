@@ -43,7 +43,9 @@ abstract class AbstractRule implements RuleInterface
         ?string $snippet = null,
         ?Severity $severity = null,
         ?string $title = null,
-        array $metadata = []
+        array $metadata = [],
+        ?string $cweOverride = null,
+        ?string $owaspOverride = null
     ): Finding {
         return new Finding(
             $this->id(),
@@ -55,8 +57,8 @@ abstract class AbstractRule implements RuleInterface
             $line,
             $snippet !== null ? $this->truncateSnippet($snippet) : null,
             $remediation,
-            $this->cwe(),
-            $this->owasp(),
+            $cweOverride ?? $this->cwe(),
+            $owaspOverride ?? $this->owasp(),
             $metadata
         );
     }
@@ -64,10 +66,15 @@ abstract class AbstractRule implements RuleInterface
     protected function truncateSnippet(string $snippet, int $maxLength = 180): string
     {
         $clean = trim(preg_replace('/\s+/', ' ', $snippet) ?? $snippet);
-        if (mb_strlen($clean) <= $maxLength) {
+        $len = function_exists('mb_strlen') ? mb_strlen($clean, 'UTF-8') : strlen($clean);
+        if ($len <= $maxLength) {
             return $clean;
         }
 
-        return mb_substr($clean, 0, $maxLength - 3) . '...';
+        $truncated = function_exists('mb_substr')
+            ? mb_substr($clean, 0, $maxLength - 3, 'UTF-8')
+            : substr($clean, 0, $maxLength - 3);
+
+        return $truncated . '...';
     }
 }

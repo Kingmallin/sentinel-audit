@@ -41,6 +41,7 @@ final class Config
     public array $onlyPacks;
     /** @var list<string> */
     public array $onlyRules;
+    public bool $composerAudit;
 
     /**
      * @param list<string> $paths
@@ -64,14 +65,22 @@ final class Config
         int $maxFileSizeBytes = 2097152,
         array $exclude = [
             'vendor/**',
+            '**/vendor/**',
             'node_modules/**',
+            '**/node_modules/**',
             '.git/**',
             'tests/**',
+            '**/tests/**',
             'test/**',
+            '**/test/**',
             'storage/framework/**',
+            '**/storage/framework/**',
             'storage/logs/**',
+            '**/storage/logs/**',
             'bootstrap/cache/**',
+            '**/bootstrap/cache/**',
             '.phpunit.cache/**',
+            '**/.phpunit.cache/**',
         ],
         array $packs = [
             'forms-db' => true,
@@ -92,13 +101,14 @@ final class Config
         array $live = [],
         array $customRules = [],
         array $onlyPacks = [],
-        array $onlyRules = []
+        array $onlyRules = [],
+        bool $composerAudit = false
     ) {
         $this->minSeverity = $minSeverity ?? Severity::info();
         $this->failOn = $failOn ?? Severity::high();
-        $this->paths = $paths;
+        $this->paths = $paths !== [] ? $paths : ['.'];
         $this->includeCompiled = $includeCompiled;
-        $this->maxFileSizeBytes = $maxFileSizeBytes;
+        $this->maxFileSizeBytes = $maxFileSizeBytes > 0 ? $maxFileSizeBytes : 2097152;
         $this->exclude = $exclude;
         $this->packs = $packs;
         $this->ignoreRules = $ignoreRules;
@@ -111,13 +121,15 @@ final class Config
         $this->customRules = $customRules;
         $this->onlyPacks = $onlyPacks;
         $this->onlyRules = $onlyRules;
+        $this->composerAudit = $composerAudit;
         $this->live = array_replace([
+            'authorized' => false,
             'max_pages' => 15,
             'max_depth' => 2,
             'timeout' => 10,
             'verify_tls' => true,
             'follow_redirects' => true,
-            'user_agent' => 'SentinelAudit/1.2 (+security-scanner)',
+            'user_agent' => 'SentinelAudit/1.3 (+security-scanner)',
             'headers' => [],
             'check_sensitive_paths' => true,
             'sensitive_paths' => [
@@ -178,11 +190,13 @@ final class Config
             isset($data['fail_on']) && is_string($data['fail_on'])
                 ? Severity::fromString($data['fail_on'])
                 : $defaults->failOn,
-            isset($data['paths']) && is_array($data['paths'])
+            isset($data['paths']) && is_array($data['paths']) && $data['paths'] !== []
                 ? array_values(array_map('strval', $data['paths']))
                 : $defaults->paths,
             isset($data['include_compiled']) ? (bool) $data['include_compiled'] : $defaults->includeCompiled,
-            isset($data['max_file_size_bytes']) ? (int) $data['max_file_size_bytes'] : $defaults->maxFileSizeBytes,
+            isset($data['max_file_size_bytes']) && is_numeric($data['max_file_size_bytes']) && (int) $data['max_file_size_bytes'] > 0
+                ? (int) $data['max_file_size_bytes']
+                : $defaults->maxFileSizeBytes,
             isset($data['exclude']) && is_array($data['exclude'])
                 ? array_values(array_map('strval', $data['exclude']))
                 : $defaults->exclude,
@@ -207,7 +221,10 @@ final class Config
                 ? array_values(array_filter($data['custom_rules'], 'is_array'))
                 : [],
             $onlyPacks,
-            $onlyRules
+            $onlyRules,
+            isset($data['composer_audit'])
+                ? (is_array($data['composer_audit']) ? (bool) ($data['composer_audit']['enabled'] ?? false) : (bool) $data['composer_audit'])
+                : false
         );
     }
 
@@ -282,7 +299,7 @@ final class Config
 
     public function isPathExcluded(string $relativePath): bool
     {
-        $normalized = ltrim(str_replace('\\', '/', $relativePath), './');
+        $normalized = self::normalizeRelativePath($relativePath);
         foreach ($this->exclude as $pattern) {
             if (self::matchesGlob($normalized, $pattern)) {
                 return true;
@@ -294,8 +311,8 @@ final class Config
 
     public static function matchesGlob(string $path, string $pattern): bool
     {
-        $path = ltrim(str_replace('\\', '/', $path), './');
-        $pattern = ltrim(str_replace('\\', '/', $pattern), './');
+        $path = self::normalizeRelativePath($path);
+        $pattern = self::normalizeRelativePath($pattern);
 
         if ($pattern === '' || $path === '') {
             return false;
@@ -314,6 +331,14 @@ final class Config
         return preg_match('#^' . $regex . '$#i', $path) === 1;
     }
 
+    private static function normalizeRelativePath(string $path): string
+    {
+        $normalized = str_replace('\\', '/', $path);
+        $cleaned = preg_replace('#^(?:\./|/)+#', '', $normalized);
+
+        return is_string($cleaned) ? $cleaned : $normalized;
+    }
+
     /**
      * @return array<string, mixed>
      */
@@ -327,6 +352,8 @@ final class Config
                 'vendor/**',
                 'node_modules/**',
                 '.git/**',
+                'tests/**',
+                'test/**',
                 'storage/framework/**',
                 'storage/logs/**',
                 'bootstrap/cache/**',
@@ -382,6 +409,7 @@ final class Config
             'ignore_findings' => [],
             'baseline' => null,
             'live' => [
+                'authorized' => false,
                 'max_pages' => 15,
                 'max_depth' => 2,
                 'timeout' => 10,
