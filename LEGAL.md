@@ -1,6 +1,6 @@
 # Legal Notice & Acceptable Use Policy
 
-**Sentinel Audit (`kingmallin/sentinel-audit`)** is a defensive security auditing tool built to help developers, maintainers, and authorized security teams discover and fix vulnerabilities in their own applications.
+**Sentinel Audit (`sentinel-audit/sentinel-audit`)** is a defensive security auditing tool built to help developers, maintainers, and authorized security teams discover and fix vulnerabilities in their own applications.
 
 ## 1. Authorized Use Only
 

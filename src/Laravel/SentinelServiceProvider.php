@@ -9,7 +9,7 @@ use SentinelAudit\Config\Config;
 use SentinelAudit\Config\ConfigLoader;
 
 /**
- * Auto-discovered Laravel ServiceProvider for kingmallin/sentinel-audit.
+ * Auto-discovered Laravel ServiceProvider for sentinel-audit/sentinel-audit.
  * Publishes config/sentinel.php and registers `php artisan sentinel:scan`, `sentinel:rules`, and `sentinel:explain`.
  */
 final class SentinelServiceProvider extends ServiceProvider

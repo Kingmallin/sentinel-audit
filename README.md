@@ -1,6 +1,6 @@
-# Sentinel Audit (`kingmallin/sentinel-audit`)
+# Sentinel Audit (`sentinel-audit/sentinel-audit`)
 
-[![Latest Version on Packagist](https://img.shields.io/packagist/v/kingmallin/sentinel-audit.svg)](https://packagist.org/packages/kingmallin/sentinel-audit)
+[![Latest Version on Packagist](https://img.shields.io/packagist/v/sentinel-audit/sentinel-audit.svg)](https://packagist.org/packages/sentinel-audit/sentinel-audit)
 [![CI](https://github.com/Kingmallin/sentinel-audit/actions/workflows/ci.yml/badge.svg)](https://github.com/Kingmallin/sentinel-audit/actions/workflows/ci.yml)
 [![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](LICENSE)
 
@@ -23,7 +23,7 @@ An extensible Composer security scanner for **PHP, Laravel, Vue, compiled static
 ## Installation
 
 ```bash
-composer require --dev kingmallin/sentinel-audit
+composer require --dev sentinel-audit/sentinel-audit
 ```
 
 ### Laravel Setup (Optional)

@@ -25,7 +25,7 @@ final class CliAndReportersTest extends TestCase
         $this->assertSame(1, $exitCode);
 
         $json = json_decode($jsonTester->getDisplay(), true, 512, JSON_THROW_ON_ERROR);
-        $this->assertSame('kingmallin/sentinel-audit', $json['tool']['name']);
+        $this->assertSame('sentinel-audit/sentinel-audit', $json['tool']['name']);
         $this->assertGreaterThan(15, $json['summary']['total_findings']);
         $this->assertNotEmpty($json['findings']);
 

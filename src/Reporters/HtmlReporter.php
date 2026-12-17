@@ -93,7 +93,7 @@ final class HtmlReporter implements ReporterInterface
 
         $dataPayload = [
             'tool' => [
-                'name' => 'kingmallin/sentinel-audit',
+                'name' => 'sentinel-audit/sentinel-audit',
                 'version' => Application::VERSION,
                 'generated_at' => $generatedAt,
             ],
@@ -232,7 +232,7 @@ final class HtmlReporter implements ReporterInterface
             . "      <span><strong>Duration:</strong> {$durationEsc}</span>\n"
             . "      <span><strong>Suppressed:</strong> {$suppEsc}</span>\n"
             . "    </div>\n"
-            . "    <div class=\"footer-note\">kingmallin/sentinel-audit v{$versionEsc} &middot; Self-contained offline report</div>\n"
+            . "    <div class=\"footer-note\">sentinel-audit/sentinel-audit v{$versionEsc} &middot; Self-contained offline report</div>\n"
             . "  </footer>\n"
             . "</div>\n"
             . "<script type=\"application/json\" id=\"sentinel-data\">{$jsonBlob}</script>\n"

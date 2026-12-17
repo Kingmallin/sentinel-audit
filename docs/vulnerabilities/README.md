@@ -1,4 +1,4 @@
-# Vulnerability Reference (`kingmallin/sentinel-audit`)
+# Vulnerability Reference (`sentinel-audit/sentinel-audit`)
 
 Sentinel Audit ships with **60 built-in rules** across **6 rule packs**, plus a **declarative custom rule engine** (`custom`) so you can codify project-specific policies without writing PHP.
 

@@ -1,5 +1,5 @@
 {
-    "name": "kingmallin/sentinel-audit",
+    "name": "sentinel-audit/sentinel-audit",
     "description": "Extensible security vulnerability scanner for PHP, Laravel, Vue, compiled static sites, and live web applications.",
     "type": "library",
     "license": "MIT",
@@ -40,6 +40,9 @@
     },
     "require-dev": {
         "phpunit/phpunit": "^9.6 || ^10.5 || ^11.0 || ^12.0 || ^13.0"
+    },
+    "replace": {
+        "kingmallin/sentinel-audit": "self.version"
     },
     "suggest": {
         "ext-curl": "Recommended for live URL HTTP scanning with advanced header and TLS options",
