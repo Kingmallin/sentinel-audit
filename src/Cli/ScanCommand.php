@@ -60,6 +60,7 @@ final class ScanCommand extends Command
             ->addOption('no-compiled', null, InputOption::VALUE_NONE, 'Skip scanning compiled static build folders (dist/, build/, public/build/)')
             ->addOption('include-tests', null, InputOption::VALUE_NONE, 'Include tests/ and test/ directories (excluded by default)')
             ->addOption('no-php-runtime', null, InputOption::VALUE_NONE, 'Skip auditing the local PHP interpreter version against known PHP CVEs')
+            ->addOption('php-version', null, InputOption::VALUE_REQUIRED, 'Audit PHP runtime CVEs against an explicit target PHP version (e.g. 7.4.33, 7.2, 8.1.29) instead of the local PHP binary')
             ->addOption('crawl-depth', null, InputOption::VALUE_REQUIRED, 'Maximum link crawl depth for live URL scanning')
             ->addOption('max-pages', null, InputOption::VALUE_REQUIRED, 'Maximum pages to crawl for live URL scanning')
             ->addOption('header', 'H', InputOption::VALUE_REQUIRED | InputOption::VALUE_IS_ARRAY, 'Custom HTTP header for live scan (e.g. "Authorization: Bearer ...")')
@@ -92,6 +93,19 @@ final class ScanCommand extends Command
         $diffMode = $changedMode || $sinceRef !== null;
         $cliComposerAudit = (bool) $input->getOption('with-composer-audit');
         $noPhpRuntime = (bool) $input->getOption('no-php-runtime');
+        $cliPhpVersionRaw = $input->getOption('php-version');
+        $cliPhpVersion = null;
+        if ($cliPhpVersionRaw !== null) {
+            $cliPhpVersion = is_string($cliPhpVersionRaw) ? trim($cliPhpVersionRaw) : '';
+            if (preg_match('/^\d+\.\d+(?:\.\d+)?$/', $cliPhpVersion) !== 1) {
+                $output->writeln(sprintf(
+                    '<error>Invalid --php-version value "%s". Expected a PHP version such as 7.4.33, 7.2, or 8.1.29.</error>',
+                    $cliPhpVersion
+                ));
+
+                return 1;
+            }
+        }
 
         $rawTargets = (array) $input->getArgument('targets');
         $explicitUrls = (array) $input->getOption('url');
@@ -124,7 +138,7 @@ final class ScanCommand extends Command
                     $output->writeln(sprintf('<error>Target path does not exist: %s</error>', $missing));
                 }
 
-                return Command::FAILURE;
+                return 1;
             }
         }
 
@@ -218,6 +232,21 @@ final class ScanCommand extends Command
         if ($cliComposerAudit) {
             $config->composerAudit = true;
         }
+        $phpVersionFromCli = $cliPhpVersion !== null;
+        if ($phpVersionFromCli) {
+            $config->targetPhpVersion = $cliPhpVersion;
+        } elseif ($config->targetPhpVersion !== null) {
+            $config->targetPhpVersion = trim($config->targetPhpVersion);
+            if (preg_match('/^\d+\.\d+(?:\.\d+)?$/', $config->targetPhpVersion) !== 1) {
+                $output->writeln(sprintf(
+                    '<error>Invalid target_php_version "%s". Expected a PHP version such as 7.4.33, 7.2, or 8.1.29.</error>',
+                    $config->targetPhpVersion
+                ));
+
+                return 1;
+            }
+        }
+        $targetPhpVersion = $config->targetPhpVersion;
 
         // Enforce explicit authorization before sending any live HTTP requests to remote domains
         if ($urls !== []) {
@@ -242,7 +271,7 @@ final class ScanCommand extends Command
                 $output->writeln('you confirm that you own these target(s) or hold explicit prior written permission to test them.');
                 $output->writeln('Unauthorized scanning may violate applicable laws (e.g., UK Computer Misuse Act 1990 / US CFAA). See LEGAL.md.');
 
-                return Command::FAILURE;
+                return 1;
             }
 
             if ($hasRemoteAuthorized && $format === 'cli') {
@@ -293,10 +322,11 @@ final class ScanCommand extends Command
                 }
             }
 
-            if ($hasRuntimeOrInfraChange && !$noPhpRuntime) {
-                $phpRuntimeTarget = ScanTarget::phpRuntime();
+            if (($hasRuntimeOrInfraChange || $targetPhpVersion !== null) && !$noPhpRuntime) {
+                $phpRuntimeTarget = $this->buildPhpRuntimeTarget($targetPhpVersion, $phpVersionFromCli);
                 $targets[] = $phpRuntimeTarget;
                 $reportOnlyPaths[] = $phpRuntimeTarget->relativePath;
+                $this->emitLegacyPhpWarningIfNeeded($output, $targetPhpVersion ?? PHP_VERSION);
             }
 
             if ($cliComposerAudit || ($config->composerAudit && $hasRuntimeOrInfraChange)) {
@@ -336,13 +366,13 @@ final class ScanCommand extends Command
                         $output->writeln('<comment>Warning: ' . $err . '</comment>');
                     }
 
-                    return Command::SUCCESS;
+                    return 0;
                 }
 
                 $emptyResult = new ScanResult([], 0, 0, 0, 0.0, $collectorErrors, []);
                 $this->emitReport($emptyResult, $format, $registry, $output, $outputPath, $summaryOnly, $groupBy);
 
-                return Command::SUCCESS;
+                return 0;
             }
 
             // Add lightweight context-only files (not added to $reportOnlyPaths)
@@ -369,7 +399,8 @@ final class ScanCommand extends Command
                 $rootDir = $collected['rootDir'];
 
                 if (!$noPhpRuntime) {
-                    $targets[] = ScanTarget::phpRuntime();
+                    $targets[] = $this->buildPhpRuntimeTarget($targetPhpVersion, $phpVersionFromCli);
+                    $this->emitLegacyPhpWarningIfNeeded($output, $targetPhpVersion ?? PHP_VERSION);
                 }
 
                 if ($config->composerAudit) {
@@ -377,10 +408,16 @@ final class ScanCommand extends Command
                     $targets = array_merge($targets, $auditCollected['targets']);
                     $collectorErrors = array_merge($collectorErrors, $auditCollected['errors']);
                 }
-            } elseif ($cliComposerAudit) {
-                $auditCollected = (new ComposerAuditCollector())->collect($rootDir);
-                $targets = array_merge($targets, $auditCollected['targets']);
-                $collectorErrors = array_merge($collectorErrors, $auditCollected['errors']);
+            } else {
+                if ($targetPhpVersion !== null && !$noPhpRuntime) {
+                    $targets[] = $this->buildPhpRuntimeTarget($targetPhpVersion, $phpVersionFromCli);
+                    $this->emitLegacyPhpWarningIfNeeded($output, $targetPhpVersion);
+                }
+                if ($cliComposerAudit) {
+                    $auditCollected = (new ComposerAuditCollector())->collect($rootDir);
+                    $targets = array_merge($targets, $auditCollected['targets']);
+                    $collectorErrors = array_merge($collectorErrors, $auditCollected['errors']);
+                }
             }
 
             if ($urls !== []) {
@@ -438,7 +475,40 @@ final class ScanCommand extends Command
             $groupBy
         );
 
-        return $result->hasBlockingFindings($config->failOn) ? Command::FAILURE : Command::SUCCESS;
+        return $result->hasBlockingFindings($config->failOn) ? 1 : 0;
+    }
+
+    private function buildPhpRuntimeTarget(?string $targetPhpVersion, bool $fromCli): ScanTarget
+    {
+        if ($targetPhpVersion !== null) {
+            return ScanTarget::phpRuntime(
+                $targetPhpVersion,
+                'external',
+                [],
+                $fromCli ? 'cli:--php-version' : 'config:target_php_version'
+            );
+        }
+
+        return ScanTarget::phpRuntime();
+    }
+
+    private function emitLegacyPhpWarningIfNeeded(OutputInterface $output, string $phpVersion): void
+    {
+        if (preg_match('/^(\d+)\.(\d+)/', trim($phpVersion), $m) !== 1) {
+            return;
+        }
+
+        $major = (int) $m[1];
+        $minor = (int) $m[2];
+        if ($major < 8 || ($major === 8 && $minor < 2)) {
+            $this->writeStderr(
+                $output,
+                sprintf(
+                    '<error>WARNING: Legacy PHP %s detected — upgrade to PHP 8.2+ (>= 8.2.37 / 8.3.38 / 8.4.29 / 8.5.14 / 8.6.1).</error>',
+                    $phpVersion
+                )
+            );
+        }
     }
 
     /**

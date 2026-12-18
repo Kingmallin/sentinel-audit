@@ -58,6 +58,7 @@ final class LaravelScanCommand extends Command
         {--no-compiled : Skip compiled static build folders (dist/, build/, public/build/)}
         {--include-tests : Include tests/ and test/ directories (excluded by default)}
         {--no-php-runtime : Skip auditing the local PHP interpreter version against known PHP CVEs}
+        {--php-version= : Audit PHP runtime CVEs against an explicit target PHP version (e.g. 7.4.33, 7.2, 8.1.29) instead of the local PHP binary}
         {--baseline= : Path to baseline file of ignored findings}
         {--generate-baseline= : Save current findings as a new baseline JSON file}';
 
@@ -86,6 +87,19 @@ final class LaravelScanCommand extends Command
         $cliComposerAudit = (bool) $this->option('with-composer-audit');
         $useLaravelRuntime = (bool) $this->option('runtime');
         $noPhpRuntime = (bool) $this->option('no-php-runtime');
+        $cliPhpVersionRaw = $this->option('php-version');
+        $cliPhpVersion = null;
+        if ($cliPhpVersionRaw !== null) {
+            $cliPhpVersion = is_string($cliPhpVersionRaw) ? trim($cliPhpVersionRaw) : '';
+            if (preg_match('/^\d+\.\d+(?:\.\d+)?$/', $cliPhpVersion) !== 1) {
+                $this->error(sprintf(
+                    'Invalid --php-version value "%s". Expected a PHP version such as 7.4.33, 7.2, or 8.1.29.',
+                    $cliPhpVersion
+                ));
+
+                return 1;
+            }
+        }
 
         $configOption = $this->option('config');
         $explicitConfigPath = is_string($configOption) && $configOption !== '' ? $configOption : null;
@@ -163,6 +177,21 @@ final class LaravelScanCommand extends Command
         if ((bool) $this->option('authorized')) {
             $config->live['authorized'] = true;
         }
+        $phpVersionFromCli = $cliPhpVersion !== null;
+        if ($phpVersionFromCli) {
+            $config->targetPhpVersion = $cliPhpVersion;
+        } elseif ($config->targetPhpVersion !== null) {
+            $config->targetPhpVersion = trim($config->targetPhpVersion);
+            if (preg_match('/^\d+\.\d+(?:\.\d+)?$/', $config->targetPhpVersion) !== 1) {
+                $this->error(sprintf(
+                    'Invalid target_php_version "%s". Expected a PHP version such as 7.4.33, 7.2, or 8.1.29.',
+                    $config->targetPhpVersion
+                ));
+
+                return 1;
+            }
+        }
+        $targetPhpVersion = $config->targetPhpVersion;
 
         $rawPaths = array_values(array_map('strval', (array) $this->argument('path')));
         $explicitPaths = [];
@@ -193,7 +222,7 @@ final class LaravelScanCommand extends Command
                     $this->error(sprintf('Target path does not exist: %s', $missing));
                 }
 
-                return self::FAILURE;
+                return 1;
             }
         }
 
@@ -217,7 +246,7 @@ final class LaravelScanCommand extends Command
                 $this->line('');
                 $this->line('Re-run with --authorized (or set "live.authorized" => true in published config/sentinel.php) to confirm authorization. See LEGAL.md.');
 
-                return self::FAILURE;
+                return 1;
             }
 
             if ($hasRemoteAuthorized && $format === 'cli') {
@@ -265,13 +294,17 @@ final class LaravelScanCommand extends Command
             }
 
             if ($useLaravelRuntime) {
-                $runtimeTarget = $this->collectLaravelRuntime($noPhpRuntime);
+                $runtimeTarget = $this->collectLaravelRuntime($noPhpRuntime, $targetPhpVersion, $phpVersionFromCli);
                 $targets[] = $runtimeTarget;
                 $reportOnlyPaths[] = $runtimeTarget->relativePath;
-            } elseif ($hasRuntimeOrInfraChange && !$noPhpRuntime) {
-                $phpRuntime = ScanTarget::phpRuntime();
+                if (!$noPhpRuntime) {
+                    $this->emitLegacyPhpWarningIfNeeded($targetPhpVersion ?? PHP_VERSION);
+                }
+            } elseif (($hasRuntimeOrInfraChange || $targetPhpVersion !== null) && !$noPhpRuntime) {
+                $phpRuntime = $this->buildPhpRuntimeTarget($targetPhpVersion, $phpVersionFromCli);
                 $targets[] = $phpRuntime;
                 $reportOnlyPaths[] = $phpRuntime->relativePath;
+                $this->emitLegacyPhpWarningIfNeeded($targetPhpVersion ?? PHP_VERSION);
             }
 
             if ($cliComposerAudit || ($config->composerAudit && $hasRuntimeOrInfraChange)) {
@@ -311,13 +344,13 @@ final class LaravelScanCommand extends Command
                         $this->warn($err);
                     }
 
-                    return self::SUCCESS;
+                    return 0;
                 }
 
                 $emptyResult = new ScanResult([], 0, 0, 0, 0.0, $collectorErrors, []);
                 $this->emitReport($emptyResult, $format, $registry, $outputFile, $summaryOnly, $groupBy);
 
-                return self::SUCCESS;
+                return 0;
             }
 
             $contextAbsFiles = [];
@@ -361,9 +394,13 @@ final class LaravelScanCommand extends Command
             }
 
             if ($useLaravelRuntime) {
-                $targets[] = $this->collectLaravelRuntime($noPhpRuntime);
-            } elseif ($paths !== [] && !$noPhpRuntime) {
-                $targets[] = ScanTarget::phpRuntime();
+                $targets[] = $this->collectLaravelRuntime($noPhpRuntime, $targetPhpVersion, $phpVersionFromCli);
+                if (!$noPhpRuntime) {
+                    $this->emitLegacyPhpWarningIfNeeded($targetPhpVersion ?? PHP_VERSION);
+                }
+            } elseif (($paths !== [] || $targetPhpVersion !== null) && !$noPhpRuntime) {
+                $targets[] = $this->buildPhpRuntimeTarget($targetPhpVersion, $phpVersionFromCli);
+                $this->emitLegacyPhpWarningIfNeeded($targetPhpVersion ?? PHP_VERSION);
             }
 
             if ($config->composerAudit && ($paths !== [] || $cliComposerAudit)) {
@@ -417,17 +454,54 @@ final class LaravelScanCommand extends Command
 
         $this->emitReport($result, $format, $registry, $this->option('output'), $summaryOnly, $groupBy);
 
-        return $result->hasBlockingFindings($config->failOn) ? self::FAILURE : self::SUCCESS;
+        return $result->hasBlockingFindings($config->failOn) ? 1 : 0;
     }
 
-    private function collectLaravelRuntime(bool $noPhpRuntime): ScanTarget
+    private function collectLaravelRuntime(bool $noPhpRuntime, ?string $targetPhpVersion = null, bool $fromCli = false): ScanTarget
     {
         $target = (new LaravelRuntimeCollector())->collect($this->laravel);
         if ($noPhpRuntime) {
             unset($target->metadata['php']);
+        } elseif ($targetPhpVersion !== null) {
+            $target->metadata['php'] = [
+                'version' => $targetPhpVersion,
+                'sapi' => 'external',
+                'ini' => [],
+                'source' => $fromCli ? 'cli:--php-version' : 'config:target_php_version',
+            ];
         }
 
         return $target;
+    }
+
+    private function buildPhpRuntimeTarget(?string $targetPhpVersion, bool $fromCli): ScanTarget
+    {
+        if ($targetPhpVersion !== null) {
+            return ScanTarget::phpRuntime(
+                $targetPhpVersion,
+                'external',
+                [],
+                $fromCli ? 'cli:--php-version' : 'config:target_php_version'
+            );
+        }
+
+        return ScanTarget::phpRuntime();
+    }
+
+    private function emitLegacyPhpWarningIfNeeded(string $phpVersion): void
+    {
+        if (preg_match('/^(\d+)\.(\d+)/', trim($phpVersion), $m) !== 1) {
+            return;
+        }
+
+        $major = (int) $m[1];
+        $minor = (int) $m[2];
+        if ($major < 8 || ($major === 8 && $minor < 2)) {
+            $this->writeStderr(sprintf(
+                '<error>WARNING: Legacy PHP %s detected — upgrade to PHP 8.2+ (>= 8.2.37 / 8.3.38 / 8.4.29 / 8.5.14 / 8.6.1).</error>',
+                $phpVersion
+            ));
+        }
     }
 
     /**

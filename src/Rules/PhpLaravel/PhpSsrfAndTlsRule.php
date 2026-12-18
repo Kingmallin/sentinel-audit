@@ -7,21 +7,44 @@ namespace SentinelAudit\Rules\PhpLaravel;
 use PhpParser\Node;
 use PhpParser\Node\Expr;
 use PhpParser\Node\Expr\Array_;
+use PhpParser\Node\Expr\ArrowFunction;
 use PhpParser\Node\Expr\Assign;
+use PhpParser\Node\Expr\AssignOp\Coalesce as AssignCoalesce;
+use PhpParser\Node\Expr\AssignOp\Concat as AssignConcat;
 use PhpParser\Node\Expr\BinaryOp\Concat;
+use PhpParser\Node\Expr\Cast;
+use PhpParser\Node\Expr\Closure;
 use PhpParser\Node\Expr\ConstFetch;
+use PhpParser\Node\Expr\ErrorSuppress;
+use PhpParser\Node\Expr\Exit_;
 use PhpParser\Node\Expr\FuncCall;
 use PhpParser\Node\Expr\MethodCall;
 use PhpParser\Node\Expr\New_;
 use PhpParser\Node\Expr\StaticCall;
+use PhpParser\Node\Expr\Throw_ as ThrowExpr;
 use PhpParser\Node\Expr\Variable;
 use PhpParser\Node\Identifier;
+use PhpParser\Node\InterpolatedStringPart;
 use PhpParser\Node\Name;
 use PhpParser\Node\Scalar\Int_;
 use PhpParser\Node\Scalar\InterpolatedString;
 use PhpParser\Node\Scalar\String_;
+use PhpParser\Node\Stmt\ClassLike;
 use PhpParser\Node\Stmt\ClassMethod;
+use PhpParser\Node\Stmt\Declare_;
+use PhpParser\Node\Stmt\Do_;
+use PhpParser\Node\Stmt\Echo_;
+use PhpParser\Node\Stmt\Else_;
+use PhpParser\Node\Stmt\ElseIf_;
+use PhpParser\Node\Stmt\Expression;
+use PhpParser\Node\Stmt\For_;
+use PhpParser\Node\Stmt\Foreach_;
 use PhpParser\Node\Stmt\Function_;
+use PhpParser\Node\Stmt\If_;
+use PhpParser\Node\Stmt\Return_;
+use PhpParser\Node\Stmt\Switch_;
+use PhpParser\Node\Stmt\TryCatch;
+use PhpParser\Node\Stmt\While_;
 use PhpParser\NodeFinder;
 use SentinelAudit\Core\AbstractRule;
 use SentinelAudit\Core\Category;
@@ -41,6 +64,17 @@ final class PhpSsrfAndTlsRule extends AbstractRule
     private const GUZZLE_HTTP_OPTION_KEYS = [
         'base_uri', 'verify', 'allow_redirects', 'timeout', 'connect_timeout',
         'headers', 'http_errors', 'proxy', 'cert', 'ssl_key', 'cookies', 'auth', 'handler',
+    ];
+    private const LOCAL_PATH_HELPERS = [
+        'storage_path',
+        'base_path',
+        'public_path',
+        'resource_path',
+        'app_path',
+        'config_path',
+        'dirname',
+        'realpath',
+        'sys_get_temp_dir',
     ];
 
     public function id(): string
@@ -99,6 +133,7 @@ final class PhpSsrfAndTlsRule extends AbstractRule
             /** @var array<string, Expr> $varExprs */
             $varExprs = $scope['varExprs'] ?? [];
             $scopeText = $this->scopeSlice($target, $scope['node']);
+            $localFileGetContentsCallIds = $this->collectLocalFileGetContentsCallIds($stmts);
 
             // Track per-scope cURL URL expressions, Guzzle client variables, and whether dynamic URLs are fetched
             $curlHandleHasDynamicUrl = [];
@@ -145,7 +180,7 @@ final class PhpSsrfAndTlsRule extends AbstractRule
                     $fn === 'file_get_contents'
                     && isset($args[0])
                     && $this->isDynamicOrTaintedUrl($args[0]->value, $scope, $context)
-                    && !$this->looksLikeLocalFilePath($args[0]->value, $varExprs)
+                    && !isset($localFileGetContentsCallIds[spl_object_id($call)])
                 ) {
                     $scopeHasDynamicFileGetContentsUrl = true;
                 } elseif (
@@ -275,6 +310,9 @@ final class PhpSsrfAndTlsRule extends AbstractRule
 
                 if (in_array($fn, ['file_get_contents', 'curl_init'], true) && $args !== []) {
                     if ($fn === 'curl_init' && $hasHardenedCurlPinning && preg_match('/CURLOPT_PROTOCOLS|PHP_URL_SCHEME|\[\s*[\'"]scheme[\'"]\s*\]|FILTER_VALIDATE_URL|https?:\/\//i', $scopeText) === 1) {
+                        continue;
+                    }
+                    if ($fn === 'file_get_contents' && isset($localFileGetContentsCallIds[spl_object_id($call)])) {
                         continue;
                     }
                     $src = $this->ssrfTaintSource($args[0]->value, $scope, $context);
@@ -1161,8 +1199,9 @@ final class PhpSsrfAndTlsRule extends AbstractRule
      * Returns false for hardcoded literals or URLs with a hardcoded `https?://host/` origin prefix.
      *
      * @param array<string, mixed> $scope
+     * @param array<string, bool> $visitedVars
      */
-    private function isDynamicOrTaintedUrl(Expr $expr, array $scope, ScanContext $context, int $depth = 0): bool
+    private function isDynamicOrTaintedUrl(Expr $expr, array $scope, ScanContext $context, int $depth = 0, array $visitedVars = []): bool
     {
         if ($depth > 5) {
             return false;
@@ -1179,8 +1218,10 @@ final class PhpSsrfAndTlsRule extends AbstractRule
             return true;
         }
         if ($expr instanceof Variable && is_string($expr->name)) {
-            if (isset($varExprs[$expr->name])) {
-                return $this->isDynamicOrTaintedUrl($varExprs[$expr->name], $scope, $context, $depth + 1);
+            if (isset($varExprs[$expr->name]) && !isset($visitedVars[$expr->name])) {
+                $visitedVars[$expr->name] = true;
+
+                return $this->isDynamicOrTaintedUrl($varExprs[$expr->name], $scope, $context, $depth + 1, $visitedVars);
             }
             /** @var list<string> $params */
             $params = $scope['params'] ?? [];
@@ -1188,12 +1229,12 @@ final class PhpSsrfAndTlsRule extends AbstractRule
             return in_array($expr->name, $params, true);
         }
         if ($expr instanceof Concat) {
-            return $this->isDynamicOrTaintedUrl($expr->left, $scope, $context, $depth + 1)
-                || $this->isDynamicOrTaintedUrl($expr->right, $scope, $context, $depth + 1);
+            return $this->isDynamicOrTaintedUrl($expr->left, $scope, $context, $depth + 1, $visitedVars)
+                || $this->isDynamicOrTaintedUrl($expr->right, $scope, $context, $depth + 1, $visitedVars);
         }
         if ($expr instanceof InterpolatedString) {
             foreach ($expr->parts as $part) {
-                if (!$part instanceof Node\InterpolatedStringPart && $this->isDynamicOrTaintedUrl($part, $scope, $context, $depth + 1)) {
+                if (!$part instanceof Node\InterpolatedStringPart && $this->isDynamicOrTaintedUrl($part, $scope, $context, $depth + 1, $visitedVars)) {
                     return true;
                 }
             }
@@ -1226,8 +1267,9 @@ final class PhpSsrfAndTlsRule extends AbstractRule
 
     /**
      * @param array<string, Expr> $varExprs
+     * @param array<string, bool> $visitedVars
      */
-    private function leadingStaticStringPrefix(Expr $expr, array $varExprs, int $depth = 0): ?string
+    private function leadingStaticStringPrefix(Expr $expr, array $varExprs, int $depth = 0, array $visitedVars = []): ?string
     {
         if ($depth > 5) {
             return null;
@@ -1244,13 +1286,13 @@ final class PhpSsrfAndTlsRule extends AbstractRule
             return null;
         }
         if ($expr instanceof Concat) {
-            $left = $this->leadingStaticStringPrefix($expr->left, $varExprs, $depth + 1);
+            $left = $this->leadingStaticStringPrefix($expr->left, $varExprs, $depth + 1, $visitedVars);
             if ($left === null) {
                 return null;
             }
             // If left is purely static, include any leading static prefix from right too
-            if ($this->isHardcodedStringExpr($expr->left, $varExprs, $depth + 1)) {
-                $right = $this->leadingStaticStringPrefix($expr->right, $varExprs, $depth + 1);
+            if ($this->isHardcodedStringExpr($expr->left, $varExprs, $depth + 1, $visitedVars)) {
+                $right = $this->leadingStaticStringPrefix($expr->right, $varExprs, $depth + 1, $visitedVars);
                 if ($right !== null) {
                     return $left . $right;
                 }
@@ -1270,58 +1312,471 @@ final class PhpSsrfAndTlsRule extends AbstractRule
                 return $pos === false ? $fmt : substr($fmt, 0, $pos);
             }
         }
-        if ($expr instanceof Variable && is_string($expr->name) && isset($varExprs[$expr->name])) {
-            return $this->leadingStaticStringPrefix($varExprs[$expr->name], $varExprs, $depth + 1);
+        if ($expr instanceof Variable && is_string($expr->name) && isset($varExprs[$expr->name]) && !isset($visitedVars[$expr->name])) {
+            $visitedVars[$expr->name] = true;
+
+            return $this->leadingStaticStringPrefix($varExprs[$expr->name], $varExprs, $depth + 1, $visitedVars);
         }
 
         return null;
     }
 
     /**
-     * Returns true when a file_get_contents() argument clearly targets a local filesystem path
-     * (e.g. `__DIR__ . '/spf.json'`, `storage_path(...)`, `realpath(...)`) rather than an outbound HTTP URL.
+     * Flow-sensitively identifies `file_get_contents()` calls whose path argument targets a local
+     * filesystem path (matching PhpPathTraversalAndLfiRule's partition, including self-reassigned
+     * path variables like `$path = storage_path('uploads'); $path = $path . '/' . $_GET['file'];`).
      *
-     * @param array<string, Expr> $varExprs
+     * @param list<Node> $stmts
+     * @return array<int, bool>
      */
-    private function looksLikeLocalFilePath(Expr $expr, array $varExprs, int $depth = 0): bool
+    private function collectLocalFileGetContentsCallIds(array $stmts): array
     {
-        if ($depth > 5) {
-            return false;
-        }
-        if ($expr instanceof Node\Scalar\MagicConst\Dir || $expr instanceof Node\Scalar\MagicConst\File) {
-            return true;
-        }
-        if ($expr instanceof String_) {
-            $v = trim($expr->value);
-            if (preg_match('/^https?:\/\//i', $v) === 1) {
-                return false;
+        $state = [
+            'varExprs' => [],
+            'localPathVars' => [],
+            'nonLocalPathVars' => [],
+            'urlSchemeVars' => [],
+        ];
+        $localCallIds = [];
+        $this->walkLocalPathStatements($stmts, $state, $localCallIds);
+
+        return $localCallIds;
+    }
+
+    /**
+     * @param list<Node> $stmts
+     * @param array<string, mixed> $state
+     * @param array<int, bool> $localCallIds
+     */
+    private function walkLocalPathStatements(array $stmts, array &$state, array &$localCallIds): void
+    {
+        foreach ($stmts as $stmt) {
+            if ($stmt instanceof Expression) {
+                $this->walkLocalPathExpr($stmt->expr, $state, $localCallIds);
+                continue;
+            }
+            if ($stmt instanceof Return_) {
+                if ($stmt->expr !== null) {
+                    $this->walkLocalPathExpr($stmt->expr, $state, $localCallIds);
+                }
+                continue;
+            }
+            if ($stmt instanceof Echo_) {
+                foreach ($stmt->exprs as $echoExpr) {
+                    $this->walkLocalPathExpr($echoExpr, $state, $localCallIds);
+                }
+                continue;
+            }
+            if ($stmt instanceof If_) {
+                $this->walkLocalPathExpr($stmt->cond, $state, $localCallIds);
+                $baseState = $state;
+                $liveStates = [];
+
+                $ifState = $baseState;
+                $this->walkLocalPathStatements($stmt->stmts, $ifState, $localCallIds);
+                if (!$this->branchAlwaysTerminates($stmt->stmts)) {
+                    $liveStates[] = $ifState;
+                }
+
+                $condState = $baseState;
+                foreach ($stmt->elseifs as $elseif) {
+                    if (!$elseif instanceof ElseIf_) {
+                        continue;
+                    }
+                    $this->walkLocalPathExpr($elseif->cond, $condState, $localCallIds);
+                    $eiState = $condState;
+                    $this->walkLocalPathStatements($elseif->stmts, $eiState, $localCallIds);
+                    if (!$this->branchAlwaysTerminates($elseif->stmts)) {
+                        $liveStates[] = $eiState;
+                    }
+                }
+
+                if ($stmt->else instanceof Else_) {
+                    $elseState = $condState;
+                    $this->walkLocalPathStatements($stmt->else->stmts, $elseState, $localCallIds);
+                    if (!$this->branchAlwaysTerminates($stmt->else->stmts)) {
+                        $liveStates[] = $elseState;
+                    }
+                } else {
+                    $liveStates[] = $condState;
+                }
+
+                if ($liveStates !== []) {
+                    $state = $this->joinLocalPathStates($liveStates, $baseState);
+                }
+                continue;
+            }
+            if ($stmt instanceof While_) {
+                $this->walkLocalPathExpr($stmt->cond, $state, $localCallIds);
+                $loopState = $state;
+                $this->walkLocalPathStatements($stmt->stmts, $loopState, $localCallIds);
+                $state = $this->joinLocalPathStates([$state, $loopState], $state);
+                continue;
+            }
+            if ($stmt instanceof Do_) {
+                $loopState = $state;
+                $this->walkLocalPathStatements($stmt->stmts, $loopState, $localCallIds);
+                $this->walkLocalPathExpr($stmt->cond, $loopState, $localCallIds);
+                $state = $this->joinLocalPathStates([$state, $loopState], $state);
+                continue;
+            }
+            if ($stmt instanceof For_) {
+                foreach ($stmt->init as $e) {
+                    $this->walkLocalPathExpr($e, $state, $localCallIds);
+                }
+                foreach ($stmt->cond as $e) {
+                    $this->walkLocalPathExpr($e, $state, $localCallIds);
+                }
+                $loopState = $state;
+                $this->walkLocalPathStatements($stmt->stmts, $loopState, $localCallIds);
+                foreach ($stmt->loop as $e) {
+                    $this->walkLocalPathExpr($e, $loopState, $localCallIds);
+                }
+                $state = $this->joinLocalPathStates([$state, $loopState], $state);
+                continue;
+            }
+            if ($stmt instanceof Foreach_) {
+                $this->walkLocalPathExpr($stmt->expr, $state, $localCallIds);
+                $loopState = $state;
+                $this->walkLocalPathStatements($stmt->stmts, $loopState, $localCallIds);
+                $state = $this->joinLocalPathStates([$state, $loopState], $state);
+                continue;
+            }
+            if ($stmt instanceof Switch_) {
+                $this->walkLocalPathExpr($stmt->cond, $state, $localCallIds);
+                $baseState = $state;
+                $liveStates = [];
+                $hasDefault = false;
+                foreach ($stmt->cases as $case) {
+                    if ($case->cond === null) {
+                        $hasDefault = true;
+                    } else {
+                        $this->walkLocalPathExpr($case->cond, $baseState, $localCallIds);
+                    }
+                    $caseState = $baseState;
+                    $this->walkLocalPathStatements($case->stmts, $caseState, $localCallIds);
+                    if (!$this->branchAlwaysTerminates($case->stmts)) {
+                        $liveStates[] = $caseState;
+                    }
+                }
+                if (!$hasDefault) {
+                    $liveStates[] = $baseState;
+                }
+                if ($liveStates !== []) {
+                    $state = $this->joinLocalPathStates($liveStates, $baseState);
+                }
+                continue;
+            }
+            if ($stmt instanceof TryCatch) {
+                $baseState = $state;
+                $tryState = $baseState;
+                $this->walkLocalPathStatements($stmt->stmts, $tryState, $localCallIds);
+                $liveStates = [];
+                if (!$this->branchAlwaysTerminates($stmt->stmts)) {
+                    $liveStates[] = $tryState;
+                }
+                foreach ($stmt->catches as $catch) {
+                    $catchState = $baseState;
+                    $this->walkLocalPathStatements($catch->stmts, $catchState, $localCallIds);
+                    if (!$this->branchAlwaysTerminates($catch->stmts)) {
+                        $liveStates[] = $catchState;
+                    }
+                }
+                if ($liveStates !== []) {
+                    $state = $this->joinLocalPathStates($liveStates, $baseState);
+                }
+                if ($stmt->finally !== null) {
+                    $this->walkLocalPathStatements($stmt->finally->stmts, $state, $localCallIds);
+                }
+                continue;
+            }
+            if ($stmt instanceof Declare_ && $stmt->stmts !== null) {
+                $this->walkLocalPathStatements($stmt->stmts, $state, $localCallIds);
+                continue;
+            }
+            if ($stmt instanceof Closure) {
+                $closureState = $state;
+                $this->walkLocalPathStatements($stmt->stmts, $closureState, $localCallIds);
+                continue;
+            }
+            if ($stmt instanceof ArrowFunction) {
+                $closureState = $state;
+                $this->walkLocalPathExpr($stmt->expr, $closureState, $localCallIds);
+                continue;
+            }
+            if ($stmt instanceof ClassLike || $stmt instanceof Function_) {
+                continue;
             }
 
-            return str_starts_with($v, '/') || str_starts_with($v, './') || str_starts_with($v, '../');
+            $this->walkLocalPathSubNodes($stmt, $state, $localCallIds);
         }
-        if ($expr instanceof ConstFetch && strtoupper($expr->name->toString()) === 'DIRECTORY_SEPARATOR') {
-            return true;
+    }
+
+    /**
+     * @param array<string, mixed> $state
+     * @param array<int, bool> $localCallIds
+     */
+    private function walkLocalPathExpr(Node $node, array &$state, array &$localCallIds): void
+    {
+        if ($node instanceof Closure) {
+            $closureState = $state;
+            $this->walkLocalPathStatements($node->stmts, $closureState, $localCallIds);
+
+            return;
         }
-        if ($expr instanceof FuncCall && $expr->name instanceof Name) {
-            $fn = strtolower($expr->name->toString());
-            if (in_array($fn, ['storage_path', 'base_path', 'public_path', 'resource_path', 'app_path', 'config_path', 'dirname', 'realpath', 'sys_get_temp_dir'], true)) {
-                return true;
+        if ($node instanceof ArrowFunction) {
+            $closureState = $state;
+            $this->walkLocalPathExpr($node->expr, $closureState, $localCallIds);
+
+            return;
+        }
+        if ($node instanceof ClassLike || $node instanceof Function_) {
+            return;
+        }
+
+        if ($node instanceof Assign) {
+            $this->walkLocalPathExpr($node->expr, $state, $localCallIds);
+            if ($node->var instanceof Variable && is_string($node->var->name)) {
+                $vName = $node->var->name;
+                $rhs = $node->expr;
+                $isUrlScheme = $this->hasExplicitUrlScheme($rhs, $state['varExprs'], $state['urlSchemeVars']);
+                $isLocalPath = !$isUrlScheme && $this->looksLikeLocalFilePath(
+                    $rhs,
+                    $state['varExprs'],
+                    $state['localPathVars'],
+                    $state['urlSchemeVars']
+                );
+                $state['varExprs'][$vName] = $rhs;
+                if ($isUrlScheme) {
+                    $state['urlSchemeVars'][$vName] = true;
+                } else {
+                    unset($state['urlSchemeVars'][$vName]);
+                }
+                if ($isLocalPath) {
+                    $state['localPathVars'][$vName] = true;
+                    unset($state['nonLocalPathVars'][$vName]);
+                } else {
+                    unset($state['localPathVars'][$vName]);
+                    $state['nonLocalPathVars'][$vName] = true;
+                }
+            }
+
+            return;
+        }
+
+        if ($node instanceof AssignConcat || $node instanceof AssignCoalesce) {
+            $this->walkLocalPathExpr($node->expr, $state, $localCallIds);
+            if ($node->var instanceof Variable && is_string($node->var->name)) {
+                $vName = $node->var->name;
+                if ($node instanceof AssignConcat) {
+                    if (empty($state['urlSchemeVars'][$vName]) && $this->containsDirectorySeparatorConst($node->expr)) {
+                        $state['localPathVars'][$vName] = true;
+                        unset($state['nonLocalPathVars'][$vName]);
+                    }
+                } elseif (
+                    empty($state['nonLocalPathVars'][$vName])
+                    && $this->looksLikeLocalFilePath($node->expr, $state['varExprs'], $state['localPathVars'], $state['urlSchemeVars'])
+                ) {
+                    $state['localPathVars'][$vName] = true;
+                }
+            }
+
+            return;
+        }
+
+        if ($node instanceof FuncCall && (!method_exists($node, 'isFirstClassCallable') || !$node->isFirstClassCallable())) {
+            $args = $node->getArgs();
+            foreach ($args as $arg) {
+                $this->walkLocalPathExpr($arg->value, $state, $localCallIds);
+            }
+            if (
+                $node->name instanceof Name
+                && strtolower($node->name->toString()) === 'file_get_contents'
+                && isset($args[0])
+                && $this->looksLikeLocalFilePath($args[0]->value, $state['varExprs'], $state['localPathVars'], $state['urlSchemeVars'])
+            ) {
+                $localCallIds[spl_object_id($node)] = true;
+            }
+
+            return;
+        }
+
+        $this->walkLocalPathSubNodes($node, $state, $localCallIds);
+    }
+
+    /**
+     * @param array<string, mixed> $state
+     * @param array<int, bool> $localCallIds
+     */
+    private function walkLocalPathSubNodes(Node $node, array &$state, array &$localCallIds): void
+    {
+        foreach ($node->getSubNodeNames() as $subName) {
+            $sub = $node->$subName;
+            if ($sub instanceof Node) {
+                $this->walkLocalPathExpr($sub, $state, $localCallIds);
+            } elseif (is_array($sub)) {
+                foreach ($sub as $item) {
+                    if ($item instanceof Node) {
+                        $this->walkLocalPathExpr($item, $state, $localCallIds);
+                    }
+                }
             }
         }
-        if ($expr instanceof Concat) {
-            return $this->looksLikeLocalFilePath($expr->left, $varExprs, $depth + 1);
-        }
-        if ($expr instanceof InterpolatedString) {
-            $first = $expr->parts[0] ?? null;
-            if ($first instanceof Node\InterpolatedStringPart && preg_match('/^https?:\/\//i', trim($first->value)) !== 1) {
-                $v = trim($first->value);
-                if (str_starts_with($v, '/') || str_starts_with($v, './') || str_starts_with($v, '../')) {
+    }
+
+    /**
+     * @param list<Node> $stmts
+     */
+    private function branchAlwaysTerminates(array $stmts): bool
+    {
+        foreach ($stmts as $stmt) {
+            if ($stmt instanceof Return_) {
+                return true;
+            }
+            if ($stmt instanceof Expression) {
+                $expr = $this->unwrapTrivial($stmt->expr);
+                if ($expr instanceof Exit_ || $expr instanceof ThrowExpr) {
+                    return true;
+                }
+                if ($expr instanceof FuncCall && $expr->name instanceof Name && strtolower($expr->name->toString()) === 'abort') {
                     return true;
                 }
             }
         }
-        if ($expr instanceof Variable && is_string($expr->name) && isset($varExprs[$expr->name])) {
-            return $this->looksLikeLocalFilePath($varExprs[$expr->name], $varExprs, $depth + 1);
+
+        return false;
+    }
+
+    /**
+     * @param list<array<string, mixed>> $liveStates
+     * @param array<string, mixed> $baseState
+     * @return array<string, mixed>
+     */
+    private function joinLocalPathStates(array $liveStates, array $baseState): array
+    {
+        if (count($liveStates) === 1) {
+            return $liveStates[0];
+        }
+
+        $urlSchemeVars = $liveStates[0]['urlSchemeVars'];
+        $localPathVars = [];
+        $nonLocalPathVars = [];
+        $varExprs = $baseState['varExprs'];
+
+        foreach ($liveStates as $idx => $s) {
+            if ($idx > 0) {
+                $urlSchemeVars = array_intersect_key($urlSchemeVars, $s['urlSchemeVars']);
+            }
+            foreach ($s['localPathVars'] as $k => $v) {
+                $localPathVars[$k] = $v;
+            }
+            foreach ($s['nonLocalPathVars'] as $k => $v) {
+                $nonLocalPathVars[$k] = $v;
+            }
+            foreach ($s['varExprs'] as $k => $v) {
+                $varExprs[$k] = $v;
+            }
+        }
+
+        $localPathVars = array_diff_key($localPathVars, $nonLocalPathVars);
+
+        return [
+            'varExprs' => $varExprs,
+            'localPathVars' => $localPathVars,
+            'nonLocalPathVars' => $nonLocalPathVars,
+            'urlSchemeVars' => $urlSchemeVars,
+        ];
+    }
+
+    /**
+     * Returns true when a file_get_contents() argument clearly targets a local filesystem path
+     * (e.g. `__DIR__ . '/spf.json'`, `storage_path(...)`, `realpath(...)`, `'uploads/' . $x`)
+     * rather than an outbound URL, matching PhpPathTraversalAndLfiRule's partition cleanly.
+     *
+     * @param array<string, Expr> $varExprs
+     * @param array<string, bool> $localPathVars
+     * @param array<string, bool> $urlSchemeVars
+     * @param array<string, bool> $visitedVars
+     */
+    private function looksLikeLocalFilePath(
+        Expr $expr,
+        array $varExprs,
+        array $localPathVars = [],
+        array $urlSchemeVars = [],
+        int $depth = 0,
+        array $visitedVars = []
+    ): bool {
+        if ($depth > 6) {
+            return false;
+        }
+        $unwrapped = $this->unwrapTrivial($expr);
+
+        if ($this->hasExplicitUrlScheme($unwrapped, $varExprs, $urlSchemeVars)) {
+            return false;
+        }
+
+        if ($unwrapped instanceof Node\Scalar\MagicConst\Dir || $unwrapped instanceof Node\Scalar\MagicConst\File) {
+            return true;
+        }
+        if ($unwrapped instanceof ConstFetch && strtoupper($unwrapped->name->toString()) === 'DIRECTORY_SEPARATOR') {
+            return true;
+        }
+        if ($unwrapped instanceof String_) {
+            return $this->stringPrefixLooksLikeLocalPath($unwrapped->value);
+        }
+        if ($unwrapped instanceof FuncCall && $unwrapped->name instanceof Name) {
+            if (method_exists($unwrapped, 'isFirstClassCallable') && $unwrapped->isFirstClassCallable()) {
+                return false;
+            }
+            $fn = strtolower($unwrapped->name->toString());
+            if (in_array($fn, self::LOCAL_PATH_HELPERS, true)) {
+                return true;
+            }
+            $args = $unwrapped->getArgs();
+            if ($fn === 'sprintf' && isset($args[0]) && $args[0]->value instanceof String_) {
+                $fmt = $args[0]->value->value;
+                $pos = strpos($fmt, '%');
+                $prefix = $pos === false ? $fmt : substr($fmt, 0, $pos);
+
+                return $this->stringPrefixLooksLikeLocalPath($prefix);
+            }
+            if (in_array($fn, ['implode', 'join'], true) && isset($args[0])) {
+                if ($args[0]->value instanceof ConstFetch && strtoupper($args[0]->value->name->toString()) === 'DIRECTORY_SEPARATOR') {
+                    return true;
+                }
+            }
+            if (in_array($fn, ['rtrim', 'ltrim', 'trim'], true) && isset($args[0])) {
+                return $this->looksLikeLocalFilePath($args[0]->value, $varExprs, $localPathVars, $urlSchemeVars, $depth + 1, $visitedVars);
+            }
+        }
+        if ($unwrapped instanceof Concat) {
+            if ($this->looksLikeLocalFilePath($unwrapped->left, $varExprs, $localPathVars, $urlSchemeVars, $depth + 1, $visitedVars)) {
+                return true;
+            }
+            if ($this->containsDirectorySeparatorConst($unwrapped->right)) {
+                return true;
+            }
+
+            return false;
+        }
+        if ($unwrapped instanceof InterpolatedString && $unwrapped->parts !== []) {
+            $first = $unwrapped->parts[0];
+            if ($first instanceof InterpolatedStringPart) {
+                return $this->stringPrefixLooksLikeLocalPath($first->value);
+            }
+            if ($first instanceof Expr) {
+                return $this->looksLikeLocalFilePath($first, $varExprs, $localPathVars, $urlSchemeVars, $depth + 1, $visitedVars);
+            }
+        }
+        if ($unwrapped instanceof Variable && is_string($unwrapped->name)) {
+            if (!empty($localPathVars[$unwrapped->name])) {
+                return true;
+            }
+            if (isset($varExprs[$unwrapped->name]) && !isset($visitedVars[$unwrapped->name])) {
+                $visitedVars[$unwrapped->name] = true;
+
+                return $this->looksLikeLocalFilePath($varExprs[$unwrapped->name], $varExprs, $localPathVars, $urlSchemeVars, $depth + 1, $visitedVars);
+            }
         }
 
         return false;
@@ -1329,8 +1784,114 @@ final class PhpSsrfAndTlsRule extends AbstractRule
 
     /**
      * @param array<string, Expr> $varExprs
+     * @param array<string, bool> $urlSchemeVars
+     * @param array<string, bool> $visitedVars
      */
-    private function resolveArrayExpr(Expr $expr, array $varExprs, int $depth = 0): ?Array_
+    private function hasExplicitUrlScheme(
+        Expr $expr,
+        array $varExprs,
+        array $urlSchemeVars = [],
+        int $depth = 0,
+        array $visitedVars = []
+    ): bool {
+        if ($depth > 5) {
+            return false;
+        }
+        $unwrapped = $this->unwrapTrivial($expr);
+
+        if ($unwrapped instanceof String_) {
+            return preg_match('/^(?:[a-z][a-z0-9+.\-]*:\/\/|\/\/)/i', ltrim($unwrapped->value)) === 1;
+        }
+        if ($unwrapped instanceof Concat) {
+            return $this->hasExplicitUrlScheme($unwrapped->left, $varExprs, $urlSchemeVars, $depth + 1, $visitedVars);
+        }
+        if ($unwrapped instanceof InterpolatedString && $unwrapped->parts !== []) {
+            $first = $unwrapped->parts[0];
+            if ($first instanceof InterpolatedStringPart) {
+                return preg_match('/^(?:[a-z][a-z0-9+.\-]*:\/\/|\/\/)/i', ltrim($first->value)) === 1;
+            }
+            if ($first instanceof Expr) {
+                return $this->hasExplicitUrlScheme($first, $varExprs, $urlSchemeVars, $depth + 1, $visitedVars);
+            }
+        }
+        if ($unwrapped instanceof FuncCall && $unwrapped->name instanceof Name && strtolower($unwrapped->name->toString()) === 'sprintf') {
+            if (!method_exists($unwrapped, 'isFirstClassCallable') || !$unwrapped->isFirstClassCallable()) {
+                $args = $unwrapped->getArgs();
+                if (isset($args[0]) && $args[0]->value instanceof String_) {
+                    return preg_match('/^(?:[a-z][a-z0-9+.\-]*:\/\/|\/\/)/i', ltrim($args[0]->value->value)) === 1;
+                }
+            }
+        }
+        if ($unwrapped instanceof Variable && is_string($unwrapped->name)) {
+            if (!empty($urlSchemeVars[$unwrapped->name])) {
+                return true;
+            }
+            if (isset($varExprs[$unwrapped->name]) && !isset($visitedVars[$unwrapped->name])) {
+                $visitedVars[$unwrapped->name] = true;
+
+                return $this->hasExplicitUrlScheme($varExprs[$unwrapped->name], $varExprs, $urlSchemeVars, $depth + 1, $visitedVars);
+            }
+        }
+
+        return false;
+    }
+
+    private function stringPrefixLooksLikeLocalPath(string $raw): bool
+    {
+        $v = trim($raw);
+        if ($v === '') {
+            return false;
+        }
+        if (preg_match('/^(?:[a-z][a-z0-9+.\-]*:\/\/|\/\/)/i', $v) === 1) {
+            return false;
+        }
+        if (preg_match('/^[A-Za-z]:[\/\\\\]/', $v) === 1) {
+            return true;
+        }
+        if (
+            str_starts_with($v, '/')
+            || str_starts_with($v, './')
+            || str_starts_with($v, '../')
+            || str_starts_with($v, '.\\')
+            || str_starts_with($v, '..\\')
+        ) {
+            return true;
+        }
+
+        // Relative local directory prefix like 'uploads/' or 'storage/docs/'
+        return preg_match('/^[A-Za-z0-9._-]+(?:[\/\\\\][A-Za-z0-9._-]*)*[\/\\\\]/', $v) === 1;
+    }
+
+    private function containsDirectorySeparatorConst(Expr $expr, int $depth = 0): bool
+    {
+        if ($depth > 4) {
+            return false;
+        }
+        if ($expr instanceof ConstFetch && strtoupper($expr->name->toString()) === 'DIRECTORY_SEPARATOR') {
+            return true;
+        }
+        if ($expr instanceof Concat) {
+            return $this->containsDirectorySeparatorConst($expr->left, $depth + 1)
+                || $this->containsDirectorySeparatorConst($expr->right, $depth + 1);
+        }
+
+        return false;
+    }
+
+    private function unwrapTrivial(Expr $expr): Expr
+    {
+        while ($expr instanceof ErrorSuppress || $expr instanceof Cast\String_) {
+            $expr = $expr->expr;
+        }
+
+        return $expr;
+    }
+
+    /**
+     * @param array<string, Expr> $varExprs
+     * @param array<string, bool> $visitedVars
+     */
+    private function resolveArrayExpr(Expr $expr, array $varExprs, int $depth = 0, array $visitedVars = []): ?Array_
     {
         if ($depth > 5) {
             return null;
@@ -1338,8 +1899,10 @@ final class PhpSsrfAndTlsRule extends AbstractRule
         if ($expr instanceof Array_) {
             return $expr;
         }
-        if ($expr instanceof Variable && is_string($expr->name) && isset($varExprs[$expr->name])) {
-            return $this->resolveArrayExpr($varExprs[$expr->name], $varExprs, $depth + 1);
+        if ($expr instanceof Variable && is_string($expr->name) && isset($varExprs[$expr->name]) && !isset($visitedVars[$expr->name])) {
+            $visitedVars[$expr->name] = true;
+
+            return $this->resolveArrayExpr($varExprs[$expr->name], $varExprs, $depth + 1, $visitedVars);
         }
 
         return null;
@@ -1347,8 +1910,9 @@ final class PhpSsrfAndTlsRule extends AbstractRule
 
     /**
      * @param array<string, Expr> $varExprs
+     * @param array<string, bool> $visitedVars
      */
-    private function isHardcodedStringExpr(Expr $expr, array $varExprs, int $depth = 0): bool
+    private function isHardcodedStringExpr(Expr $expr, array $varExprs, int $depth = 0, array $visitedVars = []): bool
     {
         if ($depth > 5) {
             return false;
@@ -1357,11 +1921,13 @@ final class PhpSsrfAndTlsRule extends AbstractRule
             return true;
         }
         if ($expr instanceof Concat) {
-            return $this->isHardcodedStringExpr($expr->left, $varExprs, $depth + 1)
-                && $this->isHardcodedStringExpr($expr->right, $varExprs, $depth + 1);
+            return $this->isHardcodedStringExpr($expr->left, $varExprs, $depth + 1, $visitedVars)
+                && $this->isHardcodedStringExpr($expr->right, $varExprs, $depth + 1, $visitedVars);
         }
-        if ($expr instanceof Variable && is_string($expr->name) && isset($varExprs[$expr->name])) {
-            return $this->isHardcodedStringExpr($varExprs[$expr->name], $varExprs, $depth + 1);
+        if ($expr instanceof Variable && is_string($expr->name) && isset($varExprs[$expr->name]) && !isset($visitedVars[$expr->name])) {
+            $visitedVars[$expr->name] = true;
+
+            return $this->isHardcodedStringExpr($varExprs[$expr->name], $varExprs, $depth + 1, $visitedVars);
         }
 
         return false;
@@ -1369,14 +1935,17 @@ final class PhpSsrfAndTlsRule extends AbstractRule
 
     /**
      * @param array<string, Expr> $varExprs
+     * @param array<string, bool> $visitedVars
      */
-    private function isFalsyExpr(Expr $val, array $varExprs = [], int $depth = 0): bool
+    private function isFalsyExpr(Expr $val, array $varExprs = [], int $depth = 0, array $visitedVars = []): bool
     {
         if ($depth > 4) {
             return false;
         }
-        if ($val instanceof Variable && is_string($val->name) && isset($varExprs[$val->name])) {
-            return $this->isFalsyExpr($varExprs[$val->name], $varExprs, $depth + 1);
+        if ($val instanceof Variable && is_string($val->name) && isset($varExprs[$val->name]) && !isset($visitedVars[$val->name])) {
+            $visitedVars[$val->name] = true;
+
+            return $this->isFalsyExpr($varExprs[$val->name], $varExprs, $depth + 1, $visitedVars);
         }
 
         return ($val instanceof ConstFetch && strtolower($val->name->toString()) === 'false')
@@ -1385,14 +1954,17 @@ final class PhpSsrfAndTlsRule extends AbstractRule
 
     /**
      * @param array<string, Expr> $varExprs
+     * @param array<string, bool> $visitedVars
      */
-    private function isTruthyExpr(Expr $val, array $varExprs = [], int $depth = 0): bool
+    private function isTruthyExpr(Expr $val, array $varExprs = [], int $depth = 0, array $visitedVars = []): bool
     {
         if ($depth > 4) {
             return false;
         }
-        if ($val instanceof Variable && is_string($val->name) && isset($varExprs[$val->name])) {
-            return $this->isTruthyExpr($varExprs[$val->name], $varExprs, $depth + 1);
+        if ($val instanceof Variable && is_string($val->name) && isset($varExprs[$val->name]) && !isset($visitedVars[$val->name])) {
+            $visitedVars[$val->name] = true;
+
+            return $this->isTruthyExpr($varExprs[$val->name], $varExprs, $depth + 1, $visitedVars);
         }
 
         return ($val instanceof ConstFetch && strtolower($val->name->toString()) === 'true')

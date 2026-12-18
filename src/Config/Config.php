@@ -42,6 +42,7 @@ final class Config
     /** @var list<string> */
     public array $onlyRules;
     public bool $composerAudit;
+    public ?string $targetPhpVersion;
 
     /**
      * @param list<string> $paths
@@ -102,7 +103,8 @@ final class Config
         array $customRules = [],
         array $onlyPacks = [],
         array $onlyRules = [],
-        bool $composerAudit = false
+        bool $composerAudit = false,
+        ?string $targetPhpVersion = null
     ) {
         $this->minSeverity = $minSeverity ?? Severity::info();
         $this->failOn = $failOn ?? Severity::high();
@@ -122,7 +124,23 @@ final class Config
         $this->onlyPacks = $onlyPacks;
         $this->onlyRules = $onlyRules;
         $this->composerAudit = $composerAudit;
-        $this->live = array_replace([
+        $this->targetPhpVersion = ($targetPhpVersion !== null && trim($targetPhpVersion) !== '')
+            ? trim($targetPhpVersion)
+            : null;
+        $this->live = array_replace(self::defaultLiveConfig(), $live);
+    }
+
+    public static function defaults(): self
+    {
+        return new self();
+    }
+
+    /**
+     * @return array<string, mixed>
+     */
+    public static function defaultLiveConfig(): array
+    {
+        return [
             'authorized' => false,
             'max_pages' => 15,
             'max_depth' => 2,
@@ -144,8 +162,9 @@ final class Config
             'scan_linked_scripts' => true,
             'max_linked_scripts' => 10,
             'check_reflected_xss' => true,
+            'check_traversal_probes' => true,
             'rate_limit_ms' => 100,
-        ], $live);
+        ];
     }
 
     /**
@@ -224,8 +243,57 @@ final class Config
             $onlyRules,
             isset($data['composer_audit'])
                 ? (is_array($data['composer_audit']) ? (bool) ($data['composer_audit']['enabled'] ?? false) : (bool) $data['composer_audit'])
-                : false
+                : false,
+            isset($data['target_php_version']) && is_string($data['target_php_version']) && trim($data['target_php_version']) !== ''
+                ? trim($data['target_php_version'])
+                : null
         );
+    }
+
+    /**
+     * @return array<string, mixed>
+     */
+    public function toArray(): array
+    {
+        $rulesArray = [];
+        foreach ($this->rules as $ruleId => $ruleConfig) {
+            $entry = ['enabled' => $ruleConfig->enabled];
+            if ($ruleConfig->severityOverride !== null) {
+                $entry['severity'] = $ruleConfig->severityOverride->value;
+            }
+            if ($ruleConfig->excludePaths !== []) {
+                $entry['exclude'] = $ruleConfig->excludePaths;
+            }
+            if ($ruleConfig->options !== []) {
+                $entry['options'] = $ruleConfig->options;
+            }
+            $rulesArray[$ruleId] = $entry;
+        }
+
+        return [
+            'min_severity' => $this->minSeverity->value,
+            'fail_on' => $this->failOn->value,
+            'paths' => $this->paths,
+            'include_compiled' => $this->includeCompiled,
+            'max_file_size_bytes' => $this->maxFileSizeBytes,
+            'exclude' => $this->exclude,
+            'packs' => $this->packs,
+            'ignore_rules' => $this->ignoreRules,
+            'rules' => $rulesArray,
+            'ignore_findings' => $this->ignoreFindings,
+            'baseline' => $this->baseline,
+            'schema' => [
+                'auto_discover' => $this->autoDiscoverSchema,
+                'known_tables' => $this->knownTables,
+                'known_columns' => $this->knownColumns,
+            ],
+            'live' => $this->live,
+            'custom_rules' => $this->customRules,
+            'only_packs' => $this->onlyPacks,
+            'only_rules' => $this->onlyRules,
+            'composer_audit' => $this->composerAudit,
+            'target_php_version' => $this->targetPhpVersion,
+        ];
     }
 
     public function ruleConfig(string $ruleId): RuleConfig

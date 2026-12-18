@@ -6,12 +6,16 @@ namespace SentinelAudit\Rules\AuthAccess;
 
 use PhpParser\Node;
 use PhpParser\Node\Expr\Array_;
+use PhpParser\Node\Expr\ArrowFunction;
 use PhpParser\Node\Expr\ClassConstFetch;
+use PhpParser\Node\Expr\Closure;
+use PhpParser\Node\Expr\ConstFetch;
 use PhpParser\Node\Expr\MethodCall;
 use PhpParser\Node\Expr\New_;
 use PhpParser\Node\Expr\StaticCall;
 use PhpParser\Node\Identifier;
 use PhpParser\Node\Name;
+use PhpParser\Node\Scalar\Int_;
 use PhpParser\Node\Scalar\String_;
 use PhpParser\Node\Stmt\Class_;
 use PhpParser\Node\Stmt\ClassMethod;
@@ -47,6 +51,14 @@ final class AuthUnprotectedRouteRule extends AbstractRule
 
     /** @var array<int, array<string, bool>> Per-ScanContext cache of middleware class => enforcesAuth */
     private array $middlewareGuardCache = [];
+
+    /** @var array<int, array<string, bool>> Per-ScanContext cache of middleware class => enforcesAdminAuthz */
+    private array $middlewareAdminAuthzCache = [];
+
+    /** @var array<int, array{hasOpenRegistration: bool, authRoutesFiles: array<string, bool>, sourceLabel: string}> Per-ScanContext cache of public registration detection */
+    private array $openRegistrationCache = [];
+
+    private const IN_CONTROLLER_AUTHZ_REGEX = '/->authorize(?:Resource)?\s*\(|\bGate::(?:authorize|allows|denies|check|forUser|any|none)\s*\(|->(?:can|cannot|cant)\s*\(|->is(?:Admin|SuperAdmin|Staff|Moderator|Owner)\s*\(|->is_admin\b|->has(?:Role|AnyRole|AllRoles|ExactRoles|Permission|AnyPermission|DirectPermission)\s*\(|\babort_if\s*\(|\babort_unless\s*\(|\babort\s*\(\s*403\b|AuthorizationException|AccessDeniedHttpException|->role\s*(?:===|!==|==|!=)/i';
     private const DEFAULT_ALLOWED_PUBLIC = [
         '/', '/health', '/up', '/status', '/sanctum/csrf-cookie',
         '/webhooks/*', '/webhook/*', '/api/webhooks/*',
@@ -228,6 +240,7 @@ final class AuthUnprotectedRouteRule extends AbstractRule
         $findings = [];
         $this->walkStatements($ast, [], null, $useMap, $target, $context, $allowedPublic, $extraAuthMiddleware, $findings);
         $this->analyzeAttributeRoutes($ast, $target, $context, $allowedPublic, $extraAuthMiddleware, $findings);
+        $this->analyzeBareAuthAdminRoutes($ast, $useMap, $target, $context, $allowedPublic, $extraAuthMiddleware, $findings);
 
         return $findings;
     }
@@ -1679,5 +1692,1083 @@ final class AuthUnprotectedRouteRule extends AbstractRule
         }
 
         return $out;
+    }
+
+    /**
+     * Detects `/admin` route groups (`prefix('admin')`) or `/admin/...` routes whose effective
+     * middleware stack has ONLY bare default-guard `'auth'` / `'web'` / `'verified'` (no role,
+     * permission, gate, admin guard, or admin middleware) when the scanned repository ALSO
+     * enables open public registration on the default guard (`Auth::routes()` without
+     * `'register' => false`, or a public `POST /register` route) and the routes/controllers do
+     * not enforce authorization in-handler.
+     *
+     * @param list<Node> $ast
+     * @param array<string, string> $useMap
+     * @param list<string> $allowedPublic
+     * @param list<string> $extraAuthMiddleware
+     * @param list<\SentinelAudit\Core\Finding> $findings
+     */
+    private function analyzeBareAuthAdminRoutes(
+        array $ast,
+        array $useMap,
+        ScanTarget $target,
+        ScanContext $context,
+        array $allowedPublic,
+        array $extraAuthMiddleware,
+        array &$findings
+    ): void {
+        $regInfo = $this->detectOpenPublicRegistration($target, $context);
+        if (!$regInfo['hasOpenRegistration']) {
+            return;
+        }
+
+        $flaggedLines = [];
+        $this->walkAdminBareAuthStmts(
+            $ast,
+            [],
+            '',
+            null,
+            $useMap,
+            $target,
+            $context,
+            $allowedPublic,
+            $extraAuthMiddleware,
+            $regInfo,
+            $findings,
+            $flaggedLines
+        );
+    }
+
+    /**
+     * @param list<Node> $nodes
+     * @param list<string> $inheritedMiddleware
+     * @param array{fqcn: string, class: string}|null $inheritedController
+     * @param array<string, string> $useMap
+     * @param list<string> $allowedPublic
+     * @param list<string> $extraAuthMiddleware
+     * @param array{hasOpenRegistration: bool, authRoutesFiles: array<string, bool>, sourceLabel: string} $regInfo
+     * @param list<\SentinelAudit\Core\Finding> $findings
+     * @param array<int, bool> $flaggedLines
+     */
+    private function walkAdminBareAuthStmts(
+        array $nodes,
+        array $inheritedMiddleware,
+        string $inheritedPrefix,
+        ?array $inheritedController,
+        array $useMap,
+        ScanTarget $target,
+        ScanContext $context,
+        array $allowedPublic,
+        array $extraAuthMiddleware,
+        array $regInfo,
+        array &$findings,
+        array &$flaggedLines
+    ): void {
+        $sameFileAuthRoutes = !empty($regInfo['authRoutesFiles'][$target->identifier]);
+
+        foreach ($nodes as $node) {
+            if ($node instanceof Namespace_ && $node->stmts !== null) {
+                $nsUseMap = array_merge($useMap, $this->extractUseAliases($node->stmts));
+                $this->walkAdminBareAuthStmts(
+                    $node->stmts,
+                    $inheritedMiddleware,
+                    $inheritedPrefix,
+                    $inheritedController,
+                    $nsUseMap,
+                    $target,
+                    $context,
+                    $allowedPublic,
+                    $extraAuthMiddleware,
+                    $regInfo,
+                    $findings,
+                    $flaggedLines
+                );
+                continue;
+            }
+
+            if (!$node instanceof Node\Stmt\Expression) {
+                continue;
+            }
+
+            $chain = $this->flattenRouteChain($node->expr);
+            if ($chain === null) {
+                continue;
+            }
+
+            $parsed = $this->parseAdminRouteChain($chain, $inheritedMiddleware, $inheritedPrefix, $inheritedController, $useMap);
+            $chainMiddleware = $parsed['middleware'];
+            $chainPrefix = $parsed['prefix'];
+            $chainController = $parsed['controller'];
+            $groupClosures = $parsed['groupClosures'];
+            $routeDef = $parsed['route'];
+            $groupLine = $parsed['groupLine'];
+
+            if ($groupClosures !== []) {
+                if (!$this->isAdminPath($inheritedPrefix) && $this->isAdminPath($chainPrefix)) {
+                    // This group introduces an `/admin` prefix: evaluate all child routes together
+                    // and emit at most ONE consolidated finding on the group line.
+                    $groupRoutes = [];
+                    foreach ($groupClosures as $closure) {
+                        $this->collectRoutesInGroup($closure->stmts, $chainMiddleware, $chainPrefix, $chainController, $useMap, $groupRoutes);
+                    }
+
+                    $vulnRoutes = [];
+                    $sampleMiddleware = [];
+                    foreach ($groupRoutes as $gRoute) {
+                        if ($this->isPublicAllowed($gRoute['fullUri'], $allowedPublic)) {
+                            continue;
+                        }
+                        $routeSampleMw = [];
+                        if (!$this->adminRouteIsBareAuthVulnerable($gRoute, $target, $context, $extraAuthMiddleware, $routeSampleMw)) {
+                            continue;
+                        }
+                        $vulnRoutes[] = $gRoute['method'] . ' ' . $gRoute['fullUri'];
+                        if ($sampleMiddleware === []) {
+                            $sampleMiddleware = $routeSampleMw;
+                        }
+                    }
+
+                    if ($vulnRoutes !== [] && !isset($flaggedLines[$groupLine])) {
+                        $flaggedLines[$groupLine] = true;
+                        $this->emitBareAuthAdminFinding(
+                            $target,
+                            $groupLine,
+                            '/' . ltrim($chainPrefix, '/'),
+                            $sampleMiddleware,
+                            $vulnRoutes,
+                            $regInfo,
+                            $sameFileAuthRoutes,
+                            $findings
+                        );
+                    }
+                } else {
+                    foreach ($groupClosures as $closure) {
+                        $this->walkAdminBareAuthStmts(
+                            $closure->stmts,
+                            $chainMiddleware,
+                            $chainPrefix,
+                            $chainController,
+                            $useMap,
+                            $target,
+                            $context,
+                            $allowedPublic,
+                            $extraAuthMiddleware,
+                            $regInfo,
+                            $findings,
+                            $flaggedLines
+                        );
+                    }
+                }
+            }
+
+            if ($routeDef !== null && $this->isAdminPath($routeDef['fullUri']) && !$this->isPublicAllowed($routeDef['fullUri'], $allowedPublic)) {
+                $routeSampleMw = [];
+                if ($this->adminRouteIsBareAuthVulnerable($routeDef, $target, $context, $extraAuthMiddleware, $routeSampleMw)) {
+                    $line = $routeDef['line'];
+                    if (!isset($flaggedLines[$line])) {
+                        $flaggedLines[$line] = true;
+                        $this->emitBareAuthAdminFinding(
+                            $target,
+                            $line,
+                            $routeDef['fullUri'],
+                            $routeSampleMw,
+                            [$routeDef['method'] . ' ' . $routeDef['fullUri']],
+                            $regInfo,
+                            $sameFileAuthRoutes,
+                            $findings
+                        );
+                    }
+                }
+            }
+        }
+    }
+
+    /**
+     * @param list<string> $effectiveMiddleware
+     * @param list<string> $sampleRoutes
+     * @param array{hasOpenRegistration: bool, authRoutesFiles: array<string, bool>, sourceLabel: string} $regInfo
+     * @param list<\SentinelAudit\Core\Finding> $findings
+     */
+    private function emitBareAuthAdminFinding(
+        ScanTarget $target,
+        int $line,
+        string $adminScopeLabel,
+        array $effectiveMiddleware,
+        array $sampleRoutes,
+        array $regInfo,
+        bool $sameFileAuthRoutes,
+        array &$findings
+    ): void {
+        $mwDesc = $effectiveMiddleware !== [] ? implode(', ', $effectiveMiddleware) : 'auth';
+        $regSource = $regInfo['sourceLabel'] !== '' ? $regInfo['sourceLabel'] : 'open public registration';
+        $severity = $sameFileAuthRoutes ? Severity::critical() : Severity::high();
+
+        $findings[] = $this->finding(
+            $target,
+            sprintf(
+                'Admin route scope "%s" is protected only by bare middleware [%s] while open public registration is enabled (%s). Any newly registered user satisfies bare middleware("auth") and gains /admin access without role, gate, or admin guard enforcement (CWE-862).',
+                $adminScopeLabel,
+                $mwDesc,
+                $regSource
+            ),
+            'Protect /admin routes with a dedicated guard (e.g. ->middleware("auth:admin")), role/permission/gate middleware (e.g. ->middleware(["auth", "can:access-admin"]) or EnsureUserIsAdmin::class), enforce authorization inside admin controllers ($this->authorize() / Gate::authorize()), or disable public registration via Auth::routes(["register" => false]).',
+            $line,
+            $target->lineAt($line),
+            $severity,
+            'Admin routes protected only by bare auth middleware with open public registration',
+            [
+                'uri' => $adminScopeLabel,
+                'middleware' => $effectiveMiddleware,
+                'registration_source' => $regSource,
+                'sample_routes' => array_slice($sampleRoutes, 0, 5),
+            ],
+            'CWE-862'
+        );
+    }
+
+    /**
+     * @param list<array{name: string, args: array<Node\Arg>, line: int}> $chain
+     * @param list<string> $inheritedMiddleware
+     * @param array{fqcn: string, class: string}|null $inheritedController
+     * @param array<string, string> $useMap
+     * @return array{
+     *   middleware: list<string>,
+     *   prefix: string,
+     *   controller: array{fqcn: string, class: string}|null,
+     *   groupClosures: list<Closure>,
+     *   groupLine: int,
+     *   route: array{method: string, uri: string, fullUri: string, line: int, middleware: list<string>, handler: array{fqcn: string, class: string, method: string}|null, closureNode: Node|null, only: list<string>|null, except: list<string>|null}|null
+     * }
+     */
+    private function parseAdminRouteChain(
+        array $chain,
+        array $inheritedMiddleware,
+        string $inheritedPrefix,
+        ?array $inheritedController,
+        array $useMap
+    ): array {
+        $chainMiddleware = $inheritedMiddleware;
+        $withoutMiddleware = [];
+        $chainPrefix = $inheritedPrefix;
+        $chainController = $inheritedController;
+        $groupClosures = [];
+        $groupLine = $chain[0]['line'] ?? 1;
+        $routeDef = null;
+        $routeOnly = null;
+        $routeExcept = null;
+
+        foreach ($chain as $call) {
+            $methodName = strtolower($call['name']);
+            $args = $call['args'];
+
+            if ($methodName === 'middleware') {
+                foreach ($args as $arg) {
+                    $chainMiddleware = array_merge($chainMiddleware, $this->extractStringValues($arg->value));
+                }
+            } elseif ($methodName === 'withoutmiddleware') {
+                foreach ($args as $arg) {
+                    $withoutMiddleware = array_merge($withoutMiddleware, $this->extractStringValues($arg->value));
+                }
+            } elseif ($methodName === 'can') {
+                $chainMiddleware[] = 'can';
+            } elseif ($methodName === 'only') {
+                $routeOnly = $this->extractValuesFromArgs($args);
+            } elseif ($methodName === 'except') {
+                $routeExcept = $this->extractValuesFromArgs($args);
+            } elseif ($methodName === 'prefix' && isset($args[0]) && $args[0]->value instanceof String_) {
+                $chainPrefix = $this->joinRoutePrefix($chainPrefix, $args[0]->value->value);
+            } elseif ($methodName === 'controller' && isset($args[0])) {
+                $ctrl = $this->extractClassRef($args[0]->value, $useMap);
+                if ($ctrl !== null) {
+                    $chainController = $ctrl;
+                }
+            } elseif ($methodName === 'group') {
+                foreach ($args as $arg) {
+                    if ($arg->value instanceof Closure) {
+                        $groupClosures[] = $arg->value;
+                    } elseif ($arg->value instanceof Array_) {
+                        foreach ($arg->value->items as $item) {
+                            if ($item === null || !$item->key instanceof String_) {
+                                continue;
+                            }
+                            $key = strtolower($item->key->value);
+                            if ($key === 'middleware') {
+                                $chainMiddleware = array_merge($chainMiddleware, $this->extractStringValues($item->value));
+                            } elseif ($key === 'prefix' && $item->value instanceof String_) {
+                                $chainPrefix = $this->joinRoutePrefix($chainPrefix, $item->value->value);
+                            }
+                        }
+                    }
+                }
+            } elseif (in_array($methodName, ['get', 'post', 'put', 'patch', 'delete', 'any', 'match', 'resource', 'apiresource', 'view'], true)) {
+                $uriArgIndex = $methodName === 'match' ? 1 : 0;
+                $actionArgIndex = $uriArgIndex + 1;
+                $uri = isset($args[$uriArgIndex]) && $args[$uriArgIndex]->value instanceof String_
+                    ? '/' . ltrim($args[$uriArgIndex]->value->value, '/')
+                    : null;
+
+                if ($uri !== null) {
+                    $actionNode = isset($args[$actionArgIndex]) ? $args[$actionArgIndex]->value : null;
+                    $handler = $actionNode !== null
+                        ? $this->extractHandlerTarget($actionNode, $chainController, $useMap, $methodName)
+                        : null;
+                    $closureNode = ($actionNode instanceof Closure || $actionNode instanceof ArrowFunction)
+                        ? $actionNode
+                        : null;
+
+                    $routeDef = [
+                        'method' => strtoupper($methodName),
+                        'uri' => $uri,
+                        'fullUri' => $this->joinRoutePrefix($chainPrefix, $uri),
+                        'line' => $call['line'],
+                        'middleware' => [],
+                        'handler' => $handler,
+                        'closureNode' => $closureNode,
+                        'only' => null,
+                        'except' => null,
+                    ];
+                }
+            }
+        }
+
+        if ($withoutMiddleware !== []) {
+            $removeSet = array_fill_keys($withoutMiddleware, true);
+            $chainMiddleware = array_values(array_filter(
+                $chainMiddleware,
+                static function (string $mw) use ($removeSet): bool {
+                    return !isset($removeSet[strtolower(trim($mw))]);
+                }
+            ));
+        }
+
+        if ($routeDef !== null) {
+            $routeDef['middleware'] = $chainMiddleware;
+            $routeDef['only'] = $routeOnly;
+            $routeDef['except'] = $routeExcept;
+        }
+
+        return [
+            'middleware' => $chainMiddleware,
+            'prefix' => $chainPrefix,
+            'controller' => $chainController,
+            'groupClosures' => $groupClosures,
+            'groupLine' => $groupLine,
+            'route' => $routeDef,
+        ];
+    }
+
+    /**
+     * @param list<Node> $stmts
+     * @param list<string> $inheritedMiddleware
+     * @param array{fqcn: string, class: string}|null $inheritedController
+     * @param array<string, string> $useMap
+     * @param list<array{method: string, uri: string, fullUri: string, line: int, middleware: list<string>, handler: array{fqcn: string, class: string, method: string}|null, closureNode: Node|null}> $out
+     */
+    private function collectRoutesInGroup(
+        array $stmts,
+        array $inheritedMiddleware,
+        string $inheritedPrefix,
+        ?array $inheritedController,
+        array $useMap,
+        array &$out
+    ): void {
+        foreach ($stmts as $stmt) {
+            if (!$stmt instanceof Node\Stmt\Expression) {
+                continue;
+            }
+            $chain = $this->flattenRouteChain($stmt->expr);
+            if ($chain === null) {
+                continue;
+            }
+
+            $parsed = $this->parseAdminRouteChain($chain, $inheritedMiddleware, $inheritedPrefix, $inheritedController, $useMap);
+            foreach ($parsed['groupClosures'] as $closure) {
+                $this->collectRoutesInGroup(
+                    $closure->stmts,
+                    $parsed['middleware'],
+                    $parsed['prefix'],
+                    $parsed['controller'],
+                    $useMap,
+                    $out
+                );
+            }
+            if ($parsed['route'] !== null) {
+                $out[] = $parsed['route'];
+            }
+        }
+    }
+
+    /**
+     * Evaluates whether an admin route (or ANY active action of a `Route::resource()` /
+     * `Route::apiResource()` wildcard handler) is exposed under bare default-guard `auth` only
+     * without role/gate/admin middleware or in-controller authorization.
+     *
+     * @param array{method: string, uri: string, fullUri: string, line: int, middleware: list<string>, handler: array{fqcn: string, class: string, method: string}|null, closureNode: Node|null, only?: list<string>|null, except?: list<string>|null} $route
+     * @param list<string> $extraAuthMiddleware
+     * @param list<string> $sampleMiddleware
+     */
+    private function adminRouteIsBareAuthVulnerable(
+        array $route,
+        ScanTarget $target,
+        ScanContext $context,
+        array $extraAuthMiddleware,
+        array &$sampleMiddleware
+    ): bool {
+        if ($route['handler'] !== null && $route['handler']['method'] === '*') {
+            $activeActions = $this->resolveActiveResourceMethods(
+                $route['method'],
+                $route['handler'],
+                $route['only'] ?? null,
+                $route['except'] ?? null,
+                $context
+            );
+            if ($activeActions === []) {
+                return false;
+            }
+            if ($activeActions === null) {
+                $activeActions = $route['method'] === 'APIRESOURCE'
+                    ? ['index', 'show', 'store', 'update', 'destroy']
+                    : ['index', 'create', 'show', 'store', 'edit', 'update', 'destroy'];
+            }
+
+            foreach ($activeActions as $act) {
+                $perActionRoute = $route;
+                $perActionRoute['handler'] = [
+                    'fqcn' => $route['handler']['fqcn'] ?? '',
+                    'class' => $route['handler']['class'],
+                    'method' => $act,
+                ];
+                $actEffMw = $this->effectiveAdminRouteMiddleware($perActionRoute, $context);
+                if (
+                    $this->isBareDefaultAuthOnly($actEffMw, $context, $extraAuthMiddleware)
+                    && !$this->routeOrControllerEnforcesAdminAuthz($perActionRoute, $target, $context)
+                ) {
+                    $sampleMiddleware = array_values(array_unique($actEffMw));
+
+                    return true;
+                }
+            }
+
+            return false;
+        }
+
+        $effMw = $this->effectiveAdminRouteMiddleware($route, $context);
+        if (
+            $this->isBareDefaultAuthOnly($effMw, $context, $extraAuthMiddleware)
+            && !$this->routeOrControllerEnforcesAdminAuthz($route, $target, $context)
+        ) {
+            $sampleMiddleware = array_values(array_unique($effMw));
+
+            return true;
+        }
+
+        return false;
+    }
+
+    /**
+     * @param array{method: string, uri: string, fullUri: string, line: int, middleware: list<string>, handler: array{fqcn: string, class: string, method: string}|null, closureNode: Node|null, only?: list<string>|null, except?: list<string>|null} $route
+     * @return list<string>
+     */
+    private function effectiveAdminRouteMiddleware(array $route, ScanContext $context): array
+    {
+        $eff = $route['middleware'];
+        if ($route['handler'] !== null) {
+            if ($route['handler']['method'] === '*') {
+                $activeActions = $this->resolveActiveResourceMethods(
+                    $route['method'],
+                    $route['handler'],
+                    $route['only'] ?? null,
+                    $route['except'] ?? null,
+                    $context
+                );
+                if ($activeActions === null) {
+                    $activeActions = $route['method'] === 'APIRESOURCE'
+                        ? ['index', 'show', 'store', 'update', 'destroy']
+                        : ['index', 'create', 'show', 'store', 'edit', 'update', 'destroy'];
+                }
+
+                if ($activeActions !== []) {
+                    $commonCtrlMw = null;
+                    foreach ($activeActions as $act) {
+                        $perActionHandler = [
+                            'fqcn' => $route['handler']['fqcn'] ?? '',
+                            'class' => $route['handler']['class'],
+                            'method' => $act,
+                        ];
+                        $actMw = array_values(array_unique($this->extractControllerMiddleware($perActionHandler, $context)));
+                        if ($commonCtrlMw === null) {
+                            $commonCtrlMw = $actMw;
+                        } else {
+                            $commonCtrlMw = array_values(array_intersect($commonCtrlMw, $actMw));
+                        }
+                        if ($commonCtrlMw === []) {
+                            break;
+                        }
+                    }
+                    if ($commonCtrlMw !== null && $commonCtrlMw !== []) {
+                        $eff = array_merge($eff, $commonCtrlMw);
+                    }
+                }
+            } else {
+                $eff = array_merge($eff, $this->extractControllerMiddleware($route['handler'], $context));
+            }
+        }
+
+        return $eff;
+    }
+
+    /**
+     * Detects whether the scanned repository enables open public registration on the default guard
+     * via `Auth::routes()` (without `'register' => false`) or a public `POST /register` route.
+     *
+     * @return array{hasOpenRegistration: bool, authRoutesFiles: array<string, bool>, sourceLabel: string}
+     */
+    private function detectOpenPublicRegistration(ScanTarget $currentTarget, ScanContext $context): array
+    {
+        $ctxId = spl_object_id($context);
+        if (!isset($this->openRegistrationCache[$ctxId])) {
+            $info = [
+                'hasOpenRegistration' => false,
+                'authRoutesFiles' => [],
+                'sourceLabel' => '',
+            ];
+
+            foreach ($context->targetsByPath as $candidate) {
+                if ($candidate->language !== 'php') {
+                    continue;
+                }
+                $this->scanTargetForOpenRegistration($candidate, $context, $info);
+            }
+
+            $this->openRegistrationCache[$ctxId] = $info;
+        }
+
+        $result = $this->openRegistrationCache[$ctxId];
+
+        // Also inspect $currentTarget directly if it was not present in $context->targetsByPath
+        if (!isset($context->targetsByPath[$currentTarget->relativePath])) {
+            $this->scanTargetForOpenRegistration($currentTarget, $context, $result);
+        }
+
+        return $result;
+    }
+
+    /**
+     * @param array{hasOpenRegistration: bool, authRoutesFiles: array<string, bool>, sourceLabel: string} $info
+     */
+    private function scanTargetForOpenRegistration(ScanTarget $candidate, ScanContext $context, array &$info): void
+    {
+        $normPath = str_replace('\\', '/', strtolower($candidate->relativePath));
+        $isRouteLike = str_contains($normPath, 'routes/')
+            || str_contains($candidate->content, 'Route::')
+            || stripos($candidate->content, 'Auth::routes') !== false;
+        if (!$isRouteLike) {
+            return;
+        }
+
+        $ast = $context->phpParser->parse($candidate->content, $candidate->identifier);
+        if ($ast === null) {
+            return;
+        }
+
+        $finder = new NodeFinder();
+        foreach ($finder->findInstanceOf($ast, StaticCall::class) as $call) {
+            if (!$call->class instanceof Name || !$call->name instanceof Identifier) {
+                continue;
+            }
+            if (method_exists($call, 'isFirstClassCallable') && $call->isFirstClassCallable()) {
+                continue;
+            }
+            $cls = strtolower($call->class->getLast());
+            $method = strtolower($call->name->toString());
+            $isAuthRoutes = ($cls === 'auth' && $method === 'routes')
+                || ($cls === 'route' && $method === 'auth');
+            if (!$isAuthRoutes) {
+                continue;
+            }
+
+            if (!$this->authRoutesDisablesRegister($call->getArgs())) {
+                $info['hasOpenRegistration'] = true;
+                $info['authRoutesFiles'][$candidate->identifier] = true;
+                $info['sourceLabel'] = $cls === 'auth' ? 'Auth::routes()' : 'Route::auth()';
+            }
+        }
+
+        $useMap = $this->extractUseAliases($ast);
+        if ($this->stmtsHavePublicDefaultRegisterRoute($ast, [], '', null, $useMap, $context)) {
+            $info['hasOpenRegistration'] = true;
+            if ($info['sourceLabel'] === '') {
+                $info['sourceLabel'] = 'public POST /register route';
+            }
+        }
+    }
+
+    /**
+     * @param array<Node\Arg> $args
+     */
+    private function authRoutesDisablesRegister(array $args): bool
+    {
+        if (!isset($args[0]) || !$args[0]->value instanceof Array_) {
+            return false;
+        }
+
+        foreach ($args[0]->value->items as $item) {
+            if ($item === null || !$item->key instanceof String_) {
+                continue;
+            }
+            if (strtolower($item->key->value) !== 'register') {
+                continue;
+            }
+            if ($item->value instanceof ConstFetch && strtolower($item->value->name->toString()) === 'false') {
+                return true;
+            }
+            if ($item->value instanceof Int_ && $item->value->value === 0) {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    /**
+     * @param list<Node> $stmts
+     * @param list<string> $inheritedMiddleware
+     * @param array{fqcn: string, class: string}|null $inheritedController
+     * @param array<string, string> $useMap
+     */
+    private function stmtsHavePublicDefaultRegisterRoute(
+        array $stmts,
+        array $inheritedMiddleware,
+        string $inheritedPrefix,
+        ?array $inheritedController,
+        array $useMap,
+        ScanContext $context
+    ): bool {
+        foreach ($stmts as $stmt) {
+            if ($stmt instanceof Namespace_ && $stmt->stmts !== null) {
+                $nsUseMap = array_merge($useMap, $this->extractUseAliases($stmt->stmts));
+                if ($this->stmtsHavePublicDefaultRegisterRoute($stmt->stmts, $inheritedMiddleware, $inheritedPrefix, $inheritedController, $nsUseMap, $context)) {
+                    return true;
+                }
+                continue;
+            }
+
+            if (!$stmt instanceof Node\Stmt\Expression) {
+                continue;
+            }
+
+            $chain = $this->flattenRouteChain($stmt->expr);
+            if ($chain === null) {
+                continue;
+            }
+
+            $parsed = $this->parseAdminRouteChain($chain, $inheritedMiddleware, $inheritedPrefix, $inheritedController, $useMap);
+            foreach ($parsed['groupClosures'] as $closure) {
+                if ($this->stmtsHavePublicDefaultRegisterRoute(
+                    $closure->stmts,
+                    $parsed['middleware'],
+                    $parsed['prefix'],
+                    $parsed['controller'],
+                    $useMap,
+                    $context
+                )) {
+                    return true;
+                }
+            }
+
+            $route = $parsed['route'];
+            if ($route === null) {
+                continue;
+            }
+
+            $fullLower = '/' . ltrim(strtolower(trim($route['fullUri'])), '/');
+            if ($fullLower !== '/register') {
+                continue;
+            }
+
+            $isPostCapable = $route['method'] === 'POST' || $route['method'] === 'ANY';
+            if ($route['method'] === 'MATCH') {
+                foreach ($chain as $c) {
+                    if (strtolower($c['name']) === 'match' && isset($c['args'][0])) {
+                        $verbs = $this->extractStringValues($c['args'][0]->value);
+                        if (in_array('post', $verbs, true)) {
+                            $isPostCapable = true;
+                        }
+                    }
+                }
+            }
+            if (!$isPostCapable) {
+                continue;
+            }
+
+            $effMw = $this->effectiveAdminRouteMiddleware($route, $context);
+            if ($this->hasAuthMiddleware($effMw, $context, [])) {
+                continue;
+            }
+            if ($this->hasNonDefaultGuestGuard($effMw)) {
+                continue;
+            }
+
+            return true;
+        }
+
+        return false;
+    }
+
+    /**
+     * @param list<string> $middlewares
+     */
+    private function hasNonDefaultGuestGuard(array $middlewares): bool
+    {
+        foreach ($middlewares as $mw) {
+            $lower = strtolower(trim($mw));
+            if (str_starts_with($lower, 'guest:')) {
+                $guard = trim(substr($lower, 6));
+                if ($guard !== '' && $guard !== 'web') {
+                    return true;
+                }
+            }
+        }
+
+        return false;
+    }
+
+    private function joinRoutePrefix(string $prefix, string $uri): string
+    {
+        $p = trim($prefix, '/');
+        $u = trim($uri, '/');
+        if ($p === '' && $u === '') {
+            return '/';
+        }
+        if ($p === '') {
+            return '/' . $u;
+        }
+        if ($u === '') {
+            return '/' . $p;
+        }
+
+        return '/' . $p . '/' . $u;
+    }
+
+    private function isAdminPath(string $uri): bool
+    {
+        $segments = $this->staticUriSegments(strtolower($uri));
+        if ($segments === []) {
+            return false;
+        }
+        if ($segments[0] === 'admin') {
+            return true;
+        }
+        if ($segments[0] === 'api' && isset($segments[1]) && $segments[1] === 'admin') {
+            return true;
+        }
+
+        return false;
+    }
+
+    /**
+     * Returns true ONLY when the expanded effective middleware stack contains bare default-guard
+     * authentication (`auth`, `auth:web`, `Authenticate`) and NO role, permission, gate, dedicated
+     * admin/staff guard, or authorization middleware.
+     *
+     * @param list<string> $middlewares
+     * @param list<string> $extraAuthMiddleware
+     */
+    private function isBareDefaultAuthOnly(array $middlewares, ScanContext $context, array $extraAuthMiddleware = []): bool
+    {
+        if ($middlewares === []) {
+            return false;
+        }
+
+        $expanded = $this->expandMiddlewareCatalog($middlewares, $context);
+        $extraSet = array_filter($extraAuthMiddleware, static function (string $v): bool {
+            return $v !== '';
+        });
+        $hasBareDefaultAuth = false;
+
+        foreach ($expanded as $rawMw) {
+            $mw = strtolower(trim($rawMw));
+            if ($mw === '') {
+                continue;
+            }
+
+            $base = str_contains($mw, ':') ? substr($mw, 0, (int) strpos($mw, ':')) : $mw;
+            $guard = str_contains($mw, ':') ? trim(substr($mw, (int) strpos($mw, ':') + 1)) : '';
+            $short = str_contains($base, '\\') ? substr($base, (int) strrpos($base, '\\') + 1) : $base;
+
+            if ($mw === 'auth' || $mw === 'auth:web' || $short === 'authenticate') {
+                $hasBareDefaultAuth = true;
+                continue;
+            }
+
+            // Dedicated non-web guard (auth:admin, auth:staff, auth:sanctum, etc.)
+            if ($base === 'auth' && $guard !== '' && $guard !== 'web') {
+                return false;
+            }
+
+            // Non-authorizing plumbing / verification / throttling middleware
+            if (in_array($base, [
+                'web', 'api', 'verified', 'ensureemailisverified',
+                'throttle', 'throttlerequests', 'throttlerequestswithredis',
+                'bindings', 'substitutebindings', 'signed', 'validatesignature',
+                'password.confirm', 'requirepassword', 'cache.headers',
+                'precognitive', 'handleprecognitiverequests',
+            ], true)) {
+                continue;
+            }
+
+            if (
+                in_array($base, ['can', 'role', 'roles', 'permission', 'permissions', 'role_or_permission', 'admin', 'staff', 'moderator'], true)
+                || in_array($mw, $extraSet, true)
+                || in_array($base, $extraSet, true)
+                || in_array($short, $extraSet, true)
+                || preg_match('/(?:admin|role|perm|gate|policy|authoriz|staff|moderat|super|owner|manager|backoffice|internal|hq|tenant|shop\.can|shop\.auth|access|restrict|acl|rbac|guard|privilege|filament|nova|horizon|telescope|allowlist|whitelist|is_?admin)/i', $mw) === 1
+            ) {
+                return false;
+            }
+
+            if ($this->middlewareClassEnforcesAdminAuthz($short, $context)) {
+                return false;
+            }
+        }
+
+        return $hasBareDefaultAuth;
+    }
+
+    /**
+     * Checks whether a custom middleware class enforces role/permission/admin/gate authorization
+     * (beyond mere authentication).
+     */
+    private function middlewareClassEnforcesAdminAuthz(string $shortClassLower, ScanContext $context): bool
+    {
+        if ($shortClassLower === '' || in_array($shortClassLower, ['web', 'api', 'guest', 'throttle', 'bindings', 'substitutebindings', 'authenticate'], true)) {
+            return false;
+        }
+
+        $ctxId = spl_object_id($context);
+        if (isset($this->middlewareAdminAuthzCache[$ctxId][$shortClassLower])) {
+            return $this->middlewareAdminAuthzCache[$ctxId][$shortClassLower];
+        }
+
+        $enforces = false;
+        $suffix = '/' . $shortClassLower . '.php';
+        $finder = new NodeFinder();
+
+        foreach ($context->targetsByPath as $relPath => $candidate) {
+            if ($candidate->language !== 'php') {
+                continue;
+            }
+            $norm = '/' . ltrim(str_replace('\\', '/', strtolower($relPath)), '/');
+            if (!str_ends_with($norm, $suffix)) {
+                continue;
+            }
+
+            $ast = $context->phpParser->parse($candidate->content, $candidate->identifier);
+            if ($ast === null) {
+                continue;
+            }
+
+            foreach ($finder->findInstanceOf($ast, ClassMethod::class) as $methodNode) {
+                $mName = strtolower($methodNode->name->toString());
+                if (!in_array($mName, ['handle', '__invoke'], true)) {
+                    continue;
+                }
+                $body = $this->stripPhpComments($this->sliceMethodBody($methodNode, $candidate));
+                if (preg_match(self::IN_CONTROLLER_AUTHZ_REGEX, $body) === 1) {
+                    $enforces = true;
+                    break 2;
+                }
+            }
+        }
+
+        return $this->middlewareAdminAuthzCache[$ctxId][$shortClassLower] = $enforces;
+    }
+
+    /**
+     * Checks whether an inline route closure or resolved controller handler enforces
+     * authorization (`$this->authorize()`, `Gate::`, `isAdmin()`, `hasRole()`, `abort_unless(..., 403)`, etc.).
+     *
+     * @param array{method: string, uri: string, fullUri: string, line: int, middleware: list<string>, handler: array{fqcn: string, class: string, method: string}|null, closureNode: Node|null} $route
+     */
+    private function routeOrControllerEnforcesAdminAuthz(array $route, ScanTarget $routeTarget, ScanContext $context): bool
+    {
+        if ($route['closureNode'] !== null) {
+            $closureBody = $this->stripPhpComments(
+                $routeTarget->sliceLines($route['closureNode']->getStartLine(), $route['closureNode']->getEndLine())
+            );
+            if (preg_match(self::IN_CONTROLLER_AUTHZ_REGEX, $closureBody) === 1) {
+                return true;
+            }
+        }
+
+        if ($route['handler'] === null) {
+            return false;
+        }
+
+        $targetMethod = strtolower($route['handler']['method']);
+        $finder = new NodeFinder();
+        $symbolIndex = $context->symbolIndex();
+        $queue = $this->resolveControllerTargets($route['handler'], $context);
+        if ($queue === []) {
+            return false;
+        }
+
+        $visited = [];
+        $steps = 0;
+
+        while ($queue !== [] && $steps < 10) {
+            $entry = array_shift($queue);
+            $steps++;
+            $candidate = $entry['target'];
+            $shortLower = strtolower($entry['short']);
+            $visitKey = $candidate->identifier . '#' . $shortLower;
+            if (isset($visited[$visitKey])) {
+                continue;
+            }
+            $visited[$visitKey] = true;
+
+            $ast = $context->phpParser->parse($candidate->content, $candidate->identifier);
+            if ($ast === null) {
+                continue;
+            }
+
+            foreach ($finder->findInstanceOf($ast, Class_::class) as $classNode) {
+                if ($classNode->name !== null && strtolower($classNode->name->toString()) !== $shortLower) {
+                    continue;
+                }
+
+                // Queue parent controller class for inherited authorization checks
+                if ($classNode->extends !== null) {
+                    $parentMeta = $symbolIndex->findClass(PhpSymbolIndex::resolvedName($classNode->extends));
+                    if ($parentMeta !== null) {
+                        $queue[] = [
+                            'target' => $parentMeta['target'],
+                            'fqcn' => $parentMeta['fqcn'],
+                            'short' => $parentMeta['shortName'],
+                        ];
+                    }
+                }
+
+                $resourceMethodsChecked = 0;
+                $resourceMethodsAuthorized = 0;
+                $resourceActions = ['index', 'create', 'store', 'show', 'edit', 'update', 'destroy'];
+
+                foreach ($classNode->getMethods() as $methodNode) {
+                    $mLower = strtolower($methodNode->name->toString());
+
+                    // Constructor-level `$this->authorizeResource(...)` or inline admin middleware check
+                    if ($mLower === '__construct') {
+                        $ctorBody = $this->stripPhpComments($this->sliceMethodBody($methodNode, $candidate));
+                        if (preg_match(self::IN_CONTROLLER_AUTHZ_REGEX, $ctorBody) === 1) {
+                            return true;
+                        }
+                        continue;
+                    }
+
+                    if ($targetMethod === '*') {
+                        if ($methodNode->isPublic() && in_array($mLower, $resourceActions, true)) {
+                            $resourceMethodsChecked++;
+                            if ($this->controllerMethodEnforcesAuthz($methodNode, $classNode, $candidate, $context, $finder)) {
+                                $resourceMethodsAuthorized++;
+                            }
+                        }
+                        continue;
+                    }
+
+                    if ($mLower === $targetMethod) {
+                        if ($this->controllerMethodEnforcesAuthz($methodNode, $classNode, $candidate, $context, $finder)) {
+                            return true;
+                        }
+                    }
+                }
+
+                if ($targetMethod === '*' && $resourceMethodsChecked > 0 && $resourceMethodsChecked === $resourceMethodsAuthorized) {
+                    return true;
+                }
+            }
+        }
+
+        return false;
+    }
+
+    private function controllerMethodEnforcesAuthz(
+        ClassMethod $methodNode,
+        Class_ $classNode,
+        ScanTarget $sourceTarget,
+        ScanContext $context,
+        NodeFinder $finder
+    ): bool {
+        $body = $this->stripPhpComments($this->sliceMethodBody($methodNode, $sourceTarget));
+        if (preg_match(self::IN_CONTROLLER_AUTHZ_REGEX, $body) === 1) {
+            return true;
+        }
+
+        // Check typed FormRequest parameters whose authorize() enforces admin/role/gate authorization
+        foreach ($methodNode->getParams() as $param) {
+            $paramType = PhpSymbolIndex::extractTypeName($param->type);
+            if ($paramType === null || PhpSymbolIndex::isScalarTypeName($paramType)) {
+                continue;
+            }
+            $lowerType = strtolower($paramType);
+            if ($lowerType === 'illuminate\\http\\request' || $lowerType === 'request') {
+                continue;
+            }
+            $reqMeta = $context->symbolIndex()->findClass($paramType);
+            if ($reqMeta !== null) {
+                $reqAst = $context->phpParser->parse($reqMeta['target']->content, $reqMeta['target']->identifier);
+                if ($reqAst !== null) {
+                    foreach ($finder->findInstanceOf($reqAst, ClassMethod::class) as $reqMethod) {
+                        if (strtolower($reqMethod->name->toString()) === 'authorize') {
+                            $reqBody = $this->stripPhpComments($this->sliceMethodBody($reqMethod, $reqMeta['target']));
+                            if (preg_match(self::IN_CONTROLLER_AUTHZ_REGEX, $reqBody) === 1) {
+                                return true;
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
+        // Check private/protected helper methods invoked on $this / self / static
+        $helpers = [];
+        foreach ($classNode->getMethods() as $m) {
+            if ($m->isPrivate() || $m->isProtected()) {
+                $helpers[strtolower($m->name->toString())] = $m;
+            }
+        }
+        if ($helpers === []) {
+            return false;
+        }
+
+        $visited = [strtolower($methodNode->name->toString()) => true];
+        $queue = [$methodNode];
+        $steps = 0;
+
+        while ($queue !== [] && $steps < 10) {
+            $current = array_shift($queue);
+            $steps++;
+            $stmts = $current->getStmts() ?? [];
+            if ($stmts === []) {
+                continue;
+            }
+
+            foreach ($finder->findInstanceOf($stmts, MethodCall::class) as $mc) {
+                if ($mc->var instanceof Node\Expr\Variable && $mc->var->name === 'this' && $mc->name instanceof Identifier) {
+                    $hName = strtolower($mc->name->toString());
+                    if (isset($visited[$hName]) || !isset($helpers[$hName])) {
+                        continue;
+                    }
+                    $visited[$hName] = true;
+                    $hNode = $helpers[$hName];
+                    $hBody = $this->stripPhpComments($this->sliceMethodBody($hNode, $sourceTarget));
+                    if (preg_match(self::IN_CONTROLLER_AUTHZ_REGEX, $hBody) === 1) {
+                        return true;
+                    }
+                    $queue[] = $hNode;
+                }
+            }
+        }
+
+        return false;
     }
 }

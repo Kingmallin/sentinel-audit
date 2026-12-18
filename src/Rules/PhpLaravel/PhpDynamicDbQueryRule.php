@@ -105,9 +105,17 @@ final class PhpDynamicDbQueryRule extends AbstractRule
     private const RAW_SQL_FUNCTIONS = ['mysqli_query', 'mysql_query', 'pg_query', 'sqlite_query'];
 
     private const SAFE_SQL_VALUE_FUNCTIONS = [
-        'intval', 'floatval', 'doubleval', 'abs', 'round', 'floor', 'ceil', 'min', 'max',
+        'intval', 'floatval', 'doubleval', 'abs', 'round', 'floor', 'ceil',
         'count', 'sizeof', 'strlen', 'mb_strlen', 'md5', 'sha1', 'crc32', 'hash', 'hash_hmac',
-        'time', 'strtotime', 'mktime', 'date', 'gmdate', 'rand', 'mt_rand', 'random_int',
+        'time', 'microtime', 'strtotime', 'mktime', 'rand', 'mt_rand', 'random_int',
+        'mysqli_num_rows', 'mysql_num_rows', 'mysqli_insert_id', 'mysql_insert_id',
+        'mysqli_affected_rows', 'pg_num_rows',
+    ];
+
+    private const NUMERIC_SQL_VALUE_FUNCTIONS = [
+        'intval', 'floatval', 'doubleval', 'abs', 'round', 'floor', 'ceil',
+        'count', 'sizeof', 'strlen', 'mb_strlen', 'crc32',
+        'time', 'strtotime', 'mktime', 'rand', 'mt_rand', 'random_int',
         'mysqli_num_rows', 'mysql_num_rows', 'mysqli_insert_id', 'mysql_insert_id',
         'mysqli_affected_rows', 'pg_num_rows',
     ];
@@ -224,6 +232,9 @@ final class PhpDynamicDbQueryRule extends AbstractRule
                 if (in_array($cls, ['entitymanager', 'dbal'], true) && in_array($method, self::DOCTRINE_RAW_METHODS, true)) {
                     $args = $call->getArgs();
                     if ($args !== [] && $this->isDynamicSqlExpr($args[0]->value)) {
+                        if ($this->isSafeRawSqlExpr($args[0]->value, $call, $scope, $context, true)) {
+                            continue;
+                        }
                         $isTainted = $context->taintAnalyzer->taintSourceForScope($args[0]->value, $scope, TaintState::SQL) !== null;
                         $hasUnsafeInterp = $this->hasUnparameterizedSqlInterpolation($args[0]->value, $sqlVarExprs);
                         if ($isTainted || $hasUnsafeInterp) {
@@ -333,6 +344,9 @@ final class PhpDynamicDbQueryRule extends AbstractRule
                 }
 
                 if (in_array($method, self::RAW_DB_STATIC_METHODS, true) && $this->isDynamicSqlExpr($firstArg)) {
+                    if ($this->isSafeRawSqlExpr($firstArg, $call, $scope, $context, true)) {
+                        continue;
+                    }
                     $line = $call->getStartLine();
                     $key = 'db_raw:' . $line;
                     if (!isset($seenKeys[$key])) {
@@ -366,6 +380,9 @@ final class PhpDynamicDbQueryRule extends AbstractRule
                 $firstArg = $args[0]->value;
 
                 if (in_array($method, self::RAW_BUILDER_METHODS, true) && $this->isDynamicSqlExpr($firstArg)) {
+                    if ($this->isSafeRawSqlExpr($firstArg, $call, $scope, $context, true)) {
+                        continue;
+                    }
                     $line = $call->name->getStartLine();
                     $key = 'raw_builder:' . $line . ':' . $method;
                     if (!isset($seenKeys[$key])) {
@@ -409,6 +426,9 @@ final class PhpDynamicDbQueryRule extends AbstractRule
 
                 // Doctrine ORM & DBAL sinks: createQuery, createNativeQuery, executeQuery, executeStatement, fetch*
                 if (in_array($method, self::DOCTRINE_RAW_METHODS, true) && $this->isDynamicSqlExpr($firstArg)) {
+                    if ($this->isSafeRawSqlExpr($firstArg, $call, $scope, $context, true)) {
+                        continue;
+                    }
                     $isTainted = $context->taintAnalyzer->taintSourceForScope($firstArg, $scope, TaintState::SQL) !== null;
                     $hasUnsafeInterp = $this->hasUnparameterizedSqlInterpolation($firstArg, $sqlVarExprs);
                     if ($isTainted || $hasUnsafeInterp) {
@@ -431,6 +451,9 @@ final class PhpDynamicDbQueryRule extends AbstractRule
 
                 // Doctrine QueryBuilder single-argument interpolated/concatenated expression clauses: ->where("u.email = '$email'") / ->andWhere("u.id = " . $id)
                 if (in_array($method, self::DOCTRINE_QB_CLAUSE_METHODS, true) && count($args) === 1) {
+                    if ($this->isDynamicSqlExpr($firstArg) && $this->isSafeRawSqlExpr($firstArg, $call, $scope, $context, true)) {
+                        continue;
+                    }
                     $taintSrc = $context->taintAnalyzer->taintSourceForScope($firstArg, $scope, TaintState::SQL);
                     $isConcatOrInterp = $firstArg instanceof InterpolatedString || $firstArg instanceof Concat;
                     $hasUnsafeInterp = $this->hasUnparameterizedSqlInterpolation($firstArg, $sqlVarExprs);
@@ -512,6 +535,9 @@ final class PhpDynamicDbQueryRule extends AbstractRule
 
                 // Prepared statement SQL injection via dynamic column names from array_keys($_POST / $tainted)
                 if ($method === 'prepare' && $this->isDynamicSqlExpr($firstArg)) {
+                    if ($this->isSafeRawSqlExpr($firstArg, $call, $scope, $context, true)) {
+                        continue;
+                    }
                     $taintSrc = $context->taintAnalyzer->taintSourceForScope($firstArg, $scope, TaintState::SQL);
                     $usesDynamicArrayKeys = preg_match('/\barray_keys\s*\(/i', $scopeText) === 1
                         && $taintSrc !== null;
@@ -1594,29 +1620,38 @@ final class PhpDynamicDbQueryRule extends AbstractRule
     }
 
     /**
-     * Flow-sensitive check for procedural SQL calls (`mysqli_query`, `mysql_query`, `pg_query`, `sqlite_query`)
-     * and raw PDO calls (`$pdo->query`, `$pdo->exec`). Returns true ONLY when `$sqlArg` is NOT SQL-tainted
-     * AND resolves cleanly to pure static string literals or safe/untainted expressions (loop counters,
-     * integer/float casts, arithmetic, md5/hash, `mysqli_real_escape_string()` inside quotes, `$_SESSION`,
-     * or DB-fetched `$row[...]` without external input). Always returns false for SQL-tainted expressions
-     * or unresolved/function-parameter interpolations.
+     * Flow-sensitive check for procedural SQL calls (`mysqli_query`, `mysql_query`, `pg_query`, `sqlite_query`),
+     * raw PDO calls (`$pdo->query`, `$pdo->exec`), and (when `$strictSessionOrRemoteAddrOnly` is true)
+     * Laravel/Doctrine raw SQL sinks where EVERY interpolated/concatenated value resolves strictly to
+     * server-side `$_SESSION[...]` or TCP peer `REMOTE_ADDR` (`$_SERVER['REMOTE_ADDR']` / `getenv('REMOTE_ADDR')`).
+     * Never exempts queries that mix `$_SESSION`/`REMOTE_ADDR` with any untrusted input (`$_POST`, `$_GET`,
+     * `$_COOKIE`, `$_SERVER['HTTP_X_FORWARDED_FOR']`, request inputs, or unresolved function parameters).
      *
      * @param array<string, mixed> $scope
      */
-    private function isSafeRawSqlExpr(Expr $sqlArg, Node $callNode, array $scope, ScanContext $context): bool
-    {
-        if ($context->taintAnalyzer->taintSourceForScope($sqlArg, $scope, TaintState::SQL) !== null) {
-            return false;
-        }
-
+    private function isSafeRawSqlExpr(
+        Expr $sqlArg,
+        Node $callNode,
+        array $scope,
+        ScanContext $context,
+        bool $strictSessionOrRemoteAddrOnly = false
+    ): bool {
         /** @var list<Node> $stmts */
         $stmts = $scope['stmts'] ?? [];
         /** @var array<string, list<Expr>> $reachingExprs */
         $reachingExprs = [];
+        /** @var list<string> $scopeParams */
+        $scopeParams = $scope['params'] ?? [];
+        foreach ($scopeParams as $paramName) {
+            // Seed function/method parameters as opaque/untrusted unless unconditionally overwritten
+            $reachingExprs[$paramName] = [new Variable($paramName)];
+        }
         /** @var array<string, bool> $loopVars */
         $loopVars = [];
         /** @var array<string, bool> $dbRowVars */
         $dbRowVars = [];
+        /** @var array<string, bool> $poisonedSessionKeys */
+        $poisonedSessionKeys = [];
         $stopped = false;
 
         $this->collectReachingVarExprs(
@@ -1627,23 +1662,41 @@ final class PhpDynamicDbQueryRule extends AbstractRule
             $reachingExprs,
             $loopVars,
             $dbRowVars,
+            $poisonedSessionKeys,
             $scope,
             $context,
             $stopped
         );
 
-        return $this->isSafeRawSqlPart($sqlArg, false, $reachingExprs, $loopVars, $dbRowVars, $scope, $context, 0, []);
+        $usedSessionOrRemoteAddr = false;
+        $safe = $this->isSafeRawSqlPart(
+            $sqlArg,
+            false,
+            $reachingExprs,
+            $loopVars,
+            $dbRowVars,
+            $poisonedSessionKeys,
+            $scope,
+            $context,
+            0,
+            [],
+            $strictSessionOrRemoteAddrOnly,
+            $usedSessionOrRemoteAddr
+        );
+
+        return $strictSessionOrRemoteAddrOnly ? ($safe && $usedSessionOrRemoteAddr) : $safe;
     }
 
     /**
      * Walks statements in execution order up to `$callNode`, recording flow-sensitive reaching
      * expressions (handling sequential variable reuse, conditional branches, `$sql .= ...`,
-     * `for` loop counters, `foreach` vars, and `while ($row = mysqli_fetch_*(...))` bindings).
+     * `for` loop counters, `foreach` vars, poisoned `$_SESSION` writes, and `while ($row = mysqli_fetch_*(...))` bindings).
      *
      * @param list<Node> $stmts
      * @param array<string, list<Expr>> $varExprs
      * @param array<string, bool> $loopVars
      * @param array<string, bool> $dbRowVars
+     * @param array<string, bool> $poisonedSessionKeys
      * @param array<string, mixed> $scope
      */
     private function collectReachingVarExprs(
@@ -1654,6 +1707,7 @@ final class PhpDynamicDbQueryRule extends AbstractRule
         array &$varExprs,
         array &$loopVars,
         array &$dbRowVars,
+        array &$poisonedSessionKeys,
         array $scope,
         ScanContext $context,
         bool &$stopped
@@ -1677,27 +1731,27 @@ final class PhpDynamicDbQueryRule extends AbstractRule
 
                     return;
                 }
-                $this->recordStmtExprAssignment($stmt->expr, $varExprs, $dbRowVars);
+                $this->recordStmtExprAssignment($stmt->expr, $varExprs, $loopVars, $dbRowVars, $poisonedSessionKeys, $scope, $context);
                 continue;
             }
 
             if ($stmt instanceof If_) {
-                $this->recordConditionAssignments($stmt->cond, $varExprs, $dbRowVars);
+                $this->recordConditionAssignments($stmt->cond, $varExprs, $loopVars, $dbRowVars, $poisonedSessionKeys, $scope, $context);
                 if ($containsTarget) {
                     if ($this->stmtsContainTarget($stmt->stmts, $targetStartPos, $targetEndPos, $targetLine)) {
-                        $this->collectReachingVarExprs($stmt->stmts, $targetStartPos, $targetEndPos, $targetLine, $varExprs, $loopVars, $dbRowVars, $scope, $context, $stopped);
+                        $this->collectReachingVarExprs($stmt->stmts, $targetStartPos, $targetEndPos, $targetLine, $varExprs, $loopVars, $dbRowVars, $poisonedSessionKeys, $scope, $context, $stopped);
                     } else {
                         $handled = false;
                         foreach ($stmt->elseifs as $elseif) {
-                            $this->recordConditionAssignments($elseif->cond, $varExprs, $dbRowVars);
+                            $this->recordConditionAssignments($elseif->cond, $varExprs, $loopVars, $dbRowVars, $poisonedSessionKeys, $scope, $context);
                             if ($this->stmtsContainTarget($elseif->stmts, $targetStartPos, $targetEndPos, $targetLine)) {
-                                $this->collectReachingVarExprs($elseif->stmts, $targetStartPos, $targetEndPos, $targetLine, $varExprs, $loopVars, $dbRowVars, $scope, $context, $stopped);
+                                $this->collectReachingVarExprs($elseif->stmts, $targetStartPos, $targetEndPos, $targetLine, $varExprs, $loopVars, $dbRowVars, $poisonedSessionKeys, $scope, $context, $stopped);
                                 $handled = true;
                                 break;
                             }
                         }
                         if (!$handled && $stmt->else !== null && $this->stmtsContainTarget($stmt->else->stmts, $targetStartPos, $targetEndPos, $targetLine)) {
-                            $this->collectReachingVarExprs($stmt->else->stmts, $targetStartPos, $targetEndPos, $targetLine, $varExprs, $loopVars, $dbRowVars, $scope, $context, $stopped);
+                            $this->collectReachingVarExprs($stmt->else->stmts, $targetStartPos, $targetEndPos, $targetLine, $varExprs, $loopVars, $dbRowVars, $poisonedSessionKeys, $scope, $context, $stopped);
                         }
                     }
                     $stopped = true;
@@ -1708,54 +1762,66 @@ final class PhpDynamicDbQueryRule extends AbstractRule
                 $baseExprs = $varExprs;
                 $baseLoops = $loopVars;
                 $baseDbRows = $dbRowVars;
+                $basePoisoned = $poisonedSessionKeys;
                 $branchStates = [];
 
                 $ifExprs = $baseExprs;
                 $ifLoops = $baseLoops;
                 $ifDbRows = $baseDbRows;
+                $ifPoisoned = $basePoisoned;
                 $dummyStop = false;
-                $this->collectReachingVarExprs($stmt->stmts, $targetStartPos, $targetEndPos, $targetLine, $ifExprs, $ifLoops, $ifDbRows, $scope, $context, $dummyStop);
-                $branchStates[] = [$ifExprs, $ifLoops, $ifDbRows];
+                $this->collectReachingVarExprs($stmt->stmts, $targetStartPos, $targetEndPos, $targetLine, $ifExprs, $ifLoops, $ifDbRows, $ifPoisoned, $scope, $context, $dummyStop);
+                $branchStates[] = [$ifExprs, $ifLoops, $ifDbRows, $ifPoisoned];
 
                 foreach ($stmt->elseifs as $elseif) {
                     $eiExprs = $baseExprs;
                     $eiLoops = $baseLoops;
                     $eiDbRows = $baseDbRows;
-                    $this->recordConditionAssignments($elseif->cond, $eiExprs, $eiDbRows);
+                    $eiPoisoned = $basePoisoned;
+                    $this->recordConditionAssignments($elseif->cond, $eiExprs, $eiLoops, $eiDbRows, $eiPoisoned, $scope, $context);
                     $dummyStop = false;
-                    $this->collectReachingVarExprs($elseif->stmts, $targetStartPos, $targetEndPos, $targetLine, $eiExprs, $eiLoops, $eiDbRows, $scope, $context, $dummyStop);
-                    $branchStates[] = [$eiExprs, $eiLoops, $eiDbRows];
+                    $this->collectReachingVarExprs($elseif->stmts, $targetStartPos, $targetEndPos, $targetLine, $eiExprs, $eiLoops, $eiDbRows, $eiPoisoned, $scope, $context, $dummyStop);
+                    $branchStates[] = [$eiExprs, $eiLoops, $eiDbRows, $eiPoisoned];
                 }
 
                 if ($stmt->else !== null) {
                     $elseExprs = $baseExprs;
                     $elseLoops = $baseLoops;
                     $elseDbRows = $baseDbRows;
+                    $elsePoisoned = $basePoisoned;
                     $dummyStop = false;
-                    $this->collectReachingVarExprs($stmt->else->stmts, $targetStartPos, $targetEndPos, $targetLine, $elseExprs, $elseLoops, $elseDbRows, $scope, $context, $dummyStop);
-                    $branchStates[] = [$elseExprs, $elseLoops, $elseDbRows];
+                    $this->collectReachingVarExprs($stmt->else->stmts, $targetStartPos, $targetEndPos, $targetLine, $elseExprs, $elseLoops, $elseDbRows, $elsePoisoned, $scope, $context, $dummyStop);
+                    $branchStates[] = [$elseExprs, $elseLoops, $elseDbRows, $elsePoisoned];
                 } else {
-                    $branchStates[] = [$baseExprs, $baseLoops, $baseDbRows];
+                    $branchStates[] = [$baseExprs, $baseLoops, $baseDbRows, $basePoisoned];
                 }
 
-                $this->mergeBranchExprStates($branchStates, $varExprs, $loopVars, $dbRowVars);
+                $this->mergeBranchExprStates($branchStates, $varExprs, $loopVars, $dbRowVars, $poisonedSessionKeys);
                 continue;
             }
 
             if ($stmt instanceof For_) {
                 foreach ($stmt->init as $initExpr) {
-                    $this->recordStmtExprAssignment($initExpr, $varExprs, $dbRowVars);
+                    $this->recordStmtExprAssignment($initExpr, $varExprs, $loopVars, $dbRowVars, $poisonedSessionKeys, $scope, $context);
                     if ($initExpr instanceof Assign && $initExpr->var instanceof Variable && is_string($initExpr->var->name)) {
-                        if ($context->taintAnalyzer->taintSourceForScope($initExpr->expr, $scope, TaintState::SQL) === null) {
+                        if ($this->isVerifiedNumericExpr($initExpr->expr, $varExprs, $loopVars, $scope, $context, 0, [])) {
                             $loopVars[$initExpr->var->name] = true;
                         }
                     }
                 }
                 foreach ($stmt->cond as $condExpr) {
-                    $this->recordConditionAssignments($condExpr, $varExprs, $dbRowVars);
+                    $this->recordConditionAssignments($condExpr, $varExprs, $loopVars, $dbRowVars, $poisonedSessionKeys, $scope, $context);
+                }
+                foreach ($stmt->loop as $loopStepExpr) {
+                    if ($loopStepExpr instanceof Assign && $loopStepExpr->var instanceof Variable && is_string($loopStepExpr->var->name)) {
+                        if (!$this->isVerifiedNumericExpr($loopStepExpr->expr, $varExprs, $loopVars, $scope, $context, 0, [])) {
+                            unset($loopVars[$loopStepExpr->var->name]);
+                            $varExprs[$loopStepExpr->var->name][] = $loopStepExpr->expr;
+                        }
+                    }
                 }
                 if ($containsTarget) {
-                    $this->collectReachingVarExprs($stmt->stmts, $targetStartPos, $targetEndPos, $targetLine, $varExprs, $loopVars, $dbRowVars, $scope, $context, $stopped);
+                    $this->collectReachingVarExprs($stmt->stmts, $targetStartPos, $targetEndPos, $targetLine, $varExprs, $loopVars, $dbRowVars, $poisonedSessionKeys, $scope, $context, $stopped);
                     $stopped = true;
 
                     return;
@@ -1763,30 +1829,40 @@ final class PhpDynamicDbQueryRule extends AbstractRule
                 $baseExprs = $varExprs;
                 $baseLoops = $loopVars;
                 $baseDbRows = $dbRowVars;
+                $basePoisoned = $poisonedSessionKeys;
                 $loopExprs = $baseExprs;
                 $loopL = $baseLoops;
                 $loopDb = $baseDbRows;
+                $loopPoisoned = $basePoisoned;
                 $dummyStop = false;
-                $this->collectReachingVarExprs($stmt->stmts, $targetStartPos, $targetEndPos, $targetLine, $loopExprs, $loopL, $loopDb, $scope, $context, $dummyStop);
-                $this->mergeBranchExprStates([[$baseExprs, $baseLoops, $baseDbRows], [$loopExprs, $loopL, $loopDb]], $varExprs, $loopVars, $dbRowVars);
+                $this->collectReachingVarExprs($stmt->stmts, $targetStartPos, $targetEndPos, $targetLine, $loopExprs, $loopL, $loopDb, $loopPoisoned, $scope, $context, $dummyStop);
+                $this->mergeBranchExprStates([[$baseExprs, $baseLoops, $baseDbRows, $basePoisoned], [$loopExprs, $loopL, $loopDb, $loopPoisoned]], $varExprs, $loopVars, $dbRowVars, $poisonedSessionKeys);
                 continue;
             }
 
             if ($stmt instanceof Foreach_) {
                 $iterTainted = $context->taintAnalyzer->taintSourceForScope($stmt->expr, $scope, TaintState::SQL) !== null;
                 $iterIsDb = !$iterTainted && $this->isDbFetchExpr($stmt->expr, $varExprs, $dbRowVars, 0);
-                if (!$iterTainted) {
-                    if ($stmt->keyVar instanceof Variable && is_string($stmt->keyVar->name)) {
-                        $loopVars[$stmt->keyVar->name] = true;
+                if ($stmt->keyVar instanceof Variable && is_string($stmt->keyVar->name)) {
+                    $kName = $stmt->keyVar->name;
+                    unset($loopVars[$kName], $dbRowVars[$kName]);
+                    if (!$iterTainted) {
+                        $loopVars[$kName] = true;
+                    } else {
+                        $varExprs[$kName] = [$stmt->expr];
                     }
-                    if ($stmt->valueVar instanceof Variable && is_string($stmt->valueVar->name)) {
-                        if ($iterIsDb) {
-                            $dbRowVars[$stmt->valueVar->name] = true;
-                        }
+                }
+                if ($stmt->valueVar instanceof Variable && is_string($stmt->valueVar->name)) {
+                    $vName = $stmt->valueVar->name;
+                    unset($loopVars[$vName], $dbRowVars[$vName]);
+                    if ($iterIsDb) {
+                        $dbRowVars[$vName] = true;
+                    } elseif ($iterTainted) {
+                        $varExprs[$vName] = [$stmt->expr];
                     }
                 }
                 if ($containsTarget) {
-                    $this->collectReachingVarExprs($stmt->stmts, $targetStartPos, $targetEndPos, $targetLine, $varExprs, $loopVars, $dbRowVars, $scope, $context, $stopped);
+                    $this->collectReachingVarExprs($stmt->stmts, $targetStartPos, $targetEndPos, $targetLine, $varExprs, $loopVars, $dbRowVars, $poisonedSessionKeys, $scope, $context, $stopped);
                     $stopped = true;
 
                     return;
@@ -1794,19 +1870,21 @@ final class PhpDynamicDbQueryRule extends AbstractRule
                 $baseExprs = $varExprs;
                 $baseLoops = $loopVars;
                 $baseDbRows = $dbRowVars;
+                $basePoisoned = $poisonedSessionKeys;
                 $loopExprs = $baseExprs;
                 $loopL = $baseLoops;
                 $loopDb = $baseDbRows;
+                $loopPoisoned = $basePoisoned;
                 $dummyStop = false;
-                $this->collectReachingVarExprs($stmt->stmts, $targetStartPos, $targetEndPos, $targetLine, $loopExprs, $loopL, $loopDb, $scope, $context, $dummyStop);
-                $this->mergeBranchExprStates([[$baseExprs, $baseLoops, $baseDbRows], [$loopExprs, $loopL, $loopDb]], $varExprs, $loopVars, $dbRowVars);
+                $this->collectReachingVarExprs($stmt->stmts, $targetStartPos, $targetEndPos, $targetLine, $loopExprs, $loopL, $loopDb, $loopPoisoned, $scope, $context, $dummyStop);
+                $this->mergeBranchExprStates([[$baseExprs, $baseLoops, $baseDbRows, $basePoisoned], [$loopExprs, $loopL, $loopDb, $loopPoisoned]], $varExprs, $loopVars, $dbRowVars, $poisonedSessionKeys);
                 continue;
             }
 
             if ($stmt instanceof While_) {
-                $this->recordConditionAssignments($stmt->cond, $varExprs, $dbRowVars);
+                $this->recordConditionAssignments($stmt->cond, $varExprs, $loopVars, $dbRowVars, $poisonedSessionKeys, $scope, $context);
                 if ($containsTarget) {
-                    $this->collectReachingVarExprs($stmt->stmts, $targetStartPos, $targetEndPos, $targetLine, $varExprs, $loopVars, $dbRowVars, $scope, $context, $stopped);
+                    $this->collectReachingVarExprs($stmt->stmts, $targetStartPos, $targetEndPos, $targetLine, $varExprs, $loopVars, $dbRowVars, $poisonedSessionKeys, $scope, $context, $stopped);
                     $stopped = true;
 
                     return;
@@ -1814,33 +1892,35 @@ final class PhpDynamicDbQueryRule extends AbstractRule
                 $baseExprs = $varExprs;
                 $baseLoops = $loopVars;
                 $baseDbRows = $dbRowVars;
+                $basePoisoned = $poisonedSessionKeys;
                 $loopExprs = $baseExprs;
                 $loopL = $baseLoops;
                 $loopDb = $baseDbRows;
+                $loopPoisoned = $basePoisoned;
                 $dummyStop = false;
-                $this->collectReachingVarExprs($stmt->stmts, $targetStartPos, $targetEndPos, $targetLine, $loopExprs, $loopL, $loopDb, $scope, $context, $dummyStop);
-                $this->mergeBranchExprStates([[$baseExprs, $baseLoops, $baseDbRows], [$loopExprs, $loopL, $loopDb]], $varExprs, $loopVars, $dbRowVars);
+                $this->collectReachingVarExprs($stmt->stmts, $targetStartPos, $targetEndPos, $targetLine, $loopExprs, $loopL, $loopDb, $loopPoisoned, $scope, $context, $dummyStop);
+                $this->mergeBranchExprStates([[$baseExprs, $baseLoops, $baseDbRows, $basePoisoned], [$loopExprs, $loopL, $loopDb, $loopPoisoned]], $varExprs, $loopVars, $dbRowVars, $poisonedSessionKeys);
                 continue;
             }
 
             if ($stmt instanceof Do_) {
                 if ($containsTarget) {
-                    $this->collectReachingVarExprs($stmt->stmts, $targetStartPos, $targetEndPos, $targetLine, $varExprs, $loopVars, $dbRowVars, $scope, $context, $stopped);
+                    $this->collectReachingVarExprs($stmt->stmts, $targetStartPos, $targetEndPos, $targetLine, $varExprs, $loopVars, $dbRowVars, $poisonedSessionKeys, $scope, $context, $stopped);
                     $stopped = true;
 
                     return;
                 }
-                $this->collectReachingVarExprs($stmt->stmts, $targetStartPos, $targetEndPos, $targetLine, $varExprs, $loopVars, $dbRowVars, $scope, $context, $stopped);
-                $this->recordConditionAssignments($stmt->cond, $varExprs, $dbRowVars);
+                $this->collectReachingVarExprs($stmt->stmts, $targetStartPos, $targetEndPos, $targetLine, $varExprs, $loopVars, $dbRowVars, $poisonedSessionKeys, $scope, $context, $stopped);
+                $this->recordConditionAssignments($stmt->cond, $varExprs, $loopVars, $dbRowVars, $poisonedSessionKeys, $scope, $context);
                 continue;
             }
 
             if ($stmt instanceof Switch_) {
-                $this->recordConditionAssignments($stmt->cond, $varExprs, $dbRowVars);
+                $this->recordConditionAssignments($stmt->cond, $varExprs, $loopVars, $dbRowVars, $poisonedSessionKeys, $scope, $context);
                 if ($containsTarget) {
                     foreach ($stmt->cases as $case) {
                         if ($this->stmtsContainTarget($case->stmts, $targetStartPos, $targetEndPos, $targetLine)) {
-                            $this->collectReachingVarExprs($case->stmts, $targetStartPos, $targetEndPos, $targetLine, $varExprs, $loopVars, $dbRowVars, $scope, $context, $stopped);
+                            $this->collectReachingVarExprs($case->stmts, $targetStartPos, $targetEndPos, $targetLine, $varExprs, $loopVars, $dbRowVars, $poisonedSessionKeys, $scope, $context, $stopped);
                             break;
                         }
                     }
@@ -1851,41 +1931,43 @@ final class PhpDynamicDbQueryRule extends AbstractRule
                 $baseExprs = $varExprs;
                 $baseLoops = $loopVars;
                 $baseDbRows = $dbRowVars;
-                $branchStates = [[$baseExprs, $baseLoops, $baseDbRows]];
+                $basePoisoned = $poisonedSessionKeys;
+                $branchStates = [[$baseExprs, $baseLoops, $baseDbRows, $basePoisoned]];
                 foreach ($stmt->cases as $case) {
                     $cExprs = $baseExprs;
                     $cLoops = $baseLoops;
                     $cDbRows = $baseDbRows;
+                    $cPoisoned = $basePoisoned;
                     $dummyStop = false;
-                    $this->collectReachingVarExprs($case->stmts, $targetStartPos, $targetEndPos, $targetLine, $cExprs, $cLoops, $cDbRows, $scope, $context, $dummyStop);
-                    $branchStates[] = [$cExprs, $cLoops, $cDbRows];
+                    $this->collectReachingVarExprs($case->stmts, $targetStartPos, $targetEndPos, $targetLine, $cExprs, $cLoops, $cDbRows, $cPoisoned, $scope, $context, $dummyStop);
+                    $branchStates[] = [$cExprs, $cLoops, $cDbRows, $cPoisoned];
                 }
-                $this->mergeBranchExprStates($branchStates, $varExprs, $loopVars, $dbRowVars);
+                $this->mergeBranchExprStates($branchStates, $varExprs, $loopVars, $dbRowVars, $poisonedSessionKeys);
                 continue;
             }
 
             if ($stmt instanceof TryCatch) {
                 if ($containsTarget) {
                     if ($this->stmtsContainTarget($stmt->stmts, $targetStartPos, $targetEndPos, $targetLine)) {
-                        $this->collectReachingVarExprs($stmt->stmts, $targetStartPos, $targetEndPos, $targetLine, $varExprs, $loopVars, $dbRowVars, $scope, $context, $stopped);
+                        $this->collectReachingVarExprs($stmt->stmts, $targetStartPos, $targetEndPos, $targetLine, $varExprs, $loopVars, $dbRowVars, $poisonedSessionKeys, $scope, $context, $stopped);
                     } else {
                         foreach ($stmt->catches as $catch) {
                             if ($this->stmtsContainTarget($catch->stmts, $targetStartPos, $targetEndPos, $targetLine)) {
-                                $this->collectReachingVarExprs($catch->stmts, $targetStartPos, $targetEndPos, $targetLine, $varExprs, $loopVars, $dbRowVars, $scope, $context, $stopped);
+                                $this->collectReachingVarExprs($catch->stmts, $targetStartPos, $targetEndPos, $targetLine, $varExprs, $loopVars, $dbRowVars, $poisonedSessionKeys, $scope, $context, $stopped);
                                 break;
                             }
                         }
                         if ($stmt->finally !== null && $this->stmtsContainTarget($stmt->finally->stmts, $targetStartPos, $targetEndPos, $targetLine)) {
-                            $this->collectReachingVarExprs($stmt->finally->stmts, $targetStartPos, $targetEndPos, $targetLine, $varExprs, $loopVars, $dbRowVars, $scope, $context, $stopped);
+                            $this->collectReachingVarExprs($stmt->finally->stmts, $targetStartPos, $targetEndPos, $targetLine, $varExprs, $loopVars, $dbRowVars, $poisonedSessionKeys, $scope, $context, $stopped);
                         }
                     }
                     $stopped = true;
 
                     return;
                 }
-                $this->collectReachingVarExprs($stmt->stmts, $targetStartPos, $targetEndPos, $targetLine, $varExprs, $loopVars, $dbRowVars, $scope, $context, $stopped);
+                $this->collectReachingVarExprs($stmt->stmts, $targetStartPos, $targetEndPos, $targetLine, $varExprs, $loopVars, $dbRowVars, $poisonedSessionKeys, $scope, $context, $stopped);
                 if ($stmt->finally !== null) {
-                    $this->collectReachingVarExprs($stmt->finally->stmts, $targetStartPos, $targetEndPos, $targetLine, $varExprs, $loopVars, $dbRowVars, $scope, $context, $stopped);
+                    $this->collectReachingVarExprs($stmt->finally->stmts, $targetStartPos, $targetEndPos, $targetLine, $varExprs, $loopVars, $dbRowVars, $poisonedSessionKeys, $scope, $context, $stopped);
                 }
                 continue;
             }
@@ -1900,27 +1982,63 @@ final class PhpDynamicDbQueryRule extends AbstractRule
 
     /**
      * @param array<string, list<Expr>> $varExprs
+     * @param array<string, bool> $loopVars
      * @param array<string, bool> $dbRowVars
+     * @param array<string, bool> $poisonedSessionKeys
+     * @param array<string, mixed> $scope
      */
-    private function recordStmtExprAssignment(Expr $expr, array &$varExprs, array &$dbRowVars): void
-    {
+    private function recordStmtExprAssignment(
+        Expr $expr,
+        array &$varExprs,
+        array &$loopVars,
+        array &$dbRowVars,
+        array &$poisonedSessionKeys,
+        array $scope,
+        ScanContext $context
+    ): void {
         while ($expr instanceof ErrorSuppress) {
             $expr = $expr->expr;
         }
 
         if ($expr instanceof Assign) {
+            $sessionWrite = $this->extractSessionKeyInfo($expr->var);
+            if ($sessionWrite !== null) {
+                $isTainted = $this->isTaintedSessionWriteRhs($expr->expr, $varExprs, $poisonedSessionKeys, $scope, $context);
+                if ($isTainted) {
+                    if ($sessionWrite['isDynamic'] || $sessionWrite['key'] === null) {
+                        $poisonedSessionKeys['*'] = true;
+                    } else {
+                        $poisonedSessionKeys[$sessionWrite['key']] = true;
+                    }
+                } elseif (!$sessionWrite['isDynamic'] && $sessionWrite['key'] !== null) {
+                    unset($poisonedSessionKeys[$sessionWrite['key']]);
+                }
+
+                return;
+            }
+
             if ($expr->var instanceof Variable && is_string($expr->var->name)) {
                 $name = $expr->var->name;
-                $varExprs[$name] = [$expr->expr];
-                if ($this->isDbFetchExpr($expr->expr, $varExprs, $dbRowVars, 0)) {
+                $isVerifiedNum = $this->isVerifiedNumericExpr($expr->expr, $varExprs, $loopVars, $scope, $context, 0, []);
+                $varExprs[$name] = $isVerifiedNum ? [new Node\Scalar\Int_(0)] : [$expr->expr];
+                unset($loopVars[$name]);
+                if (!$isVerifiedNum && $this->isDbFetchExpr($expr->expr, $varExprs, $dbRowVars, 0)) {
                     $dbRowVars[$name] = true;
                 } else {
                     unset($dbRowVars[$name]);
                 }
-            } elseif (($expr->var instanceof Node\Expr\List_ || $expr->var instanceof Array_) && $this->isDbFetchExpr($expr->expr, $varExprs, $dbRowVars, 0)) {
+            } elseif ($expr->var instanceof Node\Expr\List_ || $expr->var instanceof Array_) {
+                $isDb = $this->isDbFetchExpr($expr->expr, $varExprs, $dbRowVars, 0);
                 foreach ($expr->var->items as $item) {
                     if ($item !== null && $item->value instanceof Variable && is_string($item->value->name)) {
-                        $dbRowVars[$item->value->name] = true;
+                        $vName = $item->value->name;
+                        unset($loopVars[$vName]);
+                        if ($isDb) {
+                            $dbRowVars[$vName] = true;
+                        } else {
+                            unset($dbRowVars[$vName]);
+                            $varExprs[$vName] = [$expr->expr];
+                        }
                     }
                 }
             }
@@ -1928,46 +2046,83 @@ final class PhpDynamicDbQueryRule extends AbstractRule
             return;
         }
 
-        if ($expr instanceof AssignConcat && $expr->var instanceof Variable && is_string($expr->var->name)) {
-            $name = $expr->var->name;
-            if (isset($varExprs[$name]) && $varExprs[$name] !== []) {
-                $updated = [];
-                foreach ($varExprs[$name] as $prev) {
-                    $updated[] = new Concat($prev, $expr->expr);
+        if ($expr instanceof AssignConcat) {
+            $sessionWrite = $this->extractSessionKeyInfo($expr->var);
+            if ($sessionWrite !== null) {
+                if ($this->isTaintedSessionWriteRhs($expr->expr, $varExprs, $poisonedSessionKeys, $scope, $context)) {
+                    if ($sessionWrite['isDynamic'] || $sessionWrite['key'] === null) {
+                        $poisonedSessionKeys['*'] = true;
+                    } else {
+                        $poisonedSessionKeys[$sessionWrite['key']] = true;
+                    }
                 }
-                $varExprs[$name] = $updated;
-            } else {
-                $varExprs[$name] = [$expr->expr];
+
+                return;
+            }
+
+            if ($expr->var instanceof Variable && is_string($expr->var->name)) {
+                $name = $expr->var->name;
+                unset($loopVars[$name], $dbRowVars[$name]);
+                if (isset($varExprs[$name]) && $varExprs[$name] !== []) {
+                    $updated = [];
+                    foreach ($varExprs[$name] as $prev) {
+                        $updated[] = new Concat($prev, $expr->expr);
+                    }
+                    $varExprs[$name] = $updated;
+                } else {
+                    $varExprs[$name] = [$expr->expr];
+                }
             }
         }
     }
 
     /**
      * @param array<string, list<Expr>> $varExprs
+     * @param array<string, bool> $loopVars
      * @param array<string, bool> $dbRowVars
+     * @param array<string, bool> $poisonedSessionKeys
+     * @param array<string, mixed> $scope
      */
-    private function recordConditionAssignments(Expr $cond, array &$varExprs, array &$dbRowVars): void
-    {
+    private function recordConditionAssignments(
+        Expr $cond,
+        array &$varExprs,
+        array &$loopVars,
+        array &$dbRowVars,
+        array &$poisonedSessionKeys,
+        array $scope,
+        ScanContext $context
+    ): void {
         $finder = new NodeFinder();
         foreach ($finder->findInstanceOf([$cond], Assign::class) as $assign) {
-            $this->recordStmtExprAssignment($assign, $varExprs, $dbRowVars);
+            $this->recordStmtExprAssignment($assign, $varExprs, $loopVars, $dbRowVars, $poisonedSessionKeys, $scope, $context);
         }
     }
 
     /**
-     * @param list<array{0: array<string, list<Expr>>, 1: array<string, bool>, 2: array<string, bool>}> $branches
+     * @param list<array{0: array<string, list<Expr>>, 1: array<string, bool>, 2: array<string, bool>, 3: array<string, bool>}> $branches
      * @param array<string, list<Expr>> $varExprs
      * @param array<string, bool> $loopVars
      * @param array<string, bool> $dbRowVars
+     * @param array<string, bool> $poisonedSessionKeys
      */
-    private function mergeBranchExprStates(array $branches, array &$varExprs, array &$loopVars, array &$dbRowVars): void
-    {
+    private function mergeBranchExprStates(
+        array $branches,
+        array &$varExprs,
+        array &$loopVars,
+        array &$dbRowVars,
+        array &$poisonedSessionKeys
+    ): void {
+        if ($branches === []) {
+            return;
+        }
+
         $mergedExprs = [];
-        $mergedLoops = $loopVars;
-        $mergedDbRows = $dbRowVars;
+        $mergedLoops = null;
+        $mergedDbRows = null;
+        $mergedPoisoned = $poisonedSessionKeys;
 
         foreach ($branches as $branch) {
-            [$bExprs, $bLoops, $bDbRows] = $branch;
+            [$bExprs, $bLoops, $bDbRows, $bPoisoned] = $branch;
             foreach ($bExprs as $name => $exprList) {
                 if (!isset($mergedExprs[$name])) {
                     $mergedExprs[$name] = [];
@@ -1984,21 +2139,267 @@ final class PhpDynamicDbQueryRule extends AbstractRule
                     }
                 }
             }
-            foreach ($bLoops as $k => $v) {
-                if ($v) {
-                    $mergedLoops[$k] = true;
-                }
+            if ($mergedLoops === null) {
+                $mergedLoops = $bLoops;
+            } else {
+                $mergedLoops = array_intersect_key($mergedLoops, $bLoops);
             }
-            foreach ($bDbRows as $k => $v) {
+            if ($mergedDbRows === null) {
+                $mergedDbRows = $bDbRows;
+            } else {
+                $mergedDbRows = array_intersect_key($mergedDbRows, $bDbRows);
+            }
+            foreach ($bPoisoned as $k => $v) {
                 if ($v) {
-                    $mergedDbRows[$k] = true;
+                    $mergedPoisoned[$k] = true;
                 }
             }
         }
 
         $varExprs = $mergedExprs;
-        $loopVars = $mergedLoops;
-        $dbRowVars = $mergedDbRows;
+        $loopVars = $mergedLoops ?? [];
+        $dbRowVars = $mergedDbRows ?? [];
+        $poisonedSessionKeys = $mergedPoisoned;
+    }
+
+    /**
+     * @return array{key: ?string, segments: ?list<string>, isDynamic: bool}|null
+     */
+    private function extractSessionKeyInfo(Expr $expr): ?array
+    {
+        if ($expr instanceof Variable && $expr->name === '_SESSION') {
+            return ['key' => null, 'segments' => null, 'isDynamic' => true];
+        }
+
+        if (!$expr instanceof ArrayDimFetch) {
+            return null;
+        }
+
+        $dims = [];
+        $curr = $expr;
+        while ($curr instanceof ArrayDimFetch) {
+            $dims[] = $curr->dim;
+            $curr = $curr->var;
+        }
+
+        if (!$curr instanceof Variable || $curr->name !== '_SESSION') {
+            return null;
+        }
+
+        $dims = array_reverse($dims);
+        $segments = [];
+        foreach ($dims as $dim) {
+            if (!$dim instanceof String_) {
+                return ['key' => null, 'segments' => null, 'isDynamic' => true];
+            }
+            $segments[] = $dim->value;
+        }
+
+        return [
+            'key' => implode("\0", $segments),
+            'segments' => $segments,
+            'isDynamic' => false,
+        ];
+    }
+
+    /**
+     * @param list<string> $segments
+     * @param array<string, bool> $poisonedSessionKeys
+     */
+    private function isSessionKeyPoisoned(array $segments, array $poisonedSessionKeys): bool
+    {
+        if ($poisonedSessionKeys === []) {
+            return false;
+        }
+        if (isset($poisonedSessionKeys['*'])) {
+            return true;
+        }
+
+        $prefix = '';
+        foreach ($segments as $seg) {
+            $prefix = $prefix === '' ? $seg : ($prefix . "\0" . $seg);
+            if (isset($poisonedSessionKeys[$prefix])) {
+                return true;
+            }
+        }
+
+        $childPrefix = $prefix . "\0";
+        foreach ($poisonedSessionKeys as $k => $v) {
+            if ($v && str_starts_with($k, $childPrefix)) {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    /**
+     * @param array<string, list<Expr>> $varExprs
+     * @param array<string, bool> $poisonedSessionKeys
+     * @param array<string, mixed> $scope
+     */
+    private function isTaintedSessionWriteRhs(
+        Expr $rhs,
+        array $varExprs,
+        array $poisonedSessionKeys,
+        array $scope,
+        ScanContext $context
+    ): bool {
+        if ($context->taintAnalyzer->taintSourceForScope($rhs, $scope, TaintState::SQL) !== null) {
+            return true;
+        }
+
+        return $this->exprUsesPoisonedSession($rhs, $varExprs, $poisonedSessionKeys, 0, []);
+    }
+
+    /**
+     * @param array<string, list<Expr>> $varExprs
+     * @param array<string, bool> $poisonedSessionKeys
+     * @param array<string, bool> $visitedVars
+     */
+    private function exprUsesPoisonedSession(
+        Expr $expr,
+        array $varExprs,
+        array $poisonedSessionKeys,
+        int $depth,
+        array $visitedVars
+    ): bool {
+        if ($poisonedSessionKeys === [] || $depth > 6) {
+            return false;
+        }
+
+        $finder = new NodeFinder();
+        foreach ($finder->findInstanceOf([$expr], ArrayDimFetch::class) as $fetch) {
+            $info = $this->extractSessionKeyInfo($fetch);
+            if ($info !== null) {
+                if ($info['isDynamic'] || $info['segments'] === null || $this->isSessionKeyPoisoned($info['segments'], $poisonedSessionKeys)) {
+                    return true;
+                }
+            }
+        }
+
+        foreach ($finder->findInstanceOf([$expr], Variable::class) as $var) {
+            if (!is_string($var->name) || isset($visitedVars[$var->name]) || !isset($varExprs[$var->name])) {
+                continue;
+            }
+            $nextVisited = $visitedVars;
+            $nextVisited[$var->name] = true;
+            foreach ($varExprs[$var->name] as $candidate) {
+                if ($this->exprUsesPoisonedSession($candidate, $varExprs, $poisonedSessionKeys, $depth + 1, $nextVisited)) {
+                    return true;
+                }
+            }
+        }
+
+        return false;
+    }
+
+    /**
+     * Returns true ONLY when `$expr` is guaranteed to hold a numeric (int/float) value so
+     * PHP `++`/`--` cannot preserve an attacker-controlled string SQLi payload.
+     *
+     * @param array<string, list<Expr>> $varExprs
+     * @param array<string, bool> $loopVars
+     * @param array<string, mixed> $scope
+     * @param array<string, bool> $visitedVars
+     */
+    private function isVerifiedNumericExpr(
+        Expr $expr,
+        array $varExprs,
+        array $loopVars,
+        array $scope,
+        ScanContext $context,
+        int $depth,
+        array $visitedVars
+    ): bool {
+        if ($depth > 6) {
+            return false;
+        }
+
+        while ($expr instanceof ErrorSuppress) {
+            $expr = $expr->expr;
+        }
+
+        if ($expr instanceof Scalar\Int_ || $expr instanceof Scalar\Float_) {
+            return true;
+        }
+
+        if ($expr instanceof Cast\Int_ || $expr instanceof Cast\Double) {
+            return true;
+        }
+
+        if (
+            $expr instanceof BinaryOp\Minus
+            || $expr instanceof BinaryOp\Mul
+            || $expr instanceof BinaryOp\Div
+            || $expr instanceof BinaryOp\Mod
+            || $expr instanceof BinaryOp\Pow
+            || $expr instanceof UnaryMinus
+            || $expr instanceof UnaryPlus
+        ) {
+            return true;
+        }
+
+        if ($expr instanceof BinaryOp\Plus) {
+            return $this->isVerifiedNumericExpr($expr->left, $varExprs, $loopVars, $scope, $context, $depth + 1, $visitedVars)
+                && $this->isVerifiedNumericExpr($expr->right, $varExprs, $loopVars, $scope, $context, $depth + 1, $visitedVars);
+        }
+
+        if ($expr instanceof FuncCall && $expr->name instanceof Name) {
+            if (
+                (method_exists($expr, 'isFirstClassCallable') && $expr->isFirstClassCallable())
+                || (method_exists($expr, 'isPartialFunctionApplication') && $expr->isPartialFunctionApplication())
+            ) {
+                return false;
+            }
+            $fn = strtolower($expr->name->toString());
+            if (in_array($fn, self::NUMERIC_SQL_VALUE_FUNCTIONS, true)) {
+                return true;
+            }
+            if (in_array($fn, ['min', 'max'], true)) {
+                $args = $expr->getArgs();
+                if (count($args) < 2) {
+                    return false;
+                }
+                foreach ($args as $arg) {
+                    if ($arg->unpack) {
+                        return false;
+                    }
+                    if (!$this->isVerifiedNumericExpr($arg->value, $varExprs, $loopVars, $scope, $context, $depth + 1, $visitedVars)) {
+                        return false;
+                    }
+                }
+
+                return true;
+            }
+
+            return false;
+        }
+
+        if ($expr instanceof Variable && is_string($expr->name)) {
+            $name = $expr->name;
+            if (in_array($name, ['_GET', '_POST', '_REQUEST', '_COOKIE', '_FILES', '_SERVER', '_SESSION'], true)) {
+                return false;
+            }
+            if (isset($loopVars[$name])) {
+                return true;
+            }
+            if (isset($visitedVars[$name]) || !isset($varExprs[$name]) || $varExprs[$name] === []) {
+                return false;
+            }
+
+            $nextVisited = $visitedVars;
+            $nextVisited[$name] = true;
+            foreach ($varExprs[$name] as $candidate) {
+                if (!$this->isVerifiedNumericExpr($candidate, $varExprs, $loopVars, $scope, $context, $depth + 1, $nextVisited)) {
+                    return false;
+                }
+            }
+
+            return true;
+        }
+
+        return false;
     }
 
     private function nodeIsAfterTarget(Node $node, int $targetStartPos, int $targetLine): bool
@@ -2040,6 +2441,7 @@ final class PhpDynamicDbQueryRule extends AbstractRule
      * @param array<string, list<Expr>> $varExprs
      * @param array<string, bool> $loopVars
      * @param array<string, bool> $dbRowVars
+     * @param array<string, bool> $poisonedSessionKeys
      * @param array<string, mixed> $scope
      * @param array<string, bool> $visitedVars
      */
@@ -2049,10 +2451,13 @@ final class PhpDynamicDbQueryRule extends AbstractRule
         array $varExprs,
         array $loopVars,
         array $dbRowVars,
+        array $poisonedSessionKeys,
         array $scope,
         ScanContext $context,
         int $depth,
-        array $visitedVars
+        array $visitedVars,
+        bool $strictSessionOrRemoteAddrOnly,
+        bool &$usedSessionOrRemoteAddr
     ): bool {
         if ($depth > 8) {
             return false;
@@ -2062,8 +2467,21 @@ final class PhpDynamicDbQueryRule extends AbstractRule
             $expr = $expr->expr;
         }
 
-        if ($context->taintAnalyzer->taintSourceForScope($expr, $scope, TaintState::SQL) !== null) {
-            return false;
+        if ($expr instanceof Assign) {
+            return $this->isSafeRawSqlPart(
+                $expr->expr,
+                $inQuotes,
+                $varExprs,
+                $loopVars,
+                $dbRowVars,
+                $poisonedSessionKeys,
+                $scope,
+                $context,
+                $depth + 1,
+                $visitedVars,
+                $strictSessionOrRemoteAddrOnly,
+                $usedSessionOrRemoteAddr
+            );
         }
 
         if ($expr instanceof Scalar && !$expr instanceof InterpolatedString) {
@@ -2075,11 +2493,41 @@ final class PhpDynamicDbQueryRule extends AbstractRule
         }
 
         if ($expr instanceof Cast\Int_ || $expr instanceof Cast\Double || $expr instanceof Cast\Bool_) {
+            if ($strictSessionOrRemoteAddrOnly) {
+                $usedSessionOrRemoteAddr = true;
+            }
+
             return true;
         }
 
         if ($expr instanceof Cast) {
-            return $this->isSafeRawSqlPart($expr->expr, $inQuotes, $varExprs, $loopVars, $dbRowVars, $scope, $context, $depth + 1, $visitedVars);
+            return $this->isSafeRawSqlPart(
+                $expr->expr,
+                $inQuotes,
+                $varExprs,
+                $loopVars,
+                $dbRowVars,
+                $poisonedSessionKeys,
+                $scope,
+                $context,
+                $depth + 1,
+                $visitedVars,
+                $strictSessionOrRemoteAddrOnly,
+                $usedSessionOrRemoteAddr
+            );
+        }
+
+        if (
+            $expr instanceof PreInc
+            || $expr instanceof PostInc
+            || $expr instanceof PreDec
+            || $expr instanceof PostDec
+        ) {
+            if ($strictSessionOrRemoteAddrOnly) {
+                return false;
+            }
+
+            return $this->isVerifiedNumericExpr($expr->var, $varExprs, $loopVars, $scope, $context, $depth + 1, $visitedVars);
         }
 
         if (
@@ -2091,11 +2539,14 @@ final class PhpDynamicDbQueryRule extends AbstractRule
             || $expr instanceof BinaryOp\Pow
             || $expr instanceof UnaryMinus
             || $expr instanceof UnaryPlus
-            || $expr instanceof PreInc
-            || $expr instanceof PostInc
-            || $expr instanceof PreDec
-            || $expr instanceof PostDec
         ) {
+            if ($strictSessionOrRemoteAddrOnly) {
+                return false;
+            }
+            if ($expr instanceof BinaryOp\Plus && $context->taintAnalyzer->taintSourceForScope($expr, $scope, TaintState::SQL) !== null) {
+                return false;
+            }
+
             return true;
         }
 
@@ -2118,7 +2569,20 @@ final class PhpDynamicDbQueryRule extends AbstractRule
                 }
 
                 $partInQuotes = $singleOpen || $doubleOpen;
-                if (!$this->isSafeRawSqlPart($part, $partInQuotes, $varExprs, $loopVars, $dbRowVars, $scope, $context, $depth + 1, $visitedVars)) {
+                if (!$this->isSafeRawSqlPart(
+                    $part,
+                    $partInQuotes,
+                    $varExprs,
+                    $loopVars,
+                    $dbRowVars,
+                    $poisonedSessionKeys,
+                    $scope,
+                    $context,
+                    $depth + 1,
+                    $visitedVars,
+                    $strictSessionOrRemoteAddrOnly,
+                    $usedSessionOrRemoteAddr
+                )) {
                     return false;
                 }
             }
@@ -2127,15 +2591,15 @@ final class PhpDynamicDbQueryRule extends AbstractRule
         }
 
         if ($expr instanceof Coalesce) {
-            return $this->isSafeRawSqlPart($expr->left, $inQuotes, $varExprs, $loopVars, $dbRowVars, $scope, $context, $depth + 1, $visitedVars)
-                && $this->isSafeRawSqlPart($expr->right, $inQuotes, $varExprs, $loopVars, $dbRowVars, $scope, $context, $depth + 1, $visitedVars);
+            return $this->isSafeRawSqlPart($expr->left, $inQuotes, $varExprs, $loopVars, $dbRowVars, $poisonedSessionKeys, $scope, $context, $depth + 1, $visitedVars, $strictSessionOrRemoteAddrOnly, $usedSessionOrRemoteAddr)
+                && $this->isSafeRawSqlPart($expr->right, $inQuotes, $varExprs, $loopVars, $dbRowVars, $poisonedSessionKeys, $scope, $context, $depth + 1, $visitedVars, $strictSessionOrRemoteAddrOnly, $usedSessionOrRemoteAddr);
         }
 
         if ($expr instanceof Ternary) {
             $ifBranch = $expr->if ?? $expr->cond;
 
-            return $this->isSafeRawSqlPart($ifBranch, $inQuotes, $varExprs, $loopVars, $dbRowVars, $scope, $context, $depth + 1, $visitedVars)
-                && $this->isSafeRawSqlPart($expr->else, $inQuotes, $varExprs, $loopVars, $dbRowVars, $scope, $context, $depth + 1, $visitedVars);
+            return $this->isSafeRawSqlPart($ifBranch, $inQuotes, $varExprs, $loopVars, $dbRowVars, $poisonedSessionKeys, $scope, $context, $depth + 1, $visitedVars, $strictSessionOrRemoteAddrOnly, $usedSessionOrRemoteAddr)
+                && $this->isSafeRawSqlPart($expr->else, $inQuotes, $varExprs, $loopVars, $dbRowVars, $poisonedSessionKeys, $scope, $context, $depth + 1, $visitedVars, $strictSessionOrRemoteAddrOnly, $usedSessionOrRemoteAddr);
         }
 
         if ($expr instanceof FuncCall && $expr->name instanceof Name) {
@@ -2143,15 +2607,11 @@ final class PhpDynamicDbQueryRule extends AbstractRule
                 return false;
             }
             $fn = strtolower($expr->name->toString());
-            if (in_array($fn, self::SAFE_SQL_VALUE_FUNCTIONS, true)) {
-                return true;
-            }
-            if (in_array($fn, self::SQL_ESCAPE_FUNCTIONS, true)) {
-                return $inQuotes;
-            }
             if ($fn === 'getenv') {
                 $args = $expr->getArgs();
                 if (isset($args[0]) && $args[0]->value instanceof String_ && strtoupper($args[0]->value->value) === 'REMOTE_ADDR') {
+                    $usedSessionOrRemoteAddr = true;
+
                     return true;
                 }
 
@@ -2160,7 +2620,34 @@ final class PhpDynamicDbQueryRule extends AbstractRule
             if (in_array($fn, ['trim', 'ltrim', 'rtrim', 'strtolower', 'strtoupper', 'ucfirst', 'strval', 'strip_tags', 'htmlspecialchars'], true)) {
                 $args = $expr->getArgs();
                 if (isset($args[0])) {
-                    return $this->isSafeRawSqlPart($args[0]->value, $inQuotes, $varExprs, $loopVars, $dbRowVars, $scope, $context, $depth + 1, $visitedVars);
+                    return $this->isSafeRawSqlPart($args[0]->value, $inQuotes, $varExprs, $loopVars, $dbRowVars, $poisonedSessionKeys, $scope, $context, $depth + 1, $visitedVars, $strictSessionOrRemoteAddrOnly, $usedSessionOrRemoteAddr);
+                }
+            }
+            if (in_array($fn, self::NUMERIC_SQL_VALUE_FUNCTIONS, true)) {
+                $usedSessionOrRemoteAddr = true;
+
+                return true;
+            }
+            if (in_array($fn, ['min', 'max'], true)) {
+                if ($this->isVerifiedNumericExpr($expr, $varExprs, $loopVars, $scope, $context, $depth + 1, $visitedVars)) {
+                    $usedSessionOrRemoteAddr = true;
+
+                    return true;
+                }
+
+                return false;
+            }
+            if (!$strictSessionOrRemoteAddrOnly) {
+                if (in_array($fn, self::SAFE_SQL_VALUE_FUNCTIONS, true)) {
+                    return true;
+                }
+                if (in_array($fn, ['date', 'gmdate'], true)) {
+                    $args = $expr->getArgs();
+
+                    return isset($args[0]) && $args[0]->value instanceof String_;
+                }
+                if (in_array($fn, self::SQL_ESCAPE_FUNCTIONS, true)) {
+                    return $inQuotes;
                 }
             }
 
@@ -2168,6 +2655,9 @@ final class PhpDynamicDbQueryRule extends AbstractRule
         }
 
         if ($expr instanceof MethodCall && $expr->name instanceof Identifier) {
+            if ($strictSessionOrRemoteAddrOnly) {
+                return false;
+            }
             if (method_exists($expr, 'isFirstClassCallable') && $expr->isFirstClassCallable()) {
                 return false;
             }
@@ -2183,15 +2673,39 @@ final class PhpDynamicDbQueryRule extends AbstractRule
         }
 
         if ($expr instanceof ArrayDimFetch) {
-            if ($expr->var instanceof Variable && is_string($expr->var->name)) {
-                if ($expr->var->name === '_SESSION') {
+            $sessionInfo = $this->extractSessionKeyInfo($expr);
+            if ($sessionInfo !== null) {
+                if ($sessionInfo['isDynamic'] || $sessionInfo['segments'] === null) {
+                    return false;
+                }
+                if ($this->isSessionKeyPoisoned($sessionInfo['segments'], $poisonedSessionKeys)) {
+                    return false;
+                }
+                $usedSessionOrRemoteAddr = true;
+
+                return true;
+            }
+
+            $root = $expr->var;
+            while ($root instanceof ArrayDimFetch) {
+                $root = $root->var;
+            }
+            if ($root instanceof Variable && is_string($root->name)) {
+                if (
+                    $expr->var instanceof Variable
+                    && $expr->var->name === '_SERVER'
+                    && $expr->dim instanceof String_
+                    && strtoupper($expr->dim->value) === 'REMOTE_ADDR'
+                ) {
+                    $usedSessionOrRemoteAddr = true;
+
                     return true;
                 }
-                if (isset($dbRowVars[$expr->var->name])) {
+                if (!$strictSessionOrRemoteAddrOnly && isset($dbRowVars[$root->name])) {
                     return true;
                 }
             }
-            if ($this->isDbFetchExpr($expr->var, $varExprs, $dbRowVars, $depth + 1)) {
+            if (!$strictSessionOrRemoteAddrOnly && $this->isDbFetchExpr($expr->var, $varExprs, $dbRowVars, $depth + 1)) {
                 return true;
             }
 
@@ -2199,6 +2713,12 @@ final class PhpDynamicDbQueryRule extends AbstractRule
         }
 
         if ($expr instanceof PropertyFetch) {
+            if ($strictSessionOrRemoteAddrOnly) {
+                return false;
+            }
+            if ($context->taintAnalyzer->taintSourceForScope($expr, $scope, TaintState::SQL) !== null) {
+                return false;
+            }
             if ($expr->var instanceof Variable && is_string($expr->var->name) && isset($dbRowVars[$expr->var->name])) {
                 return true;
             }
@@ -2211,10 +2731,10 @@ final class PhpDynamicDbQueryRule extends AbstractRule
 
         if ($expr instanceof Variable && is_string($expr->name)) {
             $name = $expr->name;
-            if (in_array($name, ['_GET', '_POST', '_REQUEST', '_COOKIE', '_FILES', '_SERVER'], true)) {
+            if (in_array($name, ['_GET', '_POST', '_REQUEST', '_COOKIE', '_FILES', '_SERVER', '_SESSION'], true)) {
                 return false;
             }
-            if ($name === '_SESSION' || isset($loopVars[$name]) || isset($dbRowVars[$name])) {
+            if (!$strictSessionOrRemoteAddrOnly && (isset($loopVars[$name]) || isset($dbRowVars[$name]))) {
                 return true;
             }
             if (isset($visitedVars[$name]) || !isset($varExprs[$name]) || $varExprs[$name] === []) {
@@ -2224,7 +2744,24 @@ final class PhpDynamicDbQueryRule extends AbstractRule
             $nextVisited = $visitedVars;
             $nextVisited[$name] = true;
             foreach ($varExprs[$name] as $candidateExpr) {
-                if (!$this->isSafeRawSqlPart($candidateExpr, $inQuotes, $varExprs, $loopVars, $dbRowVars, $scope, $context, $depth + 1, $nextVisited)) {
+                if ($candidateExpr instanceof Scalar\Int_ || $candidateExpr instanceof Scalar\Float_) {
+                    $usedSessionOrRemoteAddr = true;
+                    continue;
+                }
+                if (!$this->isSafeRawSqlPart(
+                    $candidateExpr,
+                    $inQuotes,
+                    $varExprs,
+                    $loopVars,
+                    $dbRowVars,
+                    $poisonedSessionKeys,
+                    $scope,
+                    $context,
+                    $depth + 1,
+                    $nextVisited,
+                    $strictSessionOrRemoteAddrOnly,
+                    $usedSessionOrRemoteAddr
+                )) {
                     return false;
                 }
             }

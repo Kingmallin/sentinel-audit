@@ -62,12 +62,12 @@ final class LaravelRulesCommand extends Command
                 JSON_PRETTY_PRINT | JSON_UNESCAPED_SLASHES | JSON_INVALID_UTF8_SUBSTITUTE | JSON_THROW_ON_ERROR
             ));
 
-            return self::SUCCESS;
+            return 0;
         }
 
         $this->table(['Rule ID', 'Pack', 'Severity', 'Status', 'CWE', 'Title'], $rows);
         $this->info(sprintf('Total rules: %d', count($rows)));
 
-        return self::SUCCESS;
+        return 0;
     }
 }

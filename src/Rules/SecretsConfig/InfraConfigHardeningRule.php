@@ -569,6 +569,21 @@ final class InfraConfigHardeningRule extends AbstractRule
                 );
             }
 
+            // 6. `merge_slashes off;`
+            if (preg_match('/\bmerge_slashes\s+off\s*;/i', $trimmed) === 1) {
+                $findings[] = $this->finding(
+                    $target,
+                    'Nginx disables URI slash merging via `merge_slashes off;`, allowing repeated-slash paths (e.g. `//.env` or `//admin`) to bypass single-slash `location` deny rules protecting dotfiles or restricted prefixes (CWE-22).',
+                    'Set `merge_slashes on;` (the secure default) or remove `merge_slashes off;`.',
+                    $lineNum,
+                    $rawLine,
+                    Severity::high(),
+                    null,
+                    [],
+                    'CWE-22'
+                );
+            }
+
             // Update brace depth and close active blocks
             $braceDepth += substr_count($trimmed, '{') - substr_count($trimmed, '}');
             if ($braceDepth < 0) {
@@ -955,7 +970,7 @@ final class InfraConfigHardeningRule extends AbstractRule
 
     private function looksLikeNginx(string $content): bool
     {
-        return preg_match('/\b(?:server\s*\{|location\s+[^\{]+\{|autoindex\s+|proxy_ssl_verify\s+|ssl_protocols\s+|fastcgi_pass\s+|alias\s+[^;]+;)/i', $content) === 1;
+        return preg_match('/\b(?:server\s*\{|location\s+[^\{]+\{|autoindex\s+|proxy_ssl_verify\s+|ssl_protocols\s+|fastcgi_pass\s+|alias\s+[^;]+;|merge_slashes\s+)/i', $content) === 1;
     }
 
     private function looksLikeApache(string $content): bool

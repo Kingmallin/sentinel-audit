@@ -37,7 +37,7 @@ final class ExplainCommand extends Command
         $registry = DefaultRuleSet::createRegistry($config);
         $explainer = new RuleExplainer();
 
-        $doc = $explainer->explain($ruleId, $registry, $config);
+        $doc = $explainer->explain($ruleId, $registry, $config, $this->resolveBundledDocsDir());
         if ($doc === null) {
             $suggestions = $explainer->suggestClosest($ruleId, $registry, 3);
             if ($asJson) {
@@ -46,7 +46,7 @@ final class ExplainCommand extends Command
                     'suggestions' => $suggestions,
                 ], JSON_PRETTY_PRINT | JSON_UNESCAPED_SLASHES | JSON_INVALID_UTF8_SUBSTITUTE | JSON_THROW_ON_ERROR));
 
-                return Command::FAILURE;
+                return 1;
             }
 
             $output->writeln(sprintf('<error>Unknown rule "%s".</error>', $ruleId));
@@ -57,13 +57,13 @@ final class ExplainCommand extends Command
                 }
             }
 
-            return Command::FAILURE;
+            return 1;
         }
 
         if ($asJson) {
             $output->writeln(json_encode($doc, JSON_PRETTY_PRINT | JSON_UNESCAPED_SLASHES | JSON_INVALID_UTF8_SUBSTITUTE | JSON_THROW_ON_ERROR));
 
-            return Command::SUCCESS;
+            return 0;
         }
 
         $output->writeln('');
@@ -129,6 +129,23 @@ final class ExplainCommand extends Command
         $output->writeln('  ' . $doc['ignore_example']);
         $output->writeln('');
 
-        return Command::SUCCESS;
+        return 0;
+    }
+
+    private function resolveBundledDocsDir(): ?string
+    {
+        if (class_exists(\Phar::class)) {
+            $pharRoot = \Phar::running(true);
+            if ($pharRoot !== '') {
+                $pharDocs = rtrim($pharRoot, '/') . '/docs/vulnerabilities';
+                if (is_dir($pharDocs)) {
+                    return $pharDocs;
+                }
+            }
+        }
+
+        $localDocs = dirname(__DIR__, 2) . DIRECTORY_SEPARATOR . 'docs' . DIRECTORY_SEPARATOR . 'vulnerabilities';
+
+        return is_dir($localDocs) ? $localDocs : null;
     }
 }

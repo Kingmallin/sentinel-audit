@@ -19,6 +19,24 @@ final class LiveHttpCollector
     private const MAX_RESPONSE_BYTES = 2097152; // 2 MiB
     private const MAX_URL_LENGTH = 8192;
     private const MAX_XSS_PROBES = 20;
+    private const MAX_STATIC_ALIAS_PREFIXES = 3;
+
+    /**
+     * Strictly bounded, read-only dotfile-normalization and proxy-bypass verification probes
+     * sent with raw unnormalized paths (`CURLOPT_PATH_AS_IS`) against authorized targets.
+     *
+     * @var list<string>
+     */
+    private const DOTFILE_NORMALIZATION_PROBES = [
+        '/%2eenv',
+        '/.%65nv',
+        '/%2e%65%6e%76',
+        '/..%2f.env',
+        '/%2e%2e/%2e%2e/.env',
+        '/%252e%252e%252f.env',
+        '/..;/.env',
+        '/../../../../../..//.env',
+    ];
 
     /** @var list<string> */
     private const SENSITIVE_CROSS_ORIGIN_HEADERS = [
@@ -267,6 +285,8 @@ final class LiveHttpCollector
         $errors = [];
         $visited = [];
         $visitedScripts = [];
+        /** @var array<string, string> $staticAssetPrefixes */
+        $staticAssetPrefixes = [];
         $xssProbesSent = 0;
 
         /** @var list<array{url: string, depth: int}> $queue */
@@ -390,6 +410,11 @@ final class LiveHttpCollector
                 }
             }
 
+            // Discover top-level static asset directory prefixes (capped at 3) for Nginx off-by-slash alias checks
+            if (count($staticAssetPrefixes) < self::MAX_STATIC_ALIAS_PREFIXES) {
+                $this->collectStaticAssetPrefixes($response['body'], $finalUrl, $origin, $staticAssetPrefixes);
+            }
+
             // Discover and fetch same-origin compiled JS bundles (resolved against post-redirect final_url)
             if ($scanLinkedScripts && count($visitedScripts) < $maxLinkedScripts) {
                 foreach ($this->extractScripts($response['body'], $finalUrl) as $scriptUrl) {
@@ -431,8 +456,13 @@ final class LiveHttpCollector
         // Probe sensitive paths on the root origin (GET only, non-destructive)
         if ((bool) ($liveCfg['check_sensitive_paths'] ?? true)) {
             $sensitivePaths = (array) ($liveCfg['sensitive_paths'] ?? []);
+            $probedPaths = [];
             foreach ($sensitivePaths as $probePath) {
                 $cleanPath = '/' . ltrim((string) $probePath, '/');
+                if (isset($probedPaths[$cleanPath])) {
+                    continue;
+                }
+                $probedPaths[$cleanPath] = true;
                 $probeUrl = rtrim($origin, '/') . $cleanPath;
 
                 $probeRes = $this->fetch($probeUrl, array_merge($liveCfg, ['follow_redirects' => false]), $config);
@@ -456,6 +486,48 @@ final class LiveHttpCollector
                         'probe_path' => $cleanPath,
                     ]
                 );
+            }
+
+            if ((bool) ($liveCfg['check_traversal_probes'] ?? true)) {
+                $traversalPaths = self::DOTFILE_NORMALIZATION_PROBES;
+                foreach (array_values($staticAssetPrefixes) as $prefix) {
+                    $traversalPaths[] = '/' . $prefix . '../.env';
+                }
+
+                foreach ($traversalPaths as $rawProbePath) {
+                    if (isset($probedPaths[$rawProbePath])) {
+                        continue;
+                    }
+                    $probedPaths[$rawProbePath] = true;
+                    $probeUrl = rtrim($origin, '/') . $rawProbePath;
+
+                    $probeRes = $this->fetch(
+                        $probeUrl,
+                        array_merge($liveCfg, ['follow_redirects' => false, 'raw_path' => true]),
+                        $config
+                    );
+                    if ($probeRes['error'] !== null) {
+                        continue;
+                    }
+
+                    $targets[] = new ScanTarget(
+                        $probeUrl,
+                        $probeUrl,
+                        TargetType::livePage(),
+                        'text',
+                        substr($probeRes['body'], 0, 16384),
+                        [
+                            'url' => $probeUrl,
+                            'status' => $probeRes['status'],
+                            'headers' => $probeRes['headers'],
+                            'set_cookies' => $probeRes['set_cookies'],
+                            'content_type' => $probeRes['headers']['content-type'] ?? 'text/plain',
+                            'probe_kind' => 'sensitive_path',
+                            'probe_path' => $rawProbePath,
+                            'traversal_probe' => true,
+                        ]
+                    );
+                }
             }
         }
 
@@ -657,6 +729,9 @@ final class LiveHttpCollector
         }
         if ($resolveEntries !== [] && defined('CURLOPT_RESOLVE')) {
             $curlOptions[CURLOPT_RESOLVE] = $resolveEntries;
+        }
+        if (!empty($options['raw_path']) && defined('CURLOPT_PATH_AS_IS')) {
+            $curlOptions[CURLOPT_PATH_AS_IS] = true;
         }
 
         curl_setopt_array($ch, $curlOptions);
@@ -1235,6 +1310,90 @@ final class LiveHttpCollector
         }
 
         return array_values(array_unique($urls));
+    }
+
+    /**
+     * Collects up to MAX_STATIC_ALIAS_PREFIXES unique same-origin top-level static asset directory prefixes
+     * (e.g. `static`, `assets`, `media`) in HTML document order for Nginx off-by-slash `alias` checks.
+     *
+     * @param array<string, string> $prefixes
+     */
+    private function collectStaticAssetPrefixes(string $html, string $baseUrl, string $origin, array &$prefixes): void
+    {
+        /** @var list<array{offset: int, ref: string}> $refs */
+        $refs = [];
+
+        if (preg_match_all('/<(?:script|img|source)\b[^>]*\bsrc\s*=\s*(?:"([^"]*)"|\'([^\']*)\')/i', $html, $matches, PREG_SET_ORDER | PREG_OFFSET_CAPTURE)) {
+            foreach ($matches as $match) {
+                $ref = trim((isset($match[1][0]) && $match[1][0] !== '') ? $match[1][0] : ($match[2][0] ?? ''));
+                if ($ref !== '') {
+                    $refs[] = ['offset' => (int) $match[0][1], 'ref' => $ref];
+                }
+            }
+        }
+
+        if (preg_match_all('/<link\b([^>]*)>/i', $html, $linkMatches, PREG_SET_ORDER | PREG_OFFSET_CAPTURE)) {
+            foreach ($linkMatches as $linkMatch) {
+                $attrs = $linkMatch[1][0];
+                if (preg_match('/\bhref\s*=\s*(?:"([^"]*)"|\'([^\']*)\')/i', $attrs, $hm) !== 1) {
+                    continue;
+                }
+                $href = trim((isset($hm[1]) && $hm[1] !== '') ? $hm[1] : ($hm[2] ?? ''));
+                if ($href === '') {
+                    continue;
+                }
+                $isAssetRel = preg_match('/\brel\s*=\s*(?:"[^"]*(?:stylesheet|icon|preload|modulepreload|manifest)[^"]*"|\'[^\']*(?:stylesheet|icon|preload|modulepreload|manifest)[^\']*\')/i', $attrs) === 1;
+                if ($isAssetRel || $this->isStaticAssetPath($href)) {
+                    $refs[] = ['offset' => (int) $linkMatch[0][1], 'ref' => $href];
+                }
+            }
+        }
+
+        if (preg_match_all('/<a\b[^>]*\bhref\s*=\s*(?:"([^"]*)"|\'([^\']*)\')/i', $html, $aMatches, PREG_SET_ORDER | PREG_OFFSET_CAPTURE)) {
+            foreach ($aMatches as $match) {
+                $href = trim((isset($match[1][0]) && $match[1][0] !== '') ? $match[1][0] : ($match[2][0] ?? ''));
+                if ($href !== '' && $this->isStaticAssetPath($href)) {
+                    $refs[] = ['offset' => (int) $match[0][1], 'ref' => $href];
+                }
+            }
+        }
+
+        usort($refs, static function (array $a, array $b): int {
+            return $a['offset'] <=> $b['offset'];
+        });
+
+        foreach ($refs as $item) {
+            if (count($prefixes) >= self::MAX_STATIC_ALIAS_PREFIXES) {
+                break;
+            }
+            $resolved = $this->resolveUrl($item['ref'], $baseUrl);
+            if ($resolved === null) {
+                continue;
+            }
+            $parsed = self::parseAndValidateUrl($resolved);
+            if ($parsed === null || $this->originOf($parsed) !== $origin) {
+                continue;
+            }
+            $segments = explode('/', ltrim($parsed['path'], '/'));
+            if (count($segments) < 2) {
+                continue;
+            }
+            $prefix = $segments[0];
+            if (preg_match('/^[A-Za-z0-9_-]{1,64}$/', $prefix) !== 1) {
+                continue;
+            }
+            $lowerPrefix = strtolower($prefix);
+            if (!isset($prefixes[$lowerPrefix])) {
+                $prefixes[$lowerPrefix] = $prefix;
+            }
+        }
+    }
+
+    private function isStaticAssetPath(string $ref): bool
+    {
+        $path = strtolower((string) parse_url($ref, PHP_URL_PATH));
+
+        return preg_match('/\.(?:js|mjs|css|map|png|jpe?g|gif|webp|svg|ico|pdf|woff2?|ttf|eot|mp4|mp3)$/', $path) === 1;
     }
 
     private function resolveUrl(string $ref, string $baseUrl): ?string

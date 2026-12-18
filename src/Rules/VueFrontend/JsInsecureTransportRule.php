@@ -17,6 +17,7 @@ use SplObjectStorage;
  *  - Cleartext http:// API base URLs or ws:// WebSockets (CWE-319)
  *  - Laravel Echo / Pusher enabledTransports allowing plaintext 'ws' without forceTLS: true (CWE-319)
  *  - Third-party <script src="http://..."> or external script missing integrity SRI hash (CWE-829)
+ *  - Third-party external CDN stylesheet <link> missing integrity SRI hash (CWE-353)
  *  - Credentials (password/token/secret) interpolated into fetch()/WebSocket query strings (CWE-598)
  *  - Unencoded ${var} interpolated into URL query strings without encodeURIComponent() (CWE-74)
  *  - Destructive fetch('/.../delete', { method: 'GET', credentials: 'include' }) (CWE-352)
@@ -47,6 +48,18 @@ final class JsInsecureTransportRule extends AbstractRule
         'google.com/recaptcha',
     ];
 
+    /** @var list<string> Dynamic browser-sniffed font CSS hosts where static SRI intentionally cannot be used */
+    private const STYLESHEET_SRI_ALLOWLIST_HOSTS = [
+        'fonts.googleapis.com',
+        'use.typekit.net',
+        'p.typekit.net',
+        'fonts.bunny.net',
+        'api.fontshare.com',
+        'fonts.cdnfonts.com',
+        'cloud.typography.com',
+        'fast.fonts.net',
+    ];
+
     /** @var SplObjectStorage<ScanContext, array<string, true>>|null */
     private ?SplObjectStorage $seenSriByContext = null;
     public function id(): string
@@ -61,7 +74,7 @@ final class JsInsecureTransportRule extends AbstractRule
 
     public function description(): string
     {
-        return 'Flags cleartext http:// APIs and ws:// WebSockets, external <script> tags over HTTP or without SRI integrity hashes, passwords/tokens in query strings, unencoded URL query interpolation, and destructive GET fetch calls.';
+        return 'Flags cleartext http:// APIs and ws:// WebSockets, external <script> and CDN stylesheet <link> tags over HTTP or without SRI integrity hashes, passwords/tokens in query strings, unencoded URL query interpolation, and destructive GET fetch calls.';
     }
 
     public function category(): Category
@@ -90,7 +103,8 @@ final class JsInsecureTransportRule extends AbstractRule
             return true;
         }
 
-        return $target->language === 'php' && stripos($target->content, '<script') !== false;
+        return $target->language === 'php'
+            && (stripos($target->content, '<script') !== false || stripos($target->content, '<link') !== false);
     }
 
     public function analyze(ScanTarget $target, ScanContext $context): array
@@ -147,6 +161,107 @@ final class JsInsecureTransportRule extends AbstractRule
                             $line,
                             $m[0][0],
                             $isHttp ? Severity::medium() : Severity::low(),
+                        );
+                    }
+                }
+            }
+        }
+
+        // 1b. HTML / Blade / PHP template / Live: external third-party <link rel="stylesheet"> missing SRI integrity="" (CWE-353)
+        if (
+            (in_array($target->language, ['html', 'blade', 'php'], true) || $target->isLive())
+            && stripos($target->content, '<link') !== false
+        ) {
+            if ($this->seenSriByContext === null) {
+                $this->seenSriByContext = new SplObjectStorage();
+            }
+            $seenSri = isset($this->seenSriByContext[$context]) ? $this->seenSriByContext[$context] : [];
+            $pageHost = $target->isLive() ? strtolower((string) parse_url($target->identifier, PHP_URL_HOST)) : '';
+            $markup = $this->stripMarkupCommentsPreservingOffsets(
+                $target->content,
+                in_array($target->language, ['php', 'blade'], true),
+                $target->language === 'blade'
+            );
+
+            if (preg_match_all('/<link\b((?:"[^"]*+"|\'[^\']*+\'|[^>"\']++)*+)>/is', $markup, $linkMatches, PREG_SET_ORDER | PREG_OFFSET_CAPTURE)) {
+                foreach ($linkMatches as $m) {
+                    $attrs = $m[1][0];
+
+                    // Must explicitly carry rel="stylesheet" (or multi-token rel containing "stylesheet")
+                    if (preg_match('/(?:^|\s)rel\s*=\s*(?:"([^"]*)"|\'([^\']*)\'|([^\s"\'=<>`\/]+))/i', $attrs, $relMatch) !== 1) {
+                        continue;
+                    }
+                    $relRaw = $relMatch[1] !== '' ? $relMatch[1] : (($relMatch[2] ?? '') !== '' ? $relMatch[2] : ($relMatch[3] ?? ''));
+                    $relTokens = preg_split('/\s+/', strtolower(trim($relRaw))) ?: [];
+                    if (!in_array('stylesheet', $relTokens, true)) {
+                        continue;
+                    }
+
+                    // Extract href="..." / href='...' / href=...
+                    if (preg_match('/(?:^|\s)href\s*=\s*(?:"([^"]*)"|\'([^\']*)\'|([^\s"\'=<>`]+))/i', $attrs, $hrefMatch) !== 1) {
+                        continue;
+                    }
+                    $url = trim(
+                        $hrefMatch[1] !== ''
+                            ? $hrefMatch[1]
+                            : (($hrefMatch[2] ?? '') !== '' ? $hrefMatch[2] : rtrim($hrefMatch[3] ?? '', '/'))
+                    );
+
+                    // Only inspect external URLs (https://, http://, or protocol-relative //cdn...)
+                    if (preg_match('/^(?:https?:)?\/\/[^\/\s].*$/i', $url) !== 1) {
+                        continue;
+                    }
+
+                    $isProtocolRelative = str_starts_with($url, '//');
+                    $urlForParse = $isProtocolRelative ? ('https:' . $url) : $url;
+                    $host = strtolower((string) parse_url($urlForParse, PHP_URL_HOST));
+                    if ($host === '' || in_array($host, ['localhost', '127.0.0.1', '::1'], true)) {
+                        continue;
+                    }
+
+                    $isHttp = str_starts_with(strtolower($url), 'http://');
+                    if ($target->isLive() && !$isHttp && $pageHost !== '' && $host === $pageHost) {
+                        continue;
+                    }
+
+                    $hasIntegrity = preg_match('/(?:^|\s)integrity\s*=\s*(?:"\s*sha(?:256|384|512)-[^\s"]+|\'\s*sha(?:256|384|512)-[^\s\']+)/i', $attrs) === 1;
+
+                    if (!$isHttp && !$hasIntegrity) {
+                        if ($this->isStylesheetSriAllowlistedUrl($urlForParse, $host)) {
+                            continue;
+                        }
+                        $urlKey = 'link:' . strtolower(trim($url));
+                        if (isset($seenSri[$urlKey])) {
+                            continue;
+                        }
+                        $seenSri[$urlKey] = true;
+                        $this->seenSriByContext[$context] = $seenSri;
+                    }
+
+                    if ($isHttp || !$hasIntegrity) {
+                        $line = $target->lineFromOffset((int) $m[0][1]);
+                        if ($isHttp && !$hasIntegrity) {
+                            $detail = 'over cleartext HTTP without Subresource Integrity (SRI)';
+                        } elseif ($isHttp) {
+                            $detail = 'over cleartext HTTP';
+                        } else {
+                            $detail = 'without a Subresource Integrity (integrity="sha384-...") hash';
+                        }
+
+                        $findings[] = $this->finding(
+                            $target,
+                            sprintf(
+                                'External third-party stylesheet "%s" is loaded %s (CWE-353). A compromised CDN or MITM attacker can inject malicious CSS.',
+                                $url,
+                                $detail
+                            ),
+                            'Load external stylesheets exclusively over HTTPS with an integrity="sha384-..." attribute and crossorigin="anonymous", or self-host bundled CSS assets.',
+                            $line,
+                            $m[0][0],
+                            $isHttp ? Severity::medium() : Severity::low(),
+                            null,
+                            [],
+                            'CWE-353'
                         );
                     }
                 }
@@ -378,6 +493,251 @@ final class JsInsecureTransportRule extends AbstractRule
         return false;
     }
 
+    private function isStylesheetSriAllowlistedUrl(string $url, string $host): bool
+    {
+        if (in_array($host, self::STYLESHEET_SRI_ALLOWLIST_HOSTS, true)) {
+            return true;
+        }
+
+        return $this->isSriAllowlistedUrl($url, $host);
+    }
+
+    private function stripMarkupCommentsPreservingOffsets(
+        string $markup,
+        bool $includePhpComments = false,
+        bool $includeBladePhpDirective = false
+    ): string {
+        $working = $includePhpComments
+            ? $this->maskPhpCommentsPreservingOffsets($markup, $includeBladePhpDirective)
+            : $markup;
+
+        $result = preg_replace_callback(
+            '/<!--.*?-->|\{\{--.*?--\}\}/s',
+            static function (array $m): string {
+                return (string) preg_replace('/[^\r\n]/', ' ', $m[0]);
+            },
+            $working
+        );
+
+        return $result ?? $working;
+    }
+
+    /**
+     * Masks PHP comments (`// ...`, `# ...`, `/* ... * /`, `/** ... * /`) inside `<?php ... ?>`,
+     * `<?= ... ?>`, and Blade `@php ... @endphp` blocks while preserving byte offsets, newlines,
+     * quoted strings, heredocs/nowdocs, and HTML attributes (including `https://` URLs).
+     */
+    private function maskPhpCommentsPreservingOffsets(string $markup, bool $includeBladePhpDirective): string
+    {
+        if (stripos($markup, '<?') === false && (!$includeBladePhpDirective || stripos($markup, '@php') === false)) {
+            return $markup;
+        }
+
+        $len = strlen($markup);
+        $out = $markup;
+        $i = 0;
+
+        while ($i < $len) {
+            $phpBlock = $this->findNextPhpBlockStart($markup, $i, $len, $includeBladePhpDirective);
+            if ($phpBlock === null) {
+                break;
+            }
+
+            $i = $phpBlock['contentStart'];
+            $endMarker = $phpBlock['endMarker'];
+            $endMarkerLen = strlen($endMarker);
+            $scanMask = $endMarker === '?>' ? "'\"</#?" : "'\"</#@";
+
+            while ($i < $len) {
+                $i += strcspn($markup, $scanMask, $i);
+                if ($i >= $len) {
+                    break;
+                }
+
+                $ch = $markup[$i];
+
+                // Block end marker (PHP close tag or `@endphp`)
+                if ($endMarker === '?>' && $ch === '?' && $i + 1 < $len && $markup[$i + 1] === '>') {
+                    $i += 2;
+                    break;
+                }
+                if (
+                    $endMarker === '@endphp'
+                    && $ch === '@'
+                    && strncasecmp(substr($markup, $i, $endMarkerLen), '@endphp', $endMarkerLen) === 0
+                    && ($i + $endMarkerLen >= $len || (!ctype_alnum($markup[$i + $endMarkerLen]) && $markup[$i + $endMarkerLen] !== '_'))
+                ) {
+                    $i += $endMarkerLen;
+                    break;
+                }
+
+                // Single-quoted PHP string (leave contents untouched, including `https://`)
+                if ($ch === "'") {
+                    $i++;
+                    while ($i < $len) {
+                        $i += strcspn($markup, "\\'", $i);
+                        if ($i >= $len) {
+                            break;
+                        }
+                        if ($markup[$i] === '\\') {
+                            $i += 2;
+                            continue;
+                        }
+                        $i++;
+                        break;
+                    }
+                    continue;
+                }
+
+                // Double-quoted PHP string (leave contents untouched, including `https://`)
+                if ($ch === '"') {
+                    $i++;
+                    while ($i < $len) {
+                        $i += strcspn($markup, '\\"', $i);
+                        if ($i >= $len) {
+                            break;
+                        }
+                        if ($markup[$i] === '\\') {
+                            $i += 2;
+                            continue;
+                        }
+                        $i++;
+                        break;
+                    }
+                    continue;
+                }
+
+                // Heredoc / Nowdoc (leave contents untouched)
+                if (
+                    $ch === '<'
+                    && $i + 3 < $len
+                    && $markup[$i + 1] === '<'
+                    && $markup[$i + 2] === '<'
+                    && preg_match('/^<<<[ \t]*([\'"]?)([a-zA-Z_][a-zA-Z0-9_]*+)\1[ \t]*\r?\n/', substr($markup, $i, 128), $hm) === 1
+                ) {
+                    $label = $hm[2];
+                    $i += strlen($hm[0]);
+                    if (preg_match('/^[ \t]*' . preg_quote($label, '/') . '(?![a-zA-Z0-9_])/m', $markup, $em, PREG_OFFSET_CAPTURE, $i) === 1) {
+                        $i = (int) $em[0][1] + strlen($em[0][0]);
+                    } else {
+                        $i = $len;
+                    }
+                    continue;
+                }
+
+                // Block / docblock comment: /* ... */
+                if ($ch === '/' && $i + 1 < $len && $markup[$i + 1] === '*') {
+                    $start = $i;
+                    $closePos = strpos($markup, '*/', $i + 2);
+                    $end = $closePos === false ? $len : $closePos + 2;
+                    for ($k = $start; $k < $end; $k++) {
+                        if ($out[$k] !== "\n" && $out[$k] !== "\r") {
+                            $out[$k] = ' ';
+                        }
+                    }
+                    $i = $end;
+                    continue;
+                }
+
+                // Single-line comment: // ... or # ... (skip PHP 8 #[Attribute])
+                if (
+                    ($ch === '/' && $i + 1 < $len && $markup[$i + 1] === '/')
+                    || ($ch === '#' && ($i + 1 >= $len || $markup[$i + 1] !== '['))
+                ) {
+                    $start = $i;
+                    $nlPos = strpos($markup, "\n", $i);
+                    $end = $nlPos === false ? $len : $nlPos;
+                    if ($endMarker === '?>') {
+                        $tagClose = strpos($markup, '?>', $i);
+                        if ($tagClose !== false && $tagClose < $end) {
+                            $end = $tagClose;
+                        }
+                    } else {
+                        $dirClose = stripos($markup, '@endphp', $i);
+                        if ($dirClose !== false && $dirClose < $end) {
+                            $end = $dirClose;
+                        }
+                    }
+                    for ($k = $start; $k < $end; $k++) {
+                        if ($out[$k] !== "\r" && $out[$k] !== "\n") {
+                            $out[$k] = ' ';
+                        }
+                    }
+                    $i = $end;
+                    continue;
+                }
+
+                $i++;
+            }
+        }
+
+        return $out;
+    }
+
+    /**
+     * @return array{contentStart: int, endMarker: string}|null
+     */
+    private function findNextPhpBlockStart(string $markup, int $from, int $len, bool $includeBladePhpDirective): ?array
+    {
+        $bestPos = null;
+        $bestContentStart = 0;
+        $bestEndMarker = '?>';
+
+        $search = $from;
+        while ($search < $len) {
+            $pos = strpos($markup, '<?', $search);
+            if ($pos === false) {
+                break;
+            }
+            if ($pos + 2 < $len && $markup[$pos + 2] === '=') {
+                $bestPos = $pos;
+                $bestContentStart = $pos + 3;
+                $bestEndMarker = '?>';
+                break;
+            }
+            if (
+                $pos + 5 <= $len
+                && strncasecmp(substr($markup, $pos, 5), '<?php', 5) === 0
+                && ($pos + 5 === $len || strpos(" \t\r\n", $markup[$pos + 5]) !== false)
+            ) {
+                $bestPos = $pos;
+                $bestContentStart = $pos + 5;
+                $bestEndMarker = '?>';
+                break;
+            }
+            $search = $pos + 2;
+        }
+
+        if ($includeBladePhpDirective) {
+            $search = $from;
+            while ($search < $len) {
+                $pos = stripos($markup, '@php', $search);
+                if ($pos === false || ($bestPos !== null && $pos >= $bestPos)) {
+                    break;
+                }
+                $after = $pos + 4;
+                $prevOk = $pos === 0 || (!ctype_alnum($markup[$pos - 1]) && $markup[$pos - 1] !== '_' && $markup[$pos - 1] !== '@');
+                $nextOk = $after < $len && strpos(" \t\r\n", $markup[$after]) !== false;
+                if ($prevOk && $nextOk) {
+                    $bestPos = $pos;
+                    $bestContentStart = $after;
+                    $bestEndMarker = '@endphp';
+                    break;
+                }
+                $search = $after;
+            }
+        }
+
+        if ($bestPos === null) {
+            return null;
+        }
+
+        return [
+            'contentStart' => $bestContentStart,
+            'endMarker' => $bestEndMarker,
+        ];
+    }
+
     private function isXmlNamespaceUri(string $url, string $beforeContext): bool
     {
         $lowerUrl = strtolower($url);
@@ -456,7 +816,7 @@ final class JsInsecureTransportRule extends AbstractRule
     private function stripJsCommentsPreservingOffsets(string $code): string
     {
         $result = preg_replace_callback(
-            '/(\'(?:[^\'\\\\]|\\\\.)*\'|"(?:[^"\\\\]|\\\\.)*"|`(?:[^`\\\\]|\\\\.)*`)|(\/\/[^\r\n]*|\/\*.*?\*\/)/s',
+            '/(\'[^\'\\\\]*+(?:\\\\.[^\'\\\\]*+)*+\'|"[^"\\\\]*+(?:\\\\.[^"\\\\]*+)*+"|`[^`\\\\]*+(?:\\\\.[^`\\\\]*+)*+`)|(\/\/[^\r\n]*|\/\*.*?\*\/)/s',
             static function (array $m): string {
                 if (isset($m[2]) && $m[2] !== '') {
                     return (string) preg_replace('/[^\r\n]/', ' ', $m[2]);

@@ -26,6 +26,38 @@ An extensible Composer security scanner for **PHP, Laravel, Vue, compiled static
 composer require --dev sentinel-audit/sentinel-audit
 ```
 
+### Standalone / Legacy PHP 7.4 & Composer v1 Install (PHAR — Zero Conflicts)
+
+Auditing a legacy PHP 7.4–8.1 app, a Composer v1 project, a Laravel 6/7/8 / Symfony 4.4 codebase, or a server with no Composer installed? Download the single self-contained **PHP 7.4+ PHAR** — zero `vendor/` conflicts and zero dependencies required:
+
+```bash
+curl -fsSL -o sentinel-audit.phar https://github.com/Kingmallin/sentinel-audit/releases/latest/download/sentinel-audit.phar
+php sentinel-audit.phar scan .
+```
+
+*(Optional checksum verification:)*
+
+```bash
+curl -fsSL -o sentinel-audit.phar.sha256 https://github.com/Kingmallin/sentinel-audit/releases/latest/download/sentinel-audit.phar.sha256
+sha256sum -c sentinel-audit.phar.sha256
+```
+
+**Scanning a legacy server from a modern PHP 8.x dev/CI box (`--php-version`):**
+
+You don't need to install PHP 7.4 locally to audit a legacy PHP target. Pass `--php-version` (or set `"target_php_version": "7.4.33"` in `sentinel.json`) to evaluate `PHP_RUNTIME_CVE` and trigger the legacy PHP `< 8.2` upgrade banner against the target server's PHP version without mixing in your local machine's `php.ini`:
+
+```bash
+# Audit code + flag EOL PHP 7.4 runtime CVEs from a PHP 8.5 laptop or CI runner
+php sentinel-audit.phar scan /path/to/legacy-app --php-version=7.4
+php sentinel-audit.phar scan /path/to/legacy-app --php-version=7.4.33 --with-composer-audit
+```
+
+**Composer v1 & `composer.json`-only dependency CVE auditing (`--with-composer-audit`):**
+
+When `--with-composer-audit` is enabled, Sentinel Audit runs `composer audit --format=json` when Composer 2.4+ is available and automatically falls back to querying the **Packagist Security Advisories API directly** — so dependency CVE scanning works even on **Composer v1**, hosts without a `composer` binary, or repositories that only have `composer.json` / `composer.lock` / `vendor/composer/installed.json`.
+
+> **Building the PHAR from source:** `php -d phar.readonly=0 scripts/build-phar.php` compiles a strictly PHP 7.4-compatible `build/sentinel-audit.phar` + `.sha256` checksum (even when built on PHP 8.5).
+
 ### Laravel Setup (Optional)
 
 Laravel auto-discovers `SentinelAudit\Laravel\SentinelServiceProvider`. Publish the config file if you want to customize rules in PHP:
@@ -67,7 +99,10 @@ vendor/bin/sentinel-audit scan . --group-by=rule
 vendor/bin/sentinel-audit scan . --changed
 vendor/bin/sentinel-audit scan . --since=origin/main
 
-# Include live Composer dependency CVEs (`composer audit`)
+# Audit against a specific target PHP version (e.g. a legacy PHP 7.4 / 8.1 production server)
+vendor/bin/sentinel-audit scan . --php-version=7.4.33
+
+# Include live Composer dependency CVEs (`composer audit` + direct Packagist API fallback)
 vendor/bin/sentinel-audit scan . --with-composer-audit
 
 # Generate a self-contained offline HTML report, JSON, or SARIF 2.1.0

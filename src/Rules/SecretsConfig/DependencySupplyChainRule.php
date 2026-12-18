@@ -27,6 +27,8 @@ final class DependencySupplyChainRule extends AbstractRule
         'package-lock.json',
     ];
 
+    private const MAX_INSTALLED_JSON_BYTES = 10485760; // 10 MiB
+
     /** @var list<string> */
     private const PROD_FORBIDDEN_COMPOSER_PACKAGES = [
         'phpunit/phpunit',
@@ -189,6 +191,386 @@ final class DependencySupplyChainRule extends AbstractRule
             'severity' => Severity::HIGH,
             'summary' => 'Cross-origin Authorization and Cookie header leakage on redirect in guzzlehttp/guzzle 7.0.0 - < 7.4.5',
             'fixed' => '7.4.5',
+        ],
+        [
+            'package' => 'phpmailer/phpmailer',
+            'min' => null,
+            'max_exclusive' => '5.2.18',
+            'max_inclusive' => null,
+            'cve' => 'CVE-2016-10033',
+            'severity' => Severity::CRITICAL,
+            'summary' => 'Remote Code Execution via unsanitized Sender/From parameter injection into sendmail in phpmailer/phpmailer < 5.2.18',
+            'fixed' => '5.2.20',
+        ],
+        [
+            'package' => 'phpmailer/phpmailer',
+            'min' => null,
+            'max_exclusive' => '6.1.6',
+            'max_inclusive' => null,
+            'cve' => 'CVE-2020-13625',
+            'severity' => Severity::HIGH,
+            'summary' => 'Output escaping bug in attachment filenames containing double quotes allowing MIME filter bypass in phpmailer/phpmailer < 6.1.6',
+            'fixed' => '6.1.6',
+        ],
+        [
+            'package' => 'phpmailer/phpmailer',
+            'min' => null,
+            'max_exclusive' => '6.5.0',
+            'max_inclusive' => null,
+            'cve' => 'CVE-2021-3603',
+            'severity' => Severity::HIGH,
+            'summary' => 'Arbitrary function call / code execution via validateAddress() pattern callable handling in phpmailer/phpmailer < 6.5.0',
+            'fixed' => '6.5.0',
+        ],
+        [
+            'package' => 'dompdf/dompdf',
+            'min' => '0.8.0',
+            'max_exclusive' => null,
+            'max_inclusive' => '1.2.0',
+            'cve' => 'CVE-2022-28368',
+            'severity' => Severity::CRITICAL,
+            'summary' => 'Remote Code Execution via malicious CSS @font-face font caching in dompdf/dompdf 0.8.0 - 1.2.0',
+            'fixed' => '1.2.1',
+        ],
+        [
+            'package' => 'dompdf/dompdf',
+            'min' => null,
+            'max_exclusive' => '2.0.2',
+            'max_inclusive' => null,
+            'cve' => 'CVE-2023-23924',
+            'severity' => Severity::HIGH,
+            'summary' => 'SVG image URI validation bypass enabling phar:// deserialization in dompdf/dompdf < 2.0.2',
+            'fixed' => '2.0.2',
+        ],
+        [
+            'package' => 'mpdf/mpdf',
+            'min' => null,
+            'max_exclusive' => '7.1.8',
+            'max_inclusive' => null,
+            'cve' => 'CVE-2019-1000005',
+            'severity' => Severity::HIGH,
+            'summary' => 'Deserialization of untrusted data via phar:// image paths in ImageProcessor::getImage() in mpdf/mpdf < 7.1.8',
+            'fixed' => '7.1.8',
+        ],
+        [
+            'package' => 'phpoffice/phpspreadsheet',
+            'min' => null,
+            'max_exclusive' => '1.29.1',
+            'max_inclusive' => null,
+            'cve' => 'CVE-2024-45048',
+            'severity' => Severity::HIGH,
+            'summary' => 'XML External Entity (XXE) filter bypass via single-quoted XML encoding declaration in phpoffice/phpspreadsheet < 1.29.1',
+            'fixed' => '1.29.1',
+        ],
+        [
+            'package' => 'phpoffice/phpspreadsheet',
+            'min' => '2.0.0',
+            'max_exclusive' => '2.2.1',
+            'max_inclusive' => null,
+            'cve' => 'CVE-2024-45048',
+            'severity' => Severity::HIGH,
+            'summary' => 'XML External Entity (XXE) filter bypass via single-quoted XML encoding declaration in phpoffice/phpspreadsheet 2.0.0 - < 2.2.1',
+            'fixed' => '2.2.1',
+        ],
+        [
+            'package' => 'phpoffice/phpspreadsheet',
+            'min' => null,
+            'max_exclusive' => '1.29.8',
+            'max_inclusive' => null,
+            'cve' => 'CVE-2025-22131',
+            'severity' => Severity::HIGH,
+            'summary' => 'Cross-Site Scripting (XSS) via unsanitized sheet names in HTML generateNavigation() export in phpoffice/phpspreadsheet < 1.29.8',
+            'fixed' => '1.29.8',
+        ],
+        [
+            'package' => 'phpoffice/phpspreadsheet',
+            'min' => '2.0.0',
+            'max_exclusive' => '2.1.7',
+            'max_inclusive' => null,
+            'cve' => 'CVE-2025-22131',
+            'severity' => Severity::HIGH,
+            'summary' => 'Cross-Site Scripting (XSS) via unsanitized sheet names in HTML generateNavigation() export in phpoffice/phpspreadsheet 2.0.0 - < 2.1.7',
+            'fixed' => '2.1.7',
+        ],
+        [
+            'package' => 'phpoffice/phpspreadsheet',
+            'min' => '2.2.0',
+            'max_exclusive' => '2.3.6',
+            'max_inclusive' => null,
+            'cve' => 'CVE-2025-22131',
+            'severity' => Severity::HIGH,
+            'summary' => 'Cross-Site Scripting (XSS) via unsanitized sheet names in HTML generateNavigation() export in phpoffice/phpspreadsheet 2.2.0 - < 2.3.6',
+            'fixed' => '2.3.6',
+        ],
+        [
+            'package' => 'phpoffice/phpspreadsheet',
+            'min' => '3.0.0',
+            'max_exclusive' => '3.8.0',
+            'max_inclusive' => null,
+            'cve' => 'CVE-2025-22131',
+            'severity' => Severity::HIGH,
+            'summary' => 'Cross-Site Scripting (XSS) via unsanitized sheet names in HTML generateNavigation() export in phpoffice/phpspreadsheet 3.0.0 - < 3.8.0',
+            'fixed' => '3.8.0',
+        ],
+        [
+            'package' => 'smarty/smarty',
+            'min' => null,
+            'max_exclusive' => '3.1.39',
+            'max_inclusive' => null,
+            'cve' => 'CVE-2021-26120',
+            'severity' => Severity::CRITICAL,
+            'summary' => 'Remote Code Injection via crafted {function name=...} template tag in smarty/smarty < 3.1.39',
+            'fixed' => '3.1.39',
+        ],
+        [
+            'package' => 'smarty/smarty',
+            'min' => null,
+            'max_exclusive' => '3.1.48',
+            'max_inclusive' => null,
+            'cve' => 'CVE-2023-28447',
+            'severity' => Severity::HIGH,
+            'summary' => 'Improper JavaScript escaping enabling Cross-Site Scripting (XSS) in smarty/smarty < 3.1.48',
+            'fixed' => '3.1.48',
+        ],
+        [
+            'package' => 'smarty/smarty',
+            'min' => '4.0.0',
+            'max_exclusive' => '4.3.1',
+            'max_inclusive' => null,
+            'cve' => 'CVE-2023-28447',
+            'severity' => Severity::HIGH,
+            'summary' => 'Improper JavaScript escaping enabling Cross-Site Scripting (XSS) in smarty/smarty 4.0.0 - < 4.3.1',
+            'fixed' => '4.3.1',
+        ],
+        [
+            'package' => 'smarty/smarty',
+            'min' => '3.0.0',
+            'max_exclusive' => '4.5.3',
+            'max_inclusive' => null,
+            'cve' => 'CVE-2024-35226',
+            'severity' => Severity::CRITICAL,
+            'summary' => 'PHP code injection via malicious {extends} tag filename pattern in smarty/smarty 3.0.0 - < 4.5.3 (unpatched in EOL Smarty 3.x)',
+            'fixed' => '4.5.3',
+        ],
+        [
+            'package' => 'smarty/smarty',
+            'min' => '5.0.0',
+            'max_exclusive' => '5.1.1',
+            'max_inclusive' => null,
+            'cve' => 'CVE-2024-35226',
+            'severity' => Severity::CRITICAL,
+            'summary' => 'PHP code injection via malicious {extends} tag filename pattern in smarty/smarty 5.0.0 - < 5.1.1',
+            'fixed' => '5.1.1',
+        ],
+        [
+            'package' => 'firebase/php-jwt',
+            'min' => null,
+            'max_exclusive' => '6.0.0',
+            'max_inclusive' => null,
+            'cve' => 'CVE-2021-46743',
+            'severity' => Severity::HIGH,
+            'summary' => 'Key/algorithm type confusion enabling JWT signature verification bypass in firebase/php-jwt < 6.0.0',
+            'fixed' => '6.0.0',
+        ],
+        [
+            'package' => 'phpunit/phpunit',
+            'min' => null,
+            'max_exclusive' => '4.8.28',
+            'max_inclusive' => null,
+            'cve' => 'CVE-2017-9841',
+            'severity' => Severity::CRITICAL,
+            'summary' => 'Remote Code Execution via exposed Util/PHP/eval-stdin.php in phpunit/phpunit < 4.8.28',
+            'fixed' => '4.8.28',
+        ],
+        [
+            'package' => 'phpunit/phpunit',
+            'min' => '5.0.0',
+            'max_exclusive' => '5.6.3',
+            'max_inclusive' => null,
+            'cve' => 'CVE-2017-9841',
+            'severity' => Severity::CRITICAL,
+            'summary' => 'Remote Code Execution via exposed Util/PHP/eval-stdin.php in phpunit/phpunit 5.0.0 - < 5.6.3',
+            'fixed' => '5.6.3',
+        ],
+        [
+            'package' => 'swiftmailer/swiftmailer',
+            'min' => '4.0.0',
+            'max_exclusive' => '5.4.5',
+            'max_inclusive' => null,
+            'cve' => 'CVE-2016-10074',
+            'severity' => Severity::CRITICAL,
+            'summary' => 'Remote Code Execution via unsanitized mail transport parameter injection in swiftmailer/swiftmailer 4.0.0 - < 5.4.5',
+            'fixed' => '5.4.5',
+        ],
+        [
+            'package' => 'guzzlehttp/psr7',
+            'min' => null,
+            'max_exclusive' => '1.8.4',
+            'max_inclusive' => null,
+            'cve' => 'CVE-2022-24775',
+            'severity' => Severity::HIGH,
+            'summary' => 'Improper HTTP header parsing permitting CRLF/newline injection in guzzlehttp/psr7 < 1.8.4',
+            'fixed' => '1.8.4',
+        ],
+        [
+            'package' => 'guzzlehttp/psr7',
+            'min' => '2.0.0',
+            'max_exclusive' => '2.1.1',
+            'max_inclusive' => null,
+            'cve' => 'CVE-2022-24775',
+            'severity' => Severity::HIGH,
+            'summary' => 'Improper HTTP header parsing permitting CRLF/newline injection in guzzlehttp/psr7 2.0.0 - < 2.1.1',
+            'fixed' => '2.1.1',
+        ],
+        [
+            'package' => 'guzzlehttp/psr7',
+            'min' => null,
+            'max_exclusive' => '1.9.1',
+            'max_inclusive' => null,
+            'cve' => 'CVE-2023-29197',
+            'severity' => Severity::HIGH,
+            'summary' => 'Incomplete HTTP header validation allowing newline injection / response splitting in guzzlehttp/psr7 < 1.9.1',
+            'fixed' => '1.9.1',
+        ],
+        [
+            'package' => 'guzzlehttp/psr7',
+            'min' => '2.0.0',
+            'max_exclusive' => '2.4.5',
+            'max_inclusive' => null,
+            'cve' => 'CVE-2023-29197',
+            'severity' => Severity::HIGH,
+            'summary' => 'Incomplete HTTP header validation allowing newline injection / response splitting in guzzlehttp/psr7 2.0.0 - < 2.4.5',
+            'fixed' => '2.4.5',
+        ],
+        [
+            'package' => 'doctrine/dbal',
+            'min' => '3.0.0',
+            'max_exclusive' => '3.1.4',
+            'max_inclusive' => null,
+            'cve' => 'CVE-2021-43608',
+            'severity' => Severity::HIGH,
+            'summary' => 'SQL injection in LIMIT/OFFSET clause generation when uncast inputs are passed in doctrine/dbal 3.0.0 - < 3.1.4',
+            'fixed' => '3.1.4',
+        ],
+        [
+            'package' => 'symfony/http-kernel',
+            'min' => null,
+            'max_exclusive' => '4.4.50',
+            'max_inclusive' => null,
+            'cve' => 'CVE-2022-24894',
+            'severity' => Severity::HIGH,
+            'summary' => 'HttpCache reverse proxy stores and serves Set-Cookie headers across clients (session hijacking) in symfony/http-kernel < 4.4.50',
+            'fixed' => '4.4.50',
+        ],
+        [
+            'package' => 'symfony/http-kernel',
+            'min' => '5.0.0',
+            'max_exclusive' => '5.4.20',
+            'max_inclusive' => null,
+            'cve' => 'CVE-2022-24894',
+            'severity' => Severity::HIGH,
+            'summary' => 'HttpCache reverse proxy stores and serves Set-Cookie headers across clients (session hijacking) in symfony/http-kernel 5.0.0 - < 5.4.20',
+            'fixed' => '5.4.20',
+        ],
+        [
+            'package' => 'symfony/http-kernel',
+            'min' => '6.0.0',
+            'max_exclusive' => '6.0.20',
+            'max_inclusive' => null,
+            'cve' => 'CVE-2022-24894',
+            'severity' => Severity::HIGH,
+            'summary' => 'HttpCache reverse proxy stores and serves Set-Cookie headers across clients (session hijacking) in symfony/http-kernel 6.0.0 - < 6.0.20',
+            'fixed' => '6.0.20',
+        ],
+        [
+            'package' => 'symfony/http-kernel',
+            'min' => '6.1.0',
+            'max_exclusive' => '6.1.12',
+            'max_inclusive' => null,
+            'cve' => 'CVE-2022-24894',
+            'severity' => Severity::HIGH,
+            'summary' => 'HttpCache reverse proxy stores and serves Set-Cookie headers across clients (session hijacking) in symfony/http-kernel 6.1.0 - < 6.1.12',
+            'fixed' => '6.1.12',
+        ],
+        [
+            'package' => 'symfony/http-kernel',
+            'min' => '6.2.0',
+            'max_exclusive' => '6.2.6',
+            'max_inclusive' => null,
+            'cve' => 'CVE-2022-24894',
+            'severity' => Severity::HIGH,
+            'summary' => 'HttpCache reverse proxy stores and serves Set-Cookie headers across clients (session hijacking) in symfony/http-kernel 6.2.0 - < 6.2.6',
+            'fixed' => '6.2.6',
+        ],
+        [
+            'package' => 'symfony/http-client',
+            'min' => '4.3.0',
+            'max_exclusive' => '5.4.47',
+            'max_inclusive' => null,
+            'cve' => 'CVE-2024-50342',
+            'severity' => Severity::HIGH,
+            'summary' => 'NoPrivateNetworkHttpClient SSRF internal address/port enumeration bypass in symfony/http-client 4.3.0 - < 5.4.47',
+            'fixed' => '5.4.47',
+        ],
+        [
+            'package' => 'symfony/http-client',
+            'min' => '6.0.0',
+            'max_exclusive' => '6.4.15',
+            'max_inclusive' => null,
+            'cve' => 'CVE-2024-50342',
+            'severity' => Severity::HIGH,
+            'summary' => 'NoPrivateNetworkHttpClient SSRF internal address/port enumeration bypass in symfony/http-client 6.0.0 - < 6.4.15',
+            'fixed' => '6.4.15',
+        ],
+        [
+            'package' => 'symfony/http-client',
+            'min' => '7.0.0',
+            'max_exclusive' => '7.1.8',
+            'max_inclusive' => null,
+            'cve' => 'CVE-2024-50342',
+            'severity' => Severity::HIGH,
+            'summary' => 'NoPrivateNetworkHttpClient SSRF internal address/port enumeration bypass in symfony/http-client 7.0.0 - < 7.1.8',
+            'fixed' => '7.1.8',
+        ],
+        [
+            'package' => 'symfony/process',
+            'min' => null,
+            'max_exclusive' => '5.4.46',
+            'max_inclusive' => null,
+            'cve' => 'CVE-2024-51736',
+            'severity' => Severity::HIGH,
+            'summary' => 'Windows command execution hijack via current-working-directory cmd.exe lookup in symfony/process < 5.4.46',
+            'fixed' => '5.4.46',
+        ],
+        [
+            'package' => 'symfony/process',
+            'min' => '6.0.0',
+            'max_exclusive' => '6.4.14',
+            'max_inclusive' => null,
+            'cve' => 'CVE-2024-51736',
+            'severity' => Severity::HIGH,
+            'summary' => 'Windows command execution hijack via current-working-directory cmd.exe lookup in symfony/process 6.0.0 - < 6.4.14',
+            'fixed' => '6.4.14',
+        ],
+        [
+            'package' => 'symfony/process',
+            'min' => '7.0.0',
+            'max_exclusive' => '7.1.7',
+            'max_inclusive' => null,
+            'cve' => 'CVE-2024-51736',
+            'severity' => Severity::HIGH,
+            'summary' => 'Windows command execution hijack via current-working-directory cmd.exe lookup in symfony/process 7.0.0 - < 7.1.7',
+            'fixed' => '7.1.7',
+        ],
+        [
+            'package' => 'league/commonmark',
+            'min' => '1.5.0',
+            'max_exclusive' => '2.7.0',
+            'max_inclusive' => null,
+            'cve' => 'CVE-2025-46734',
+            'severity' => Severity::HIGH,
+            'summary' => 'Cross-Site Scripting (XSS) via unsafe HTML attribute injection in the Attributes extension of league/commonmark 1.5.0 - < 2.7.0',
+            'fixed' => '2.7.0',
         ],
     ];
 
@@ -357,7 +739,7 @@ final class DependencySupplyChainRule extends AbstractRule
 
         switch ($base) {
             case 'composer.json':
-                return $this->analyzeComposerJson($target, $decoded, $context);
+                return $this->analyzeComposerJson($target, $decoded, $customAdvisories['composer'], $context);
             case 'composer.lock':
                 return $this->analyzeComposerLock($target, $decoded, $customAdvisories['composer'], $context);
             case 'package.json':
@@ -371,12 +753,15 @@ final class DependencySupplyChainRule extends AbstractRule
 
     /**
      * @param array<string, mixed> $data
+     * @param list<array{package: string, min: ?string, max_exclusive: ?string, max_inclusive: ?string, cve: string, severity: string, summary: string, fixed: string}> $extraAdvisories
      * @return list<Finding>
      */
-    private function analyzeComposerJson(ScanTarget $target, array $data, ScanContext $context): array
+    private function analyzeComposerJson(ScanTarget $target, array $data, array $extraAdvisories, ScanContext $context): array
     {
         $findings = [];
         $config = isset($data['config']) && is_array($data['config']) ? $data['config'] : [];
+        $hasSiblingLock = $this->hasSiblingComposerLock($target, $context);
+        $hasLiveAudit = $this->hasLiveComposerAudit($target, $context);
 
         if (($config['secure-http'] ?? null) === false) {
             $line = $this->findLine($target, '"secure-http"');
@@ -457,10 +842,24 @@ final class DependencySupplyChainRule extends AbstractRule
             );
         }
 
-        // Unpinned wildcard or dev branch constraints in production `require` (NEVER require-dev)
+        // Unpinned wildcard or dev branch constraints, forbidden dev packages, and offline CVEs in production `require` (NEVER require-dev)
+        $requireStart = $this->findLine($target, '"require"') ?? 1;
+        $localPathRepoInfo = $this->collectLocalPathRepositoryInfo($target, $data, $context);
+        $seenPackageCves = [];
+
+        $offlineAdvisories = [];
+        if (!$hasSiblingLock) {
+            $offlineAdvisories = $hasLiveAudit
+                ? $extraAdvisories
+                : array_merge(self::COMPOSER_ADVISORIES, $extraAdvisories);
+        }
+
+        // Check sibling vendor/composer/installed.json safely when no sibling composer.lock exists
+        if (!$hasSiblingLock && $offlineAdvisories !== []) {
+            $this->analyzeSiblingInstalledJson($target, $data, $offlineAdvisories, $context, $requireStart, $seenPackageCves, $findings);
+        }
+
         if (isset($data['require']) && is_array($data['require'])) {
-            $localPathRepoInfo = $this->collectLocalPathRepositoryInfo($target, $data, $context);
-            $requireStart = $this->findLine($target, '"require"') ?? 1;
             foreach ($data['require'] as $pkg => $constraint) {
                 if (!is_string($pkg) || !is_string($constraint)) {
                     continue;
@@ -469,9 +868,25 @@ final class DependencySupplyChainRule extends AbstractRule
                 if (!str_contains($pkg, '/')) {
                     continue;
                 }
+                $lowerPkg = strtolower(trim($pkg));
+
+                // Dev/debug-only packages in production `require` when no sibling composer.lock exists
+                if (!$hasSiblingLock && in_array($lowerPkg, self::PROD_FORBIDDEN_COMPOSER_PACKAGES, true)) {
+                    $line = $this->findLine($target, '"' . $pkg . '"', $requireStart);
+                    $findings[] = $this->finding(
+                        $target,
+                        sprintf('Development/debugging package "%s" (%s) is declared in production "require" in composer.json instead of "require-dev".', $pkg, $constraint),
+                        sprintf('Move "%s" to "require-dev" (`composer remove %s && composer require --dev %s`) and deploy with `--no-dev`.', $pkg, $pkg, $pkg),
+                        $line,
+                        sprintf('"%s": "%s" (production)', $pkg, $constraint),
+                        Severity::high()
+                    );
+                }
+
                 if ($this->isLocalPathRepositoryPackage($pkg, $localPathRepoInfo)) {
                     continue;
                 }
+
                 $norm = strtolower(trim($constraint));
                 if (
                     $norm === '*'
@@ -489,6 +904,35 @@ final class DependencySupplyChainRule extends AbstractRule
                         $line !== null ? $target->lineAt($line) : sprintf('"%s": "%s"', $pkg, $constraint),
                         Severity::medium()
                     );
+                }
+
+                // Offline curated CVE checks on composer.json constraints when no sibling composer.lock exists
+                if (!$hasSiblingLock && $offlineAdvisories !== []) {
+                    foreach ($this->matchConstraintAdvisories($lowerPkg, $constraint, $offlineAdvisories) as $adv) {
+                        $dedupeKey = $lowerPkg . '|' . strtoupper($adv['cve']);
+                        if (isset($seenPackageCves[$dedupeKey])) {
+                            continue;
+                        }
+                        $seenPackageCves[$dedupeKey] = true;
+
+                        $line = $this->findLine($target, '"' . $pkg . '"', $requireStart);
+                        $findings[] = $this->finding(
+                            $target,
+                            sprintf('Composer dependency "%s" constraint "%s" in composer.json (no composer.lock present) is vulnerable to %s: %s.', $pkg, $constraint, $adv['cve'], $adv['summary']),
+                            sprintf('Update "%s" in composer.json to version %s or newer and generate a composer.lock.', $pkg, $adv['fixed']),
+                            $line,
+                            sprintf('"%s": "%s" (%s)', $pkg, $constraint, $adv['cve']),
+                            Severity::tryFrom($adv['severity']) ?? Severity::high(),
+                            sprintf('Vulnerable Composer package "%s" (%s)', $pkg, $adv['cve']),
+                            [
+                                'package' => $pkg,
+                                'constraint' => $constraint,
+                                'cve' => $adv['cve'],
+                                'fixed_version' => $adv['fixed'],
+                                'source' => 'composer.json',
+                            ]
+                        );
+                    }
                 }
             }
         }
@@ -899,7 +1343,7 @@ final class DependencySupplyChainRule extends AbstractRule
      */
     private function matchAdvisories(string $lowerPackage, string $rawVersion, array $advisories): array
     {
-        $normalized = $this->normalizeVersion($rawVersion);
+        $normalized = $this->normalizeCanonicalVersion($rawVersion, false);
         if ($normalized === null) {
             return [];
         }
@@ -909,14 +1353,23 @@ final class DependencySupplyChainRule extends AbstractRule
             if (strtolower($adv['package']) !== $lowerPackage) {
                 continue;
             }
-            if ($adv['min'] !== null && version_compare($normalized, $adv['min'], '<')) {
-                continue;
+            if ($adv['min'] !== null) {
+                $minVer = $this->normalizeCanonicalVersion($adv['min'], true, true);
+                if ($minVer !== null && version_compare($normalized, $minVer, '<')) {
+                    continue;
+                }
             }
-            if ($adv['max_exclusive'] !== null && !version_compare($normalized, $adv['max_exclusive'], '<')) {
-                continue;
+            if ($adv['max_exclusive'] !== null) {
+                $maxExcl = $this->normalizeCanonicalVersion($adv['max_exclusive'], true, true);
+                if ($maxExcl !== null && !version_compare($normalized, $maxExcl, '<')) {
+                    continue;
+                }
             }
-            if ($adv['max_inclusive'] !== null && !version_compare($normalized, $adv['max_inclusive'], '<=')) {
-                continue;
+            if ($adv['max_inclusive'] !== null) {
+                $maxIncl = $this->normalizeCanonicalVersion($adv['max_inclusive'], true, true);
+                if ($maxIncl !== null && !version_compare($normalized, $maxIncl, '<=')) {
+                    continue;
+                }
             }
             $matched[] = $adv;
         }
@@ -924,21 +1377,759 @@ final class DependencySupplyChainRule extends AbstractRule
         return $matched;
     }
 
-    private function normalizeVersion(string $version): ?string
+    /**
+     * Matches a `composer.json` constraint against offline Composer advisories:
+     * - Exact pins (`5.2.17`, `=6.1.0`, `v1.2.0`): evaluated directly against advisory ranges.
+     * - Upper-bounded ranges (`^5.2`, `~5.2.0`, `5.2.*`, `<6.5`, `>=5.0 <6.0`): matched ONLY when
+     *   every permitted OR branch is upper-bounded and completely within an advisory range (cannot reach fixed version).
+     *
+     * @param list<array{package: string, min: ?string, max_exclusive: ?string, max_inclusive: ?string, cve: string, severity: string, summary: string, fixed: string}> $advisories
+     * @return list<array{package: string, min: ?string, max_exclusive: ?string, max_inclusive: ?string, cve: string, severity: string, summary: string, fixed: string}>
+     */
+    private function matchConstraintAdvisories(string $lowerPackage, string $rawConstraint, array $advisories): array
+    {
+        $branches = $this->parseComposerConstraintIntervals($rawConstraint);
+        if ($branches === []) {
+            return [];
+        }
+
+        // Every branch must be upper-bounded; otherwise composer update can reach a patched version
+        foreach ($branches as $branch) {
+            if ($branch['upper'] === null) {
+                return [];
+            }
+        }
+
+        // Group package advisories by CVE so multi-branch CVEs report once per CVE with the best matching branch metadata
+        $byCve = [];
+        foreach ($advisories as $adv) {
+            if (strtolower($adv['package']) !== $lowerPackage) {
+                continue;
+            }
+            $cveKey = strtoupper($adv['cve']);
+            if (!isset($byCve[$cveKey])) {
+                $byCve[$cveKey] = [];
+            }
+            $byCve[$cveKey][] = $adv;
+        }
+
+        $matched = [];
+        foreach ($byCve as $entries) {
+            $advIntervals = [];
+            foreach ($entries as $entry) {
+                $iv = $this->advisoryToInterval($entry);
+                if ($iv !== null) {
+                    $advIntervals[] = ['interval' => $iv, 'advisory' => $entry];
+                }
+            }
+            if ($advIntervals === []) {
+                continue;
+            }
+
+            $allBranchesVulnerable = true;
+            $representative = null;
+
+            foreach ($branches as $branch) {
+                $branchMatchedAdv = null;
+                $isExact = $branch['lower'] !== null
+                    && $branch['upper'] !== null
+                    && $branch['lowerInclusive']
+                    && $branch['upperInclusive']
+                    && version_compare($branch['lower'], $branch['upper']) === 0;
+
+                foreach ($advIntervals as $item) {
+                    $iv = $item['interval'];
+                    if ($isExact) {
+                        if ($branch['lower'] !== null && $this->isVersionInInterval($branch['lower'], $iv)) {
+                            $branchMatchedAdv = $item['advisory'];
+                            break;
+                        }
+                    } elseif ($this->isRangeCoveredByInterval($branch, $iv)) {
+                        $branchMatchedAdv = $item['advisory'];
+                        break;
+                    }
+                }
+
+                if ($branchMatchedAdv === null) {
+                    $allBranchesVulnerable = false;
+                    break;
+                }
+                $representative = $branchMatchedAdv;
+            }
+
+            if ($allBranchesVulnerable && $representative !== null) {
+                $matched[] = $representative;
+            }
+        }
+
+        return $matched;
+    }
+
+    /**
+     * Safely reads sibling `vendor/composer/installed.json` (verifying realpath containment and size cap)
+     * when no sibling composer.lock exists, and checks installed production packages against offline advisories.
+     *
+     * @param array<string, mixed> $composerJsonData
+     * @param list<array{package: string, min: ?string, max_exclusive: ?string, max_inclusive: ?string, cve: string, severity: string, summary: string, fixed: string}> $advisories
+     * @param array<string, bool> $seenPackageCves
+     * @param list<Finding> $findings
+     */
+    private function analyzeSiblingInstalledJson(
+        ScanTarget $target,
+        array $composerJsonData,
+        array $advisories,
+        ScanContext $context,
+        int $requireStart,
+        array &$seenPackageCves,
+        array &$findings
+    ): void {
+        $realRoot = null;
+        $projectDir = null;
+
+        if ($context->rootDir !== null) {
+            $resolvedRoot = realpath($context->rootDir);
+            if ($resolvedRoot === false) {
+                return;
+            }
+            $realRoot = $resolvedRoot;
+            $subDir = $this->composerProjectDir($target->relativePath);
+            $projectDir = $subDir === ''
+                ? $realRoot
+                : $realRoot . DIRECTORY_SEPARATOR . str_replace('/', DIRECTORY_SEPARATOR, $subDir);
+        } elseif ($this->isAbsolutePath($target->identifier) && is_file($target->identifier)) {
+            $resolvedDir = realpath(dirname($target->identifier));
+            if ($resolvedDir === false) {
+                return;
+            }
+            $realRoot = $resolvedDir;
+            $projectDir = $resolvedDir;
+        } else {
+            return;
+        }
+
+        $installedPath = $projectDir . DIRECTORY_SEPARATOR . 'vendor' . DIRECTORY_SEPARATOR . 'composer' . DIRECTORY_SEPARATOR . 'installed.json';
+        if (!is_file($installedPath)) {
+            return;
+        }
+
+        $realInstalled = realpath($installedPath);
+        if ($realInstalled === false || !$this->isPathWithin($realInstalled, $realRoot)) {
+            return;
+        }
+
+        $size = @filesize($realInstalled);
+        if ($size === false || $size <= 0 || $size > self::MAX_INSTALLED_JSON_BYTES) {
+            return;
+        }
+
+        $raw = @file_get_contents($realInstalled, false, null, 0, self::MAX_INSTALLED_JSON_BYTES);
+        if (!is_string($raw) || $raw === '') {
+            return;
+        }
+
+        $decoded = json_decode($raw, true);
+        if (!is_array($decoded)) {
+            return;
+        }
+
+        // Identify dev-only packages to skip (Composer v2 `dev-package-names` + composer.json `require-dev` only)
+        $devPackages = [];
+        if (isset($decoded['dev-package-names']) && is_array($decoded['dev-package-names'])) {
+            foreach ($decoded['dev-package-names'] as $devName) {
+                if (is_string($devName) && trim($devName) !== '') {
+                    $devPackages[strtolower(trim($devName))] = true;
+                }
+            }
+        }
+
+        $prodRequireNames = [];
+        if (isset($composerJsonData['require']) && is_array($composerJsonData['require'])) {
+            foreach ($composerJsonData['require'] as $reqName => $_constraint) {
+                if (is_string($reqName) && str_contains($reqName, '/')) {
+                    $prodRequireNames[strtolower(trim($reqName))] = true;
+                }
+            }
+        }
+        if (isset($composerJsonData['require-dev']) && is_array($composerJsonData['require-dev'])) {
+            foreach ($composerJsonData['require-dev'] as $devReqName => $_constraint) {
+                if (is_string($devReqName) && str_contains($devReqName, '/')) {
+                    $lowerDev = strtolower(trim($devReqName));
+                    if (!isset($prodRequireNames[$lowerDev])) {
+                        $devPackages[$lowerDev] = true;
+                    }
+                }
+            }
+        }
+
+        // Support both Composer v2 ({"packages": [...]}) and Composer v1 ([{...}, ...])
+        $pkgList = isset($decoded['packages']) && is_array($decoded['packages'])
+            ? $decoded['packages']
+            : $decoded;
+
+        foreach ($pkgList as $pkg) {
+            if (!is_array($pkg)) {
+                continue;
+            }
+            $name = isset($pkg['name']) && is_string($pkg['name']) ? trim($pkg['name']) : '';
+            if ($name === '' || !str_contains($name, '/')) {
+                continue;
+            }
+            $lowerName = strtolower($name);
+            if (isset($devPackages[$lowerName])) {
+                continue;
+            }
+
+            $version = isset($pkg['version']) && is_string($pkg['version']) ? trim($pkg['version']) : '';
+            if ($version === '' && isset($pkg['version_normalized']) && is_string($pkg['version_normalized'])) {
+                $version = trim($pkg['version_normalized']);
+            }
+            if ($version === '') {
+                continue;
+            }
+
+            foreach ($this->matchAdvisories($lowerName, $version, $advisories) as $adv) {
+                $dedupeKey = $lowerName . '|' . strtoupper($adv['cve']);
+                if (isset($seenPackageCves[$dedupeKey])) {
+                    continue;
+                }
+                $seenPackageCves[$dedupeKey] = true;
+
+                $line = isset($prodRequireNames[$lowerName])
+                    ? $this->findLine($target, '"' . $name . '"', $requireStart)
+                    : null;
+
+                $findings[] = $this->finding(
+                    $target,
+                    sprintf('Installed Composer package "%s" version %s (from vendor/composer/installed.json) is vulnerable to %s: %s.', $name, $version, $adv['cve'], $adv['summary']),
+                    sprintf('Upgrade "%s" to version %s or newer and generate a composer.lock.', $name, $adv['fixed']),
+                    $line,
+                    sprintf('"%s": "%s" (%s)', $name, $version, $adv['cve']),
+                    Severity::tryFrom($adv['severity']) ?? Severity::high(),
+                    sprintf('Vulnerable Composer package "%s" (%s)', $name, $adv['cve']),
+                    [
+                        'package' => $name,
+                        'version' => $version,
+                        'cve' => $adv['cve'],
+                        'fixed_version' => $adv['fixed'],
+                        'source' => 'vendor/composer/installed.json',
+                    ]
+                );
+            }
+        }
+    }
+
+    /**
+     * @param array{package: string, min: ?string, max_exclusive: ?string, max_inclusive: ?string, cve: string, severity: string, summary: string, fixed: string} $adv
+     * @return array{lower: ?string, lowerInclusive: bool, upper: ?string, upperInclusive: bool}|null
+     */
+    private function advisoryToInterval(array $adv): ?array
+    {
+        $lower = $adv['min'] !== null ? $this->normalizeCanonicalVersion($adv['min'], true, true) : null;
+        $upper = null;
+        $upperInc = false;
+
+        if ($adv['max_exclusive'] !== null) {
+            $upper = $this->normalizeCanonicalVersion($adv['max_exclusive'], true, true);
+            $upperInc = false;
+        } elseif ($adv['max_inclusive'] !== null) {
+            $upper = $this->normalizeCanonicalVersion($adv['max_inclusive'], true, true);
+            $upperInc = true;
+        }
+
+        if ($upper === null && $lower === null) {
+            return null;
+        }
+
+        return [
+            'lower' => $lower,
+            'lowerInclusive' => true,
+            'upper' => $upper,
+            'upperInclusive' => $upperInc,
+        ];
+    }
+
+    /**
+     * @return list<array{lower: ?string, lowerInclusive: bool, upper: ?string, upperInclusive: bool}>
+     */
+    private function parseComposerConstraintIntervals(string $constraint): array
+    {
+        $trimmed = trim($constraint);
+        if ($trimmed === '') {
+            return [];
+        }
+
+        $orBranches = preg_split('/\s*\|\|?\s*/', $trimmed);
+        if (!is_array($orBranches)) {
+            return [];
+        }
+
+        $intervals = [];
+        foreach ($orBranches as $branch) {
+            $branch = trim($branch);
+            if ($branch === '') {
+                continue;
+            }
+            if (preg_match('/\bas\b/i', $branch) === 1) {
+                return [];
+            }
+
+            $parsed = $this->parseConstraintAndBranch($branch);
+            if ($parsed === null || $parsed === []) {
+                return [];
+            }
+            foreach ($parsed as $interval) {
+                $intervals[] = $interval;
+            }
+        }
+
+        return $intervals;
+    }
+
+    /**
+     * @return list<array{lower: ?string, lowerInclusive: bool, upper: ?string, upperInclusive: bool}>|null
+     */
+    private function parseConstraintAndBranch(string $branch): ?array
+    {
+        $cleaned = (string) preg_replace('/@(?:stable|rc|beta|alpha|dev)\b/i', '', $branch);
+        $cleaned = trim($cleaned);
+        if ($cleaned === '') {
+            return null;
+        }
+
+        $cleaned = (string) preg_replace('/(>=|<=|==|!=|>|<|=|\^|~)\s+/', '$1', $cleaned);
+
+        // Hyphen range: `5.0 - 5.9`
+        if (preg_match('/^([^\s,]+)\s+-\s+([^\s,]+)$/', $cleaned, $hm) === 1) {
+            $low = $this->normalizeCanonicalVersion($hm[1], true);
+            if ($low === null) {
+                return null;
+            }
+            $high = $this->parseHyphenUpper($hm[2]);
+            if ($high === null) {
+                return null;
+            }
+
+            $intersected = $this->intersectVersionIntervals(
+                ['lower' => $low, 'lowerInclusive' => true, 'upper' => null, 'upperInclusive' => false],
+                $high
+            );
+
+            return $intersected !== null ? [$intersected] : [];
+        }
+
+        $tokens = preg_split('/[\s,]+/', $cleaned);
+        if (!is_array($tokens) || $tokens === []) {
+            return null;
+        }
+
+        $currentIntervals = [['lower' => null, 'lowerInclusive' => false, 'upper' => null, 'upperInclusive' => false]];
+        foreach ($tokens as $tok) {
+            $tok = trim($tok);
+            if ($tok === '') {
+                continue;
+            }
+            $tokIntervals = $this->parseSingleConstraintToken($tok);
+            if ($tokIntervals === null) {
+                return null;
+            }
+
+            $nextIntervals = [];
+            foreach ($currentIntervals as $currIv) {
+                foreach ($tokIntervals as $tokIv) {
+                    $intersected = $this->intersectVersionIntervals($currIv, $tokIv);
+                    if ($intersected !== null) {
+                        $nextIntervals[] = $intersected;
+                        if (count($nextIntervals) > 64) {
+                            return null;
+                        }
+                    }
+                }
+            }
+
+            if ($nextIntervals === []) {
+                return [];
+            }
+
+            $currentIntervals = $nextIntervals;
+        }
+
+        return $currentIntervals;
+    }
+
+    /**
+     * @return list<array{lower: ?string, lowerInclusive: bool, upper: ?string, upperInclusive: bool}>|null
+     */
+    private function parseSingleConstraintToken(string $token): ?array
+    {
+        if ($token === '*' || strtolower($token) === 'x' || $token === '*.*' || $token === '*.*.*') {
+            return [['lower' => null, 'lowerInclusive' => false, 'upper' => null, 'upperInclusive' => false]];
+        }
+
+        if (preg_match('/^(>=|<=|==|!=|>|<|=)(.+)$/', $token, $m) === 1) {
+            $op = $m[1];
+            $rawVer = trim($m[2]);
+
+            if ($this->isWildcardVersionToken($rawVer)) {
+                $wild = $this->parseWildcardConstraintToken($rawVer);
+                if ($wild === null) {
+                    return null;
+                }
+                if ($op === '=' || $op === '==') {
+                    return [$wild];
+                }
+                if ($op === '!=') {
+                    $complement = [];
+                    if ($wild['lower'] !== null) {
+                        $complement[] = [
+                            'lower' => null,
+                            'lowerInclusive' => false,
+                            'upper' => $wild['lower'],
+                            'upperInclusive' => !$wild['lowerInclusive'],
+                        ];
+                    }
+                    if ($wild['upper'] !== null) {
+                        $complement[] = [
+                            'lower' => $wild['upper'],
+                            'lowerInclusive' => !$wild['upperInclusive'],
+                            'upper' => null,
+                            'upperInclusive' => false,
+                        ];
+                    }
+
+                    return $complement;
+                }
+                if ($op === '>=') {
+                    return [['lower' => $wild['lower'], 'lowerInclusive' => true, 'upper' => null, 'upperInclusive' => false]];
+                }
+                if ($op === '<') {
+                    return [['lower' => null, 'lowerInclusive' => false, 'upper' => $wild['lower'], 'upperInclusive' => false]];
+                }
+                if ($op === '<=') {
+                    return [['lower' => null, 'lowerInclusive' => false, 'upper' => $wild['upper'], 'upperInclusive' => false]];
+                }
+                if ($op === '>') {
+                    return [['lower' => $wild['upper'], 'lowerInclusive' => true, 'upper' => null, 'upperInclusive' => false]];
+                }
+            }
+
+            $ver = $this->normalizeCanonicalVersion($rawVer, true);
+            if ($ver === null) {
+                return null;
+            }
+
+            switch ($op) {
+                case '>=':
+                    return [['lower' => $ver, 'lowerInclusive' => true, 'upper' => null, 'upperInclusive' => false]];
+                case '>':
+                    return [['lower' => $ver, 'lowerInclusive' => false, 'upper' => null, 'upperInclusive' => false]];
+                case '<=':
+                    return [['lower' => null, 'lowerInclusive' => false, 'upper' => $ver, 'upperInclusive' => true]];
+                case '<':
+                    return [['lower' => null, 'lowerInclusive' => false, 'upper' => $ver, 'upperInclusive' => false]];
+                case '=':
+                case '==':
+                    return [['lower' => $ver, 'lowerInclusive' => true, 'upper' => $ver, 'upperInclusive' => true]];
+                case '!=':
+                    return [
+                        ['lower' => null, 'lowerInclusive' => false, 'upper' => $ver, 'upperInclusive' => false],
+                        ['lower' => $ver, 'lowerInclusive' => false, 'upper' => null, 'upperInclusive' => false],
+                    ];
+            }
+        }
+
+        if (str_starts_with($token, '^')) {
+            $raw = ltrim(trim(substr($token, 1)), 'vV');
+            if (preg_match('/^(\d+)(?:\.(\d+))?(?:\.(\d+))?(?:\.(\d+))?/', $raw, $m) !== 1) {
+                return null;
+            }
+            $lower = $this->normalizeCanonicalVersion($raw, true);
+            if ($lower === null) {
+                return null;
+            }
+            $major = (int) $m[1];
+            $hasMinor = isset($m[2]) && $m[2] !== '';
+            $minor = $hasMinor ? (int) $m[2] : 0;
+            $hasPatch = isset($m[3]) && $m[3] !== '';
+            $patch = $hasPatch ? (int) $m[3] : 0;
+
+            if ($major > 0 || !$hasMinor) {
+                $upper = sprintf('%d.0.0.0-dev', $major + 1);
+            } elseif ($minor > 0 || !$hasPatch) {
+                $upper = sprintf('0.%d.0.0-dev', $minor + 1);
+            } else {
+                $upper = sprintf('0.0.%d.0-dev', $patch + 1);
+            }
+
+            return [['lower' => $lower, 'lowerInclusive' => true, 'upper' => $upper, 'upperInclusive' => false]];
+        }
+
+        if (str_starts_with($token, '~')) {
+            $raw = ltrim(trim(substr($token, 1)), 'vV');
+            if (preg_match('/^(\d+)(?:\.(\d+))?(?:\.(\d+))?(?:\.(\d+))?/', $raw, $m) !== 1) {
+                return null;
+            }
+            $lower = $this->normalizeCanonicalVersion($raw, true);
+            if ($lower === null) {
+                return null;
+            }
+            $major = (int) $m[1];
+            $hasMinor = isset($m[2]) && $m[2] !== '';
+            $minor = $hasMinor ? (int) $m[2] : 0;
+            $hasPatch = isset($m[3]) && $m[3] !== '';
+            $patch = $hasPatch ? (int) $m[3] : 0;
+            $hasBuild = isset($m[4]) && $m[4] !== '';
+
+            if ($hasBuild) {
+                $upper = sprintf('%d.%d.%d.0-dev', $major, $minor, $patch + 1);
+            } elseif ($hasPatch) {
+                $upper = sprintf('%d.%d.0.0-dev', $major, $minor + 1);
+            } else {
+                $upper = sprintf('%d.0.0.0-dev', $major + 1);
+            }
+
+            return [['lower' => $lower, 'lowerInclusive' => true, 'upper' => $upper, 'upperInclusive' => false]];
+        }
+
+        if ($this->isWildcardVersionToken($token)) {
+            $wild = $this->parseWildcardConstraintToken($token);
+
+            return $wild !== null ? [$wild] : null;
+        }
+
+        $exact = $this->normalizeCanonicalVersion($token, true);
+        if ($exact === null) {
+            return null;
+        }
+
+        return [['lower' => $exact, 'lowerInclusive' => true, 'upper' => $exact, 'upperInclusive' => true]];
+    }
+
+    private function isWildcardVersionToken(string $token): bool
+    {
+        $clean = ltrim(trim($token), 'vV');
+        if ($clean === '' || str_contains($clean, '-') || str_contains($clean, '+')) {
+            return false;
+        }
+
+        return preg_match('/(?:^|\.)[xX*](?:$|\.)/', $clean) === 1;
+    }
+
+    /**
+     * @return array{lower: ?string, lowerInclusive: bool, upper: ?string, upperInclusive: bool}|null
+     */
+    private function parseWildcardConstraintToken(string $token): ?array
+    {
+        $clean = ltrim(trim($token), 'vV');
+        $parts = explode('.', $clean);
+        $fixed = [];
+        foreach ($parts as $part) {
+            $lp = strtolower($part);
+            if ($lp === '*' || $lp === 'x') {
+                break;
+            }
+            if (!ctype_digit($part)) {
+                return null;
+            }
+            $fixed[] = (int) $part;
+        }
+        if ($fixed === []) {
+            return ['lower' => null, 'lowerInclusive' => false, 'upper' => null, 'upperInclusive' => false];
+        }
+        $count = count($fixed);
+        if ($count === 1) {
+            return ['lower' => sprintf('%d.0.0.0', $fixed[0]), 'lowerInclusive' => true, 'upper' => sprintf('%d.0.0.0-dev', $fixed[0] + 1), 'upperInclusive' => false];
+        }
+        if ($count === 2) {
+            return ['lower' => sprintf('%d.%d.0.0', $fixed[0], $fixed[1]), 'lowerInclusive' => true, 'upper' => sprintf('%d.%d.0.0-dev', $fixed[0], $fixed[1] + 1), 'upperInclusive' => false];
+        }
+
+        return ['lower' => sprintf('%d.%d.%d.0', $fixed[0], $fixed[1], $fixed[2]), 'lowerInclusive' => true, 'upper' => sprintf('%d.%d.%d.0-dev', $fixed[0], $fixed[1], $fixed[2] + 1), 'upperInclusive' => false];
+    }
+
+    /**
+     * @return array{lower: ?string, lowerInclusive: bool, upper: ?string, upperInclusive: bool}|null
+     */
+    private function parseHyphenUpper(string $rawHigh): ?array
+    {
+        $clean = ltrim(trim($rawHigh), 'vV');
+        if (preg_match('/^(\d+)(?:\.(\d+))?(?:\.(\d+))?(?:\.(\d+))?(?:[-.](.+))?$/', $clean, $m) !== 1) {
+            return null;
+        }
+        $hasMinor = isset($m[2]) && $m[2] !== '';
+        $hasPatch = isset($m[3]) && $m[3] !== '';
+        $hasExtra = isset($m[5]) && $m[5] !== '';
+
+        if (!$hasPatch && !$hasExtra) {
+            $major = (int) $m[1];
+            if (!$hasMinor) {
+                return ['lower' => null, 'lowerInclusive' => false, 'upper' => sprintf('%d.0.0.0-dev', $major + 1), 'upperInclusive' => false];
+            }
+
+            return ['lower' => null, 'lowerInclusive' => false, 'upper' => sprintf('%d.%d.0.0-dev', $major, ((int) $m[2]) + 1), 'upperInclusive' => false];
+        }
+
+        $norm = $this->normalizeCanonicalVersion($clean, true);
+        if ($norm === null) {
+            return null;
+        }
+
+        return ['lower' => null, 'lowerInclusive' => false, 'upper' => $norm, 'upperInclusive' => true];
+    }
+
+    /**
+     * @param array{lower: ?string, lowerInclusive: bool, upper: ?string, upperInclusive: bool} $a
+     * @param array{lower: ?string, lowerInclusive: bool, upper: ?string, upperInclusive: bool} $b
+     * @return array{lower: ?string, lowerInclusive: bool, upper: ?string, upperInclusive: bool}|null
+     */
+    private function intersectVersionIntervals(array $a, array $b): ?array
+    {
+        if ($a['lower'] === null) {
+            $lower = $b['lower'];
+            $lowerInc = $b['lowerInclusive'];
+        } elseif ($b['lower'] === null) {
+            $lower = $a['lower'];
+            $lowerInc = $a['lowerInclusive'];
+        } else {
+            $cmp = version_compare($a['lower'], $b['lower']);
+            if ($cmp > 0) {
+                $lower = $a['lower'];
+                $lowerInc = $a['lowerInclusive'];
+            } elseif ($cmp < 0) {
+                $lower = $b['lower'];
+                $lowerInc = $b['lowerInclusive'];
+            } else {
+                $lower = $a['lower'];
+                $lowerInc = $a['lowerInclusive'] && $b['lowerInclusive'];
+            }
+        }
+
+        if ($a['upper'] === null) {
+            $upper = $b['upper'];
+            $upperInc = $b['upperInclusive'];
+        } elseif ($b['upper'] === null) {
+            $upper = $a['upper'];
+            $upperInc = $a['upperInclusive'];
+        } else {
+            $cmp = version_compare($a['upper'], $b['upper']);
+            if ($cmp < 0) {
+                $upper = $a['upper'];
+                $upperInc = $a['upperInclusive'];
+            } elseif ($cmp > 0) {
+                $upper = $b['upper'];
+                $upperInc = $b['upperInclusive'];
+            } else {
+                $upper = $a['upper'];
+                $upperInc = $a['upperInclusive'] && $b['upperInclusive'];
+            }
+        }
+
+        if ($lower !== null && $upper !== null) {
+            $cmpBounds = version_compare($lower, $upper);
+            if ($cmpBounds > 0 || ($cmpBounds === 0 && (!$lowerInc || !$upperInc))) {
+                return null;
+            }
+        }
+
+        return ['lower' => $lower, 'lowerInclusive' => $lowerInc, 'upper' => $upper, 'upperInclusive' => $upperInc];
+    }
+
+    /**
+     * @param array{lower: ?string, lowerInclusive: bool, upper: ?string, upperInclusive: bool} $iv
+     */
+    private function isVersionInInterval(string $canonicalVersion, array $iv): bool
+    {
+        if ($iv['lower'] !== null) {
+            $cmpLow = version_compare($canonicalVersion, $iv['lower']);
+            if ($iv['lowerInclusive'] ? $cmpLow < 0 : $cmpLow <= 0) {
+                return false;
+            }
+        }
+        if ($iv['upper'] !== null) {
+            $cmpHigh = version_compare($canonicalVersion, $iv['upper']);
+            if ($iv['upperInclusive'] ? $cmpHigh > 0 : $cmpHigh >= 0) {
+                return false;
+            }
+        }
+
+        return true;
+    }
+
+    /**
+     * @param array{lower: ?string, lowerInclusive: bool, upper: ?string, upperInclusive: bool} $branch
+     * @param array{lower: ?string, lowerInclusive: bool, upper: ?string, upperInclusive: bool} $affected
+     */
+    private function isRangeCoveredByInterval(array $branch, array $affected): bool
+    {
+        if ($branch['upper'] === null) {
+            return false;
+        }
+
+        if ($affected['upper'] !== null) {
+            $cmpUpper = version_compare($branch['upper'], $affected['upper']);
+            if ($cmpUpper > 0) {
+                return false;
+            }
+            if ($cmpUpper === 0 && $branch['upperInclusive'] && !$affected['upperInclusive']) {
+                return false;
+            }
+        }
+
+        if ($affected['lower'] === null) {
+            return true;
+        }
+
+        if ($branch['lower'] !== null) {
+            $cmpLower = version_compare($branch['lower'], $affected['lower']);
+            if ($cmpLower > 0) {
+                return true;
+            }
+
+            return $cmpLower === 0 && (!$branch['lowerInclusive'] || $affected['lowerInclusive']);
+        }
+
+        $cmpOverlap = version_compare($affected['lower'], $branch['upper']);
+
+        return $cmpOverlap < 0 || ($cmpOverlap === 0 && $branch['upperInclusive'] && $affected['lowerInclusive']);
+    }
+
+    private function normalizeCanonicalVersion(string $version, bool $allowSingleMajor, bool $allowDevSuffix = false): ?string
     {
         $clean = ltrim(trim($version), 'vV');
-        if ($clean === '' || str_starts_with(strtolower($clean), 'dev-') || str_contains(strtolower($clean), '9999999')) {
+        if ($clean === '') {
             return null;
         }
         $plusPos = strpos($clean, '+');
         if ($plusPos !== false) {
             $clean = substr($clean, 0, $plusPos);
         }
-        if (preg_match('/^\d+\.\d+/', $clean) !== 1) {
+        $lowerClean = strtolower($clean);
+        if (str_starts_with($lowerClean, 'dev-') || str_contains($lowerClean, '9999999')) {
+            return null;
+        }
+        if (!$allowDevSuffix && str_ends_with($lowerClean, '-dev')) {
             return null;
         }
 
-        return $clean;
+        $pattern = $allowSingleMajor
+            ? '/^(\d+)(?:\.(\d+))?(?:\.(\d+))?(?:\.(\d+))?(?:-([0-9A-Za-z][0-9A-Za-z.-]*)|\.?((?:alpha|beta|rc|patch|pl|dev)[0-9A-Za-z.-]*))?$/i'
+            : '/^(\d+)\.(\d+)(?:\.(\d+))?(?:\.(\d+))?(?:-([0-9A-Za-z][0-9A-Za-z.-]*)|\.?((?:alpha|beta|rc|patch|pl|dev)[0-9A-Za-z.-]*))?$/i';
+
+        if (preg_match($pattern, $clean, $m) !== 1) {
+            return null;
+        }
+
+        $major = (int) $m[1];
+        $minor = isset($m[2]) && $m[2] !== '' ? (int) $m[2] : 0;
+        $patch = isset($m[3]) && $m[3] !== '' ? (int) $m[3] : 0;
+        $build = isset($m[4]) && $m[4] !== '' ? (int) $m[4] : 0;
+        $pre = '';
+        if (isset($m[5]) && $m[5] !== '') {
+            $pre = '-' . $m[5];
+        } elseif (isset($m[6]) && $m[6] !== '') {
+            $pre = '-' . $m[6];
+        }
+
+        return sprintf('%d.%d.%d.%d%s', $major, $minor, $patch, $build, $pre);
     }
 
     /**
@@ -1277,7 +2468,7 @@ final class DependencySupplyChainRule extends AbstractRule
 
     private function hasLiveComposerAudit(ScanTarget $target, ScanContext $context): bool
     {
-        $normTarget = ltrim(str_replace('\\', '/', $target->relativePath), './');
+        $targetDir = $this->composerProjectDir($target->relativePath);
 
         foreach ($context->targetsByPath as $candidate) {
             if (
@@ -1285,14 +2476,71 @@ final class DependencySupplyChainRule extends AbstractRule
                 || $candidate->type === TargetType::composerAudit()
                 || $candidate->type->value === TargetType::COMPOSER_AUDIT
             ) {
-                $normCandidate = ltrim(str_replace('\\', '/', $candidate->relativePath), './');
-                if ($normCandidate === $normTarget) {
+                if ($this->composerProjectDir($candidate->relativePath) === $targetDir) {
                     return true;
                 }
             }
         }
 
         return false;
+    }
+
+    private function hasSiblingComposerLock(ScanTarget $target, ScanContext $context): bool
+    {
+        $targetDir = $this->composerProjectDir($target->relativePath);
+        $expectedLock = $targetDir === '' ? 'composer.lock' : ($targetDir . '/composer.lock');
+
+        foreach ($context->targetsByPath as $candidate) {
+            if (!$candidate->isFile()) {
+                continue;
+            }
+            $normCandidate = strtolower(ltrim(str_replace('\\', '/', $candidate->relativePath), './'));
+            if ($normCandidate === $expectedLock) {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    private function composerProjectDir(string $relativePath): string
+    {
+        $norm = strtolower(ltrim(str_replace('\\', '/', $relativePath), './'));
+        if ($norm === 'vendor/composer/installed.json') {
+            return '';
+        }
+        $installedSuffix = '/vendor/composer/installed.json';
+        if (str_ends_with($norm, $installedSuffix)) {
+            return substr($norm, 0, -strlen($installedSuffix));
+        }
+
+        $dir = dirname($norm);
+
+        return ($dir === '.' || $dir === '/' || $dir === '') ? '' : trim($dir, '/');
+    }
+
+    private function isAbsolutePath(string $path): bool
+    {
+        return str_starts_with($path, '/')
+            || str_starts_with($path, '\\')
+            || (strlen($path) >= 3 && ctype_alpha($path[0]) && $path[1] === ':' && ($path[2] === '/' || $path[2] === '\\'));
+    }
+
+    private function isPathWithin(string $path, string $dir): bool
+    {
+        $normPath = str_replace('\\', '/', $path);
+        $normDir = rtrim(str_replace('\\', '/', $dir), '/');
+
+        if (DIRECTORY_SEPARATOR === '\\') {
+            $normPath = strtolower($normPath);
+            $normDir = strtolower($normDir);
+        }
+
+        if ($normDir === '') {
+            return str_starts_with($normPath, '/');
+        }
+
+        return $normPath === $normDir || str_starts_with($normPath, $normDir . '/');
     }
 
     /**

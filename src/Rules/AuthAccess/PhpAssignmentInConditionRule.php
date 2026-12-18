@@ -74,9 +74,74 @@ use SentinelAudit\Core\Severity;
  */
 final class PhpAssignmentInConditionRule extends AbstractRule
 {
-    private const AUTH_METHOD_NAME_REGEX = '/^(?:can|cannot|is_?admin|is_?owner|is_?allowed|is_?authorized|authorize|has_?permission|has_?role|check_?auth|allow|deny)/i';
+    private const AUTH_METHOD_NAME_REGEX = '/^(?:can|cannot|is_?admin|is_?owner|is_?allowed|is_?authorized|authorize|authenticate|verify|check|has_?permission|has_?role|allow|deny)/i';
 
     private const NON_BOOLEAN_GETTER_REGEX = '/^(?:get|build|load|fetch|resolve|make|create)/i';
+
+    /** @var list<string> Standard PHP parser/IO/fetch functions commonly used in intentional assign-and-check idioms */
+    private const SAFE_ASSIGN_AND_CHECK_FUNCS = [
+        'parse_url',
+        'fgets',
+        'fread',
+        'readdir',
+        'fgetcsv',
+        'strpos',
+        'stripos',
+        'strrpos',
+        'strripos',
+        'preg_match',
+        'preg_match_all',
+        'json_decode',
+        'realpath',
+        'getenv',
+        'filter_var',
+    ];
+
+    /** @var list<string> Functions safe for in-place parameter transformation (`if (! $url = parse_url($url))`) */
+    private const IN_PLACE_TRANSFORM_FUNCS = [
+        'parse_url',
+        'realpath',
+        'filter_var',
+        'json_decode',
+    ];
+
+    /** @var list<string> PDOStatement / DB cursor fetch methods commonly used in assign-and-check idioms */
+    private const SAFE_FETCH_METHODS = [
+        'fetch',
+        'fetchall',
+        'fetchcolumn',
+        'fetchobject',
+        'fetchassoc',
+        'fetcharray',
+        'fetchrow',
+        'fetchnumeric',
+        'fetchone',
+        'fetchbound',
+    ];
+
+    /** @var list<string> Variable name tokens indicating an auth/role/permission/admin/access/secret/credential variable */
+    private const AUTH_VAR_TOKENS = [
+        'auth', 'authorized', 'authenticated', 'authorize',
+        'role', 'roles',
+        'perm', 'perms', 'permission', 'permissions',
+        'admin', 'admins', 'superadmin',
+        'access', 'allowed', 'allow',
+        'owner', 'ownership',
+        'grant', 'granted',
+        'privilege', 'privileges', 'privileged',
+        'secret', 'token', 'key', 'apikey', 'api_key',
+        'password', 'passwd', 'pwd',
+        'hash', 'signature', 'sig', 'hmac', 'digest',
+        'bearer', 'jwt', 'nonce', 'otp',
+    ];
+
+    /** @var list<string> Unambiguous security stems matched as substrings even without word separators (e.g. $webhooksecret) */
+    private const AUTH_VAR_SUBSTRINGS = [
+        'secret', 'token', 'apikey', 'api_key',
+        'password', 'passwd', 'signature',
+        'hmac', 'digest', 'bearer',
+        'superadmin', 'permission', 'privilege',
+    ];
 
     public function id(): string
     {
@@ -137,6 +202,7 @@ final class PhpAssignmentInConditionRule extends AbstractRule
             'scopeName' => null,
             'returnType' => null,
             'inAuthGate' => false,
+            'paramVars' => [],
         ];
         $definedVars = [];
 
@@ -181,14 +247,16 @@ final class PhpAssignmentInConditionRule extends AbstractRule
             }
 
             if ($stmt instanceof Function_) {
+                $fnParams = $this->extractParamNames($stmt->getParams());
                 $fnCtx = [
                     'inPoliciesFile' => $ctx['inPoliciesFile'],
                     'className' => null,
                     'scopeName' => $stmt->name->toString(),
                     'returnType' => $stmt->returnType,
                     'inAuthGate' => false,
+                    'paramVars' => $fnParams,
                 ];
-                $fnDefined = $this->extractParamNames($stmt->getParams());
+                $fnDefined = $fnParams;
                 $this->walkStatements($stmt->stmts, $fnCtx, $fnDefined, $target, $findings, $flaggedLines);
                 continue;
             }
@@ -367,14 +435,16 @@ final class PhpAssignmentInConditionRule extends AbstractRule
             if ($stmts === null) {
                 continue;
             }
+            $methodParams = $this->extractParamNames($method->getParams());
             $methodCtx = [
                 'inPoliciesFile' => $ctx['inPoliciesFile'],
                 'className' => $className,
                 'scopeName' => $method->name->toString(),
                 'returnType' => $method->returnType,
                 'inAuthGate' => false,
+                'paramVars' => $methodParams,
             ];
-            $methodDefined = $this->extractParamNames($method->getParams());
+            $methodDefined = $methodParams;
             $this->walkStatements($stmts, $methodCtx, $methodDefined, $target, $findings, $flaggedLines);
         }
     }
@@ -400,31 +470,38 @@ final class PhpAssignmentInConditionRule extends AbstractRule
         }
 
         if ($node instanceof Closure) {
+            $closureParams = $this->extractParamNames($node->getParams());
+            $closureDefined = $closureParams;
+            foreach ($node->uses as $useVar) {
+                if ($useVar->var instanceof Variable && is_string($useVar->var->name)) {
+                    $closureDefined[$useVar->var->name] = true;
+                    if (isset($ctx['paramVars'][$useVar->var->name])) {
+                        $closureParams[$useVar->var->name] = true;
+                    }
+                }
+            }
             $closureCtx = [
                 'inPoliciesFile' => $ctx['inPoliciesFile'],
                 'className' => $ctx['className'],
                 'scopeName' => null,
                 'returnType' => $node->returnType,
                 'inAuthGate' => $ctx['inAuthGate'],
+                'paramVars' => $closureParams,
             ];
-            $closureDefined = $this->extractParamNames($node->getParams());
-            foreach ($node->uses as $useVar) {
-                if ($useVar->var instanceof Variable && is_string($useVar->var->name)) {
-                    $closureDefined[$useVar->var->name] = true;
-                }
-            }
             $this->walkStatements($node->stmts, $closureCtx, $closureDefined, $target, $findings, $flaggedLines);
 
             return;
         }
 
         if ($node instanceof ArrowFunction) {
+            $arrowParams = array_merge($ctx['paramVars'], $this->extractParamNames($node->getParams()));
             $arrowCtx = [
                 'inPoliciesFile' => $ctx['inPoliciesFile'],
                 'className' => $ctx['className'],
                 'scopeName' => null,
                 'returnType' => $node->returnType,
                 'inAuthGate' => $ctx['inAuthGate'],
+                'paramVars' => $arrowParams,
             ];
             $this->checkArrowReturnExpr($node->expr, $arrowCtx, $target, $findings, $flaggedLines);
             $arrowDefined = array_merge($definedVars, $this->extractParamNames($node->getParams()));
@@ -536,9 +613,10 @@ final class PhpAssignmentInConditionRule extends AbstractRule
         array &$flaggedLines
     ): void {
         $isAuthContext = $this->isAuthOrPolicyContext($ctx);
+        $paramVars = $ctx['paramVars'] ?? [];
 
         foreach ($this->extractDirectAssignments($cond) as $assign) {
-            if ($this->isIdiomaticAssignAndCheck($assign, $isAuthContext, $definedVarsBefore)) {
+            if ($this->isIdiomaticAssignAndCheck($assign, $isAuthContext, $definedVarsBefore, $paramVars)) {
                 continue;
             }
 
@@ -637,23 +715,35 @@ final class PhpAssignmentInConditionRule extends AbstractRule
     }
 
     /**
-     * Recognizes idiomatic PHP fresh local assign-and-check (`if ($var = someFunc())`,
-     * `if (!($var = parse_url(...)))`, `if ($var = Model::where(...)->first())`) outside
-     * Policies and authorization gates.
+     * Recognizes idiomatic PHP assign-and-check expressions:
+     *  - Standard PHP parser/IO/fetch functions (`if (!$url = parse_url($url))`, `if ($line = fgets($fh))`,
+     *    `if ($row = $stmt->fetch())`, etc.) ONLY outside auth/verification/policy contexts and ONLY when
+     *    the assigned variable is NOT an auth/secret/token/key/password/signature variable. When overwriting
+     *    a function/method parameter, ONLY in-place transformations of that same parameter (e.g.
+     *    `if (! $url = parse_url($url))`) are exempted — never `getenv(...)` parameter overwrites.
+     *  - Fresh local assign-and-check (`if ($var = someFunc())`, `if ($var = Model::where(...)->first())`)
+     *    outside Policies, authorization gates, and auth/verification methods.
      *
      * @param array<string, bool> $definedVarsBefore
+     * @param array<string, bool> $paramVars
      */
-    private function isIdiomaticAssignAndCheck(Assign $assign, bool $isAuthContext, array $definedVarsBefore): bool
-    {
-        if ($isAuthContext) {
-            return false;
-        }
-
+    private function isIdiomaticAssignAndCheck(
+        Assign $assign,
+        bool $isAuthContext,
+        array $definedVarsBefore,
+        array $paramVars
+    ): bool {
         if (!$assign->var instanceof Variable || !is_string($assign->var->name)) {
             return false;
         }
 
-        if (isset($definedVarsBefore[$assign->var->name])) {
+        $varName = $assign->var->name;
+
+        if ($this->isAuthVariableName($varName)) {
+            return false;
+        }
+
+        if ($isAuthContext) {
             return false;
         }
 
@@ -662,11 +752,126 @@ final class PhpAssignmentInConditionRule extends AbstractRule
             $rhs = $rhs->expr;
         }
 
+        if ($this->isSafeParserIoFetchCall($rhs)) {
+            if (isset($paramVars[$varName])) {
+                return $this->isInPlaceTransformOfVar($rhs, $varName);
+            }
+
+            return true;
+        }
+
+        if (isset($definedVarsBefore[$varName])) {
+            return false;
+        }
+
         return $rhs instanceof FuncCall
             || $rhs instanceof MethodCall
             || $rhs instanceof NullsafeMethodCall
             || $rhs instanceof StaticCall
             || $rhs instanceof New_;
+    }
+
+    private function isInPlaceTransformOfVar(Expr $rhs, string $varName): bool
+    {
+        if (!$rhs instanceof FuncCall || !$rhs->name instanceof Name) {
+            return false;
+        }
+        if (method_exists($rhs, 'isFirstClassCallable') && $rhs->isFirstClassCallable()) {
+            return false;
+        }
+        $fn = strtolower($rhs->name->getLast());
+        if (!in_array($fn, self::IN_PLACE_TRANSFORM_FUNCS, true)) {
+            return false;
+        }
+
+        $args = $rhs->getArgs();
+        if (!isset($args[0])) {
+            return false;
+        }
+
+        return $this->exprReferencesVar($args[0]->value, $varName);
+    }
+
+    private function exprReferencesVar(Node $node, string $varName): bool
+    {
+        if ($node instanceof Variable && is_string($node->name)) {
+            return $node->name === $varName;
+        }
+
+        foreach ($node->getSubNodeNames() as $subName) {
+            $sub = $node->$subName;
+            if ($sub instanceof Node && $this->exprReferencesVar($sub, $varName)) {
+                return true;
+            }
+            if (is_array($sub)) {
+                foreach ($sub as $item) {
+                    if ($item instanceof Node && $this->exprReferencesVar($item, $varName)) {
+                        return true;
+                    }
+                }
+            }
+        }
+
+        return false;
+    }
+
+    private function isSafeParserIoFetchCall(Expr $rhs): bool
+    {
+        if ($rhs instanceof FuncCall && $rhs->name instanceof Name) {
+            $fn = strtolower($rhs->name->getLast());
+            if (in_array($fn, self::SAFE_ASSIGN_AND_CHECK_FUNCS, true)) {
+                return true;
+            }
+            if (str_starts_with($fn, 'mysqli_fetch_') || str_starts_with($fn, 'pg_fetch_')) {
+                return true;
+            }
+
+            return false;
+        }
+
+        if (($rhs instanceof MethodCall || $rhs instanceof NullsafeMethodCall) && $rhs->name instanceof Identifier) {
+            $method = strtolower($rhs->name->toString());
+
+            return in_array($method, self::SAFE_FETCH_METHODS, true)
+                || str_starts_with($method, 'fetch_');
+        }
+
+        return false;
+    }
+
+    private function isAuthVariableName(string $varName): bool
+    {
+        $normalized = (string) preg_replace('/([a-z0-9])([A-Z])/', '$1_$2', $varName);
+        $normalized = strtolower((string) preg_replace('/([A-Z]+)([A-Z][a-z])/', '$1_$2', $normalized));
+
+        if (in_array($normalized, self::AUTH_VAR_TOKENS, true)) {
+            return true;
+        }
+
+        foreach (self::AUTH_VAR_SUBSTRINGS as $stem) {
+            if (str_contains($normalized, $stem)) {
+                return true;
+            }
+        }
+
+        $tokens = array_values(array_filter(
+            explode('_', $normalized),
+            static function (string $t): bool {
+                return $t !== '';
+            }
+        ));
+
+        foreach ($tokens as $tok) {
+            if (in_array($tok, self::AUTH_VAR_TOKENS, true)) {
+                return true;
+            }
+        }
+
+        if (count($tokens) >= 2 && in_array($tokens[0], ['can', 'cannot'], true)) {
+            return true;
+        }
+
+        return false;
     }
 
     /**

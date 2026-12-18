@@ -82,15 +82,34 @@ final class ScanTarget
     /**
      * @param array<string, string>|null $ini
      */
-    public static function phpRuntime(?string $version = null, ?string $sapi = null, ?array $ini = null): self
-    {
-        $resolvedIni = $ini ?? [
-            'cgi.fix_pathinfo' => (string) ini_get('cgi.fix_pathinfo'),
-            'session.upload_progress.enabled' => (string) ini_get('session.upload_progress.enabled'),
-            'session.save_handler' => (string) ini_get('session.save_handler'),
-            'opcache.jit' => (string) ini_get('opcache.jit'),
-            'opcache.jit_buffer_size' => (string) ini_get('opcache.jit_buffer_size'),
+    public static function phpRuntime(
+        ?string $version = null,
+        ?string $sapi = null,
+        ?array $ini = null,
+        ?string $source = null
+    ): self {
+        if ($ini !== null) {
+            $resolvedIni = $ini;
+        } elseif ($source !== null) {
+            $resolvedIni = [];
+        } else {
+            $resolvedIni = [
+                'cgi.fix_pathinfo' => (string) ini_get('cgi.fix_pathinfo'),
+                'session.upload_progress.enabled' => (string) ini_get('session.upload_progress.enabled'),
+                'session.save_handler' => (string) ini_get('session.save_handler'),
+                'opcache.jit' => (string) ini_get('opcache.jit'),
+                'opcache.jit_buffer_size' => (string) ini_get('opcache.jit_buffer_size'),
+            ];
+        }
+
+        $phpMeta = [
+            'version' => $version ?? PHP_VERSION,
+            'sapi' => $sapi ?? ($source !== null ? 'external' : PHP_SAPI),
+            'ini' => $resolvedIni,
         ];
+        if ($source !== null) {
+            $phpMeta['source'] = $source;
+        }
 
         return new self(
             'runtime://php',
@@ -99,11 +118,7 @@ final class ScanTarget
             'php-runtime',
             '',
             [
-                'php' => [
-                    'version' => $version ?? PHP_VERSION,
-                    'sapi' => $sapi ?? PHP_SAPI,
-                    'ini' => $resolvedIni,
-                ],
+                'php' => $phpMeta,
             ]
         );
     }

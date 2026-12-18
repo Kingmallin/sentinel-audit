@@ -59,18 +59,29 @@ final class LiveExposedSensitivePathRule extends AbstractRule
             return [];
         }
 
-        $path = strtolower((string) ($target->metadata['probe_path'] ?? ''));
+        $rawPath = (string) ($target->metadata['probe_path'] ?? '');
+        $path = $this->normalizeProbePath($rawPath);
         $body = $target->content;
         $url = (string) ($target->metadata['url'] ?? $target->identifier);
+        $looksLikeHtml = $this->looksLikeHtmlPage($body);
 
         $match = null;
-        if (str_ends_with($path, '/.env') && preg_match('/^\s*(?:APP_KEY|DB_PASSWORD|DB_HOST|APP_ENV|JWT_SECRET)=/m', $body) === 1) {
+        if (
+            str_ends_with($path, '/.env')
+            && !$looksLikeHtml
+            && preg_match('/^\s*(?:APP_KEY|DB_PASSWORD|DB_HOST|APP_ENV|JWT_SECRET|AWS_SECRET_ACCESS_KEY)=/m', $body) === 1
+        ) {
+            $isBypassPath = $rawPath !== '' && strtolower($rawPath) !== '/.env';
             $match = [
                 'severity' => Severity::critical(),
-                'detail' => 'Environment file (/.env) is publicly downloadable and exposes live credentials/secrets.',
-                'fix' => 'Configure your web server root to public/ and deny access to dotfiles (/.env, /.git). Rotate all exposed secrets immediately.',
+                'detail' => $isBypassPath
+                    ? sprintf('Environment file is publicly downloadable via encoded or unnormalized path (%s) and exposes live credentials/secrets.', $rawPath)
+                    : 'Environment file (/.env) is publicly downloadable and exposes live credentials/secrets.',
+                'fix' => $isBypassPath
+                    ? 'Configure your web server root to public/, enforce dotfile deny rules after URI normalization (keep Nginx merge_slashes on; add trailing slashes to location/alias pairs; block encoded dot-segments at reverse proxies), and rotate all exposed secrets immediately.'
+                    : 'Configure your web server root to public/ and deny access to dotfiles (/.env, /.git). Rotate all exposed secrets immediately.',
             ];
-        } elseif (str_ends_with($path, '/.git/head') && preg_match('/^ref:\s+refs\/heads\//m', $body) === 1) {
+        } elseif (str_ends_with($path, '/.git/head') && !$looksLikeHtml && preg_match('/^ref:\s+refs\/heads\//m', $body) === 1) {
             $match = [
                 'severity' => Severity::critical(),
                 'detail' => 'Git repository metadata (/.git/HEAD) is publicly accessible, enabling full source code extraction.',
@@ -82,19 +93,19 @@ final class LiveExposedSensitivePathRule extends AbstractRule
                 'detail' => 'phpinfo() output is publicly reachable, exposing PHP configuration, paths, and environment variables.',
                 'fix' => 'Delete phpinfo.php from the server immediately.',
             ];
-        } elseif (str_ends_with($path, '/composer.json') && str_contains($body, '"require"') && str_starts_with(ltrim($body), '{')) {
+        } elseif (str_ends_with($path, '/composer.json') && !$looksLikeHtml && str_contains($body, '"require"') && str_starts_with(ltrim($body), '{')) {
             $match = [
                 'severity' => Severity::medium(),
                 'detail' => 'composer.json is publicly downloadable, revealing exact backend package versions for targeted exploits.',
                 'fix' => 'Point the web server document root to public/ so project root files cannot be fetched.',
             ];
-        } elseif (str_contains($path, 'laravel.log') && preg_match('/\[\d{4}-\d{2}-\d{2}\s+\d{2}:\d{2}:\d{2}\]\s+\w+\.(?:ERROR|CRITICAL|WARNING|INFO):/', $body) === 1) {
+        } elseif (str_contains($path, 'laravel.log') && !$looksLikeHtml && preg_match('/\[\d{4}-\d{2}-\d{2}\s+\d{2}:\d{2}:\d{2}\]\s+\w+\.(?:ERROR|CRITICAL|WARNING|INFO):/', $body) === 1) {
             $match = [
                 'severity' => Severity::critical(),
                 'detail' => 'Application log file (laravel.log) is publicly accessible and may contain stack traces, tokens, or PII.',
                 'fix' => 'Move storage/ outside the webroot and deny direct HTTP access to /storage/logs/.',
             ];
-        } elseif (str_contains($path, '_ignition/health-check') && str_contains($body, 'can_execute_commands')) {
+        } elseif (str_contains($path, '_ignition/health-check') && !$looksLikeHtml && str_contains($body, 'can_execute_commands')) {
             $match = [
                 'severity' => Severity::critical(),
                 'detail' => 'Laravel Ignition debug endpoint (/_ignition/health-check) is enabled and reachable in a live deployment.',
@@ -120,7 +131,61 @@ final class LiveExposedSensitivePathRule extends AbstractRule
             sprintf('GET %s -> HTTP %d', $url, $status),
             $match['severity'],
             null,
-            ['probe_path' => $path, 'status' => $status],
+            ['probe_path' => $rawPath !== '' ? $rawPath : $path, 'normalized_path' => $path, 'status' => $status],
         )];
+    }
+
+    /**
+     * Normalizes an HTTP probe path (up to 2 passes of rawurldecode, matrix parameter stripping,
+     * slash normalization, and dot-segment collapse) so encoded/unnormalized dotfile bypass probes
+     * cleanly match their target signature checks.
+     */
+    private function normalizeProbePath(string $rawPath): string
+    {
+        $clean = $rawPath;
+        $qPos = strpos($clean, '?');
+        if ($qPos !== false) {
+            $clean = substr($clean, 0, $qPos);
+        }
+        $hPos = strpos($clean, '#');
+        if ($hPos !== false) {
+            $clean = substr($clean, 0, $hPos);
+        }
+
+        for ($i = 0; $i < 2; $i++) {
+            $next = rawurldecode($clean);
+            if ($next === $clean) {
+                break;
+            }
+            $clean = $next;
+        }
+
+        $clean = strtolower(str_replace('\\', '/', $clean));
+        $segments = explode('/', $clean);
+        $stack = [];
+
+        foreach ($segments as $seg) {
+            $semiPos = strpos($seg, ';');
+            if ($semiPos !== false) {
+                $seg = substr($seg, 0, $semiPos);
+            }
+            if ($seg === '' || $seg === '.') {
+                continue;
+            }
+            if ($seg === '..') {
+                array_pop($stack);
+                continue;
+            }
+            $stack[] = $seg;
+        }
+
+        return '/' . implode('/', $stack);
+    }
+
+    private function looksLikeHtmlPage(string $body): bool
+    {
+        $head = ltrim(substr($body, 0, 2048));
+
+        return preg_match('/<!doctype\s+html\b|<html[\s>]/i', $head) === 1;
     }
 }

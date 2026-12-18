@@ -389,7 +389,7 @@ final class ConfigLoader
                 unset($decoded['live']['sensitive_paths']);
             }
 
-            foreach (['verify_tls', 'check_sensitive_paths', 'check_reflected_xss'] as $boolLiveKey) {
+            foreach (['verify_tls', 'check_sensitive_paths', 'check_reflected_xss', 'check_traversal_probes'] as $boolLiveKey) {
                 if (array_key_exists($boolLiveKey, $decoded['live'])) {
                     if (!(bool) $decoded['live'][$boolLiveKey]) {
                         $this->lastStrippedAutoKeys[] = 'live.' . $boolLiveKey;
@@ -407,6 +407,18 @@ final class ConfigLoader
                 $this->lastStrippedAutoKeys[] = 'composer_audit';
             }
             $decoded['composer_audit'] = false;
+        }
+
+        // Never let an untrusted auto-discovered sentinel.json spoof target_php_version and hide local PHP runtime CVEs/INI findings
+        if (array_key_exists('target_php_version', $decoded)) {
+            $rawTargetPhp = $decoded['target_php_version'];
+            if (
+                (is_string($rawTargetPhp) && trim($rawTargetPhp) !== '')
+                || ($rawTargetPhp !== null && !is_string($rawTargetPhp))
+            ) {
+                $this->lastStrippedAutoKeys[] = 'target_php_version';
+            }
+            unset($decoded['target_php_version']);
         }
 
         // Never load untrusted PCRE custom_rules from an auto-discovered sentinel.json (prevents ReDoS)

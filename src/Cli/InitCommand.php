@@ -51,7 +51,7 @@ final class InitCommand extends Command
         if (!$dryRun && is_file($dest) && !(bool) $input->getOption('force')) {
             $output->writeln(sprintf('<error>Config file already exists at %s. Use --force to overwrite.</error>', $dest));
 
-            return Command::FAILURE;
+            return 1;
         }
 
         if ($noDetect) {
@@ -74,7 +74,7 @@ final class InitCommand extends Command
             $output->writeln(sprintf('<comment>Dry run — configuration preview for %s (not written):</comment>', $dest));
             $output->write($content);
 
-            return Command::SUCCESS;
+            return 0;
         }
 
         $dir = dirname($dest);
@@ -92,7 +92,7 @@ final class InitCommand extends Command
             $output->writeln('<comment>Note: PHP config files are not auto-discovered by the standalone CLI; pass --config=' . $dest . ' explicitly.</comment>');
         }
 
-        return Command::SUCCESS;
+        return 0;
     }
 
     /**

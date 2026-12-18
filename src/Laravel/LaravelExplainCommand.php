@@ -28,7 +28,7 @@ final class LaravelExplainCommand extends Command
         $registry = DefaultRuleSet::createRegistry($config);
         $explainer = new RuleExplainer();
 
-        $doc = $explainer->explain($ruleId, $registry, $config);
+        $doc = $explainer->explain($ruleId, $registry, $config, $this->resolveBundledDocsDir());
         if ($doc === null) {
             $suggestions = $explainer->suggestClosest($ruleId, $registry, 3);
             if ($asJson) {
@@ -37,7 +37,7 @@ final class LaravelExplainCommand extends Command
                     'suggestions' => $suggestions,
                 ], JSON_PRETTY_PRINT | JSON_UNESCAPED_SLASHES | JSON_INVALID_UTF8_SUBSTITUTE | JSON_THROW_ON_ERROR));
 
-                return self::FAILURE;
+                return 1;
             }
 
             $this->error(sprintf('Unknown rule "%s".', $ruleId));
@@ -48,16 +48,16 @@ final class LaravelExplainCommand extends Command
                 }
             }
 
-            return self::FAILURE;
+            return 1;
         }
 
         if ($asJson) {
             $this->line(json_encode($doc, JSON_PRETTY_PRINT | JSON_UNESCAPED_SLASHES | JSON_INVALID_UTF8_SUBSTITUTE | JSON_THROW_ON_ERROR));
 
-            return self::SUCCESS;
+            return 0;
         }
 
-        $this->newLine();
+        $this->line('');
         $this->info(sprintf('%s — %s', $doc['id'], $doc['title']));
         $this->line(str_repeat('─', 72));
         $this->line(sprintf('Pack:      %s (%s)', $doc['category_label'], $doc['category']));
@@ -78,12 +78,12 @@ final class LaravelExplainCommand extends Command
             $this->line('OWASP:     ' . $owaspLine);
         }
 
-        $this->newLine();
+        $this->line('');
         $this->comment('Description:');
         $this->line('  ' . $doc['description']);
 
         if ($doc['what_it_catches'] !== $doc['description']) {
-            $this->newLine();
+            $this->line('');
             $this->comment('What it catches:');
             foreach (explode("\n", $doc['what_it_catches']) as $line) {
                 $this->line('  ' . $line);
@@ -91,7 +91,7 @@ final class LaravelExplainCommand extends Command
         }
 
         if ($doc['vulnerable_example'] !== null && $doc['vulnerable_example'] !== '') {
-            $this->newLine();
+            $this->line('');
             $this->comment('Vulnerable example:');
             foreach (explode("\n", $doc['vulnerable_example']) as $line) {
                 $this->line('  ' . $line);
@@ -99,7 +99,7 @@ final class LaravelExplainCommand extends Command
         }
 
         if ($doc['safe_example'] !== null && $doc['safe_example'] !== '') {
-            $this->newLine();
+            $this->line('');
             $this->comment('Safe example:');
             foreach (explode("\n", $doc['safe_example']) as $line) {
                 $this->line('  ' . $line);
@@ -107,7 +107,7 @@ final class LaravelExplainCommand extends Command
         }
 
         if ($doc['options'] !== []) {
-            $this->newLine();
+            $this->line('');
             $this->comment('Active options:');
             $optsJson = json_encode($doc['options'], JSON_PRETTY_PRINT | JSON_UNESCAPED_SLASHES | JSON_INVALID_UTF8_SUBSTITUTE | JSON_THROW_ON_ERROR);
             foreach (explode("\n", $optsJson) as $line) {
@@ -115,11 +115,28 @@ final class LaravelExplainCommand extends Command
             }
         }
 
-        $this->newLine();
+        $this->line('');
         $this->comment('Inline suppression:');
         $this->line('  ' . $doc['ignore_example']);
-        $this->newLine();
+        $this->line('');
 
-        return self::SUCCESS;
+        return 0;
+    }
+
+    private function resolveBundledDocsDir(): ?string
+    {
+        if (class_exists(\Phar::class)) {
+            $pharRoot = \Phar::running(true);
+            if ($pharRoot !== '') {
+                $pharDocs = rtrim($pharRoot, '/') . '/docs/vulnerabilities';
+                if (is_dir($pharDocs)) {
+                    return $pharDocs;
+                }
+            }
+        }
+
+        $localDocs = dirname(__DIR__, 2) . DIRECTORY_SEPARATOR . 'docs' . DIRECTORY_SEPARATOR . 'vulnerabilities';
+
+        return is_dir($localDocs) ? $localDocs : null;
     }
 }

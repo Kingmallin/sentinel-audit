@@ -279,19 +279,34 @@ final class PhpRuntimeCveRule extends AbstractRule
         }
 
         $findings = [];
-        $version = is_string($php['version'] ?? null) ? $php['version'] : '';
+        $version = is_string($php['version'] ?? null) ? trim($php['version']) : '';
         $sapi = is_string($php['sapi'] ?? null) ? strtolower($php['sapi']) : '';
         $ini = is_array($php['ini'] ?? null) ? $php['ini'] : [];
+        $source = is_string($php['source'] ?? null) && trim($php['source']) !== '' ? trim($php['source']) : null;
 
         $versionFindings = [];
         if ($version !== '') {
+            if ($source === 'cli:--php-version') {
+                $sourceLabel = sprintf('Target PHP runtime (--php-version: %s)', $version);
+                $snippet = sprintf('--php-version=%s', $version);
+            } elseif ($source === 'config:target_php_version') {
+                $sourceLabel = sprintf('Target PHP runtime (target_php_version: %s)', $version);
+                $snippet = sprintf('target_php_version=%s', $version);
+            } elseif ($source !== null) {
+                $sourceLabel = sprintf('Target PHP runtime (%s: %s)', $source, $version);
+                $snippet = sprintf('PHP %s (%s)', $version, $source);
+            } else {
+                $sourceLabel = sprintf('Active PHP runtime (%s)', $sapi !== '' ? $sapi : 'php');
+                $snippet = sprintf('PHP %s (%s)', $version, $sapi !== '' ? $sapi : 'cli');
+            }
+
             $versionFindings = $this->evaluatePhpVersion(
                 $version,
-                sprintf('Active PHP runtime (%s)', $sapi !== '' ? $sapi : 'php'),
+                $sourceLabel,
                 $target,
                 null,
-                sprintf('PHP %s (%s)', $version, $sapi !== '' ? $sapi : 'cli'),
-                $minVersions,
+                $snippet,
+                $minVersions
             );
             $findings = array_merge($findings, $versionFindings);
         }

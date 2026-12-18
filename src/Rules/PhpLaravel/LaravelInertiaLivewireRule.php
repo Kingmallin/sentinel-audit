@@ -10,9 +10,16 @@ use PhpParser\Node\Expr;
 use PhpParser\Node\Expr\Array_;
 use PhpParser\Node\Expr\ArrowFunction;
 use PhpParser\Node\Expr\Assign;
+use PhpParser\Node\Expr\BinaryOp;
 use PhpParser\Node\Expr\BinaryOp\Coalesce;
+use PhpParser\Node\Expr\BinaryOp\Concat;
+use PhpParser\Node\Expr\BooleanNot;
+use PhpParser\Node\Expr\Cast;
 use PhpParser\Node\Expr\Closure;
+use PhpParser\Node\Expr\Empty_;
 use PhpParser\Node\Expr\FuncCall;
+use PhpParser\Node\Expr\Isset_;
+use PhpParser\Node\Expr\Match_;
 use PhpParser\Node\Expr\MethodCall;
 use PhpParser\Node\Expr\New_;
 use PhpParser\Node\Expr\NullsafeMethodCall;
@@ -22,8 +29,12 @@ use PhpParser\Node\Expr\StaticCall;
 use PhpParser\Node\Expr\Ternary;
 use PhpParser\Node\Expr\Variable;
 use PhpParser\Node\Identifier;
+use PhpParser\Node\InterpolatedStringPart;
 use PhpParser\Node\Name;
+use PhpParser\Node\NullableType;
+use PhpParser\Node\Scalar\InterpolatedString;
 use PhpParser\Node\Scalar\String_;
+use PhpParser\Node\UnionType;
 use PhpParser\Node\Stmt\Class_;
 use PhpParser\Node\Stmt\ClassMethod;
 use PhpParser\Node\Stmt\Do_;
@@ -43,6 +54,7 @@ use SentinelAudit\Core\Finding;
 use SentinelAudit\Core\ScanContext;
 use SentinelAudit\Core\ScanTarget;
 use SentinelAudit\Core\Severity;
+use SentinelAudit\Parsers\PhpAstParser;
 use SentinelAudit\Parsers\PhpSymbolIndex;
 
 /**
@@ -64,6 +76,47 @@ final class LaravelInertiaLivewireRule extends AbstractRule
         'ownerid', 'owner_id',
         'permissions',
     ];
+
+    /** @var list<string> Client-tamperable authorization gate properties (require #[Locked] when used in methods/views) */
+    private const LIVEWIRE_AUTH_GATE_PROPS = [
+        'canedit', 'can_edit',
+        'candelete', 'can_delete',
+        'cancreate', 'can_create',
+        'canupdate', 'can_update',
+        'canmanage', 'can_manage',
+        'canapprove', 'can_approve',
+        'canpublish', 'can_publish',
+        'canmoderate', 'can_moderate',
+        'authorized', 'isauthorized', 'is_authorized',
+        'ismoderator', 'is_moderator',
+        'isstaff', 'is_staff',
+        'isowner', 'is_owner',
+        'issuperadmin', 'is_super_admin',
+    ];
+
+    /** @var list<string> Client-tamperable feature/behavior gate properties (require #[Locked] when used in methods/views) */
+    private const LIVEWIRE_FEATURE_GATE_PROPS = [
+        'hasmentions', 'has_mentions',
+        'allowhtml', 'allow_html',
+        'allowuploads', 'allow_uploads',
+        'allowattachments', 'allow_attachments',
+        'cancelaction', 'cancel_action',
+        'allowmarkdown', 'allow_markdown',
+        'enablehtml', 'enable_html',
+    ];
+
+    /** @var list<string> Methods that mutate an Eloquent model property on $this-><prop> */
+    private const PROPERTY_MODEL_MUTATION_METHODS = [
+        'save', 'savequietly', 'update', 'updatequietly',
+        'delete', 'forcedelete', 'fill', 'forcefill',
+        'restore', 'push',
+    ];
+
+    /** @var array<int, int|null> Per-ScanContext cache of detected Livewire major version (null = unknown) */
+    private array $livewireMajorVersionCache = [];
+
+    /** @var array<int, bool> Tracks whether livewireMajorVersionCache has been computed for a ScanContext */
+    private array $livewireMajorVersionComputed = [];
 
     /** @var list<string> */
     private const LIVEWIRE_LIFECYCLE_EXACT = [
@@ -142,7 +195,7 @@ final class LaravelInertiaLivewireRule extends AbstractRule
         'subscription', 'tenant', 'organization', 'team', 'member',
         'employee', 'patient', 'student', 'client', 'profile', 'company',
         'admin', 'post', 'project', 'document', 'ticket', 'lead', 'contact',
-        'product', 'comment', 'record', 'model',
+        'product', 'comment', 'record', 'model', 'article', 'reply', 'thread',
     ];
 
     /** @var list<string> */
@@ -1019,6 +1072,9 @@ final class LaravelInertiaLivewireRule extends AbstractRule
         NodeFinder $finder,
         array &$findings
     ): void {
+        $livewireMajor = $this->detectLivewireMajorVersion($context);
+        $isLivewireV3Plus = $livewireMajor !== null && $livewireMajor >= 3;
+
         foreach ($finder->findInstanceOf($ast, Class_::class) as $class) {
             if (!$this->isLivewireComponent($class, $target)) {
                 continue;
@@ -1027,25 +1083,31 @@ final class LaravelInertiaLivewireRule extends AbstractRule
             $className = $class->name !== null ? $class->name->toString() : 'LivewireComponent';
             $classText = $target->sliceLines($class->getStartLine(), $class->getEndLine());
             $classHasValidation = preg_match('/->validate\s*\(|function\s+rules\s*\(|\$rules\s*=/i', $classText) === 1;
+            $matchingTemplates = $this->findMatchingLivewireTemplates($class, $target, $context, $finder);
 
-            // 1. Public tamperable properties lacking #[Locked] / #[Computed] / #[Validate] / #[Rule]
+            // 1. Public tamperable properties lacking #[Locked] / @locked / #[Computed]
             foreach ($class->getProperties() as $prop) {
                 if (!$prop->isPublic()) {
                     continue;
                 }
-                if ($this->hasAttribute($prop->attrGroups, ['locked', 'computed', 'validate', 'rule'])) {
+                if ($this->hasAttribute($prop->attrGroups, ['locked', 'computed']) || $this->hasLockedDocblock($prop)) {
                     continue;
                 }
 
+                $hasValidateAttr = $this->hasAttribute($prop->attrGroups, ['validate', 'rule']);
                 $isArrayTyped = $this->isArrayPropertyType($prop->type);
-                $declaredType = PhpSymbolIndex::extractTypeName($prop->type);
-                if ($declaredType === null) {
+                $isNonInjectablePrimitive = $this->isNonInjectablePrimitiveType($prop->type);
+                $phpDeclaredType = PhpSymbolIndex::extractTypeName($prop->type);
+                $docDeclaredType = null;
+                if ($phpDeclaredType === null) {
                     $doc = $prop->getDocComment();
                     if ($doc !== null && preg_match('/@var\s+\??([\\\\A-Za-z_][\\\\A-Za-z0-9_]*)/', $doc->getText(), $dm) === 1) {
-                        $declaredType = $dm[1];
+                        $docDeclaredType = $dm[1];
                     }
                 }
-                $isModelType = $declaredType !== null && $this->isModelTypeName($declaredType);
+
+                $hasTypedPhpModel = $phpDeclaredType !== null && $this->isModelTypeNameOrSubclass($phpDeclaredType, $context);
+                $hasDocModel = !$hasTypedPhpModel && $docDeclaredType !== null && $this->isModelTypeNameOrSubclass($docDeclaredType, $context);
 
                 foreach ($prop->props as $propItem) {
                     $propName = $propItem->name->toString();
@@ -1053,7 +1115,11 @@ final class LaravelInertiaLivewireRule extends AbstractRule
                     $line = $propItem->getStartLine();
                     $isArrayProp = $isArrayTyped || $propItem->default instanceof Array_;
 
+                    // 1a. Existing sensitive ownership / billing / auth properties
                     if (in_array($lowerProp, self::SENSITIVE_LIVEWIRE_PROPS, true)) {
+                        if ($hasValidateAttr) {
+                            continue;
+                        }
                         // Exempt array form-bound properties unless directly used in billing/authz without validation
                         if ($isArrayProp && ($classHasValidation || !$this->isPropUsedInBillingOrAuthz($propName, $classText))) {
                             continue;
@@ -1073,21 +1139,163 @@ final class LaravelInertiaLivewireRule extends AbstractRule
                             ['component' => $className, 'property' => $propName],
                             'CWE-472'
                         );
-                    } elseif ($isModelType) {
+                        continue;
+                    }
+
+                    // 1b. Explicit client-tamperable authorization gate properties used in component methods/views
+                    if (
+                        in_array($lowerProp, self::LIVEWIRE_AUTH_GATE_PROPS, true)
+                        && $this->isPropUsedInComponentOrTemplate($propName, $class, $matchingTemplates, $finder)
+                    ) {
+                        $findings[] = $this->finding(
+                            $target,
+                            sprintf(
+                                'Livewire component %s exposes authorization gate property "$%s" as public without #[Locked] and relies on it in component logic, allowing clients to forge authorization flags in Livewire update payloads (CWE-472).',
+                                $className,
+                                $propName
+                            ),
+                            sprintf('Annotate "$%s" with #[Locked], make it a #[Computed] property, or recompute authorization server-side via Gate / Policy checks.', $propName),
+                            $line,
+                            $target->lineAt($line),
+                            Severity::high(),
+                            'Unlocked Livewire authorization gate property allows client tampering',
+                            ['component' => $className, 'property' => $propName],
+                            'CWE-472'
+                        );
+                        continue;
+                    }
+
+                    // 1c. Unlocked scalar/untyped properties rendered into dangerous Blade sinks
+                    if (!$isNonInjectablePrimitive && !$hasTypedPhpModel && !$hasDocModel && $matchingTemplates !== []) {
+                        $bladeSink = $this->findBladeSinkForProperty($propName, $matchingTemplates, $context->phpParser);
+                        if ($bladeSink !== null) {
+                            $findings[] = $this->finding(
+                                $target,
+                                sprintf(
+                                    'Livewire component %s exposes unlocked public property "$%s" (without #[Locked]) which is rendered into dangerous Blade sink %s in "%s", allowing client-tampered Livewire payloads to inject untrusted content (CWE-79 / CWE-472).',
+                                    $className,
+                                    $propName,
+                                    $bladeSink['sinkDesc'],
+                                    $bladeSink['template']
+                                ),
+                                sprintf('Add #[Locked] to "$%s" if it is server-controlled, avoid raw unescaped rendering ({!! !!}) / dynamic @svg / unvalidated URL schemes, and validate or sanitize values server-side.', $propName),
+                                $line,
+                                $target->lineAt($line),
+                                $bladeSink['severity'],
+                                'Unlocked Livewire property flows into dangerous Blade sink',
+                                [
+                                    'component' => $className,
+                                    'property' => $propName,
+                                    'sink' => $bladeSink['sinkDesc'],
+                                    'template' => $bladeSink['template'],
+                                ],
+                                $bladeSink['cwe']
+                            );
+                            continue;
+                        }
+                    }
+
+                    // 1d. Client-tamperable feature/behavior gate properties used in component methods/views
+                    if (
+                        in_array($lowerProp, self::LIVEWIRE_FEATURE_GATE_PROPS, true)
+                        && $this->isPropUsedInComponentOrTemplate($propName, $class, $matchingTemplates, $finder)
+                    ) {
+                        $findings[] = $this->finding(
+                            $target,
+                            sprintf(
+                                'Livewire component %s exposes feature/behavior gate property "$%s" as public without #[Locked] and uses it in component logic, allowing clients to toggle privileged features or actions via Livewire update payloads (CWE-472).',
+                                $className,
+                                $propName
+                            ),
+                            sprintf('Add #[Locked] to "$%s", make it protected/private, or derive the feature flag server-side.', $propName),
+                            $line,
+                            $target->lineAt($line),
+                            Severity::medium(),
+                            'Unlocked Livewire feature gate property allows client tampering',
+                            ['component' => $className, 'property' => $propName],
+                            'CWE-472'
+                        );
+                        continue;
+                    }
+
+                    // 1e. Public Eloquent model properties (typed vs untyped, Livewire v3/v4 ModelSynth-aware)
+                    if ($hasTypedPhpModel) {
+                        if ($isLivewireV3Plus) {
+                            $mutationInfo = $this->analyzePropertyModelMutations($propName, $class, $target, $finder);
+                            if (!$mutationInfo['mutated'] || $mutationInfo['allAuthorized']) {
+                                // Livewire v3/v4 ModelSynth serializes only HMAC-signed {class, key};
+                                // read-only or fully authorized typed Eloquent models are not exposed.
+                                continue;
+                            }
+
+                            $findings[] = $this->finding(
+                                $target,
+                                sprintf(
+                                    'Livewire component %s mutates unlocked public model property "$%s" (%s) via %s without authorization, risking unauthorized model modification (CWE-862).',
+                                    $className,
+                                    $propName,
+                                    $this->shortTypeName((string) $phpDeclaredType),
+                                    $mutationInfo['sampleMutation']
+                                ),
+                                sprintf('Add #[Locked] to "$%s" and enforce $this->authorize(...) / Gate::authorize(...) before mutating it.', $propName),
+                                $line,
+                                $target->lineAt($line),
+                                Severity::high(),
+                                null,
+                                ['component' => $className, 'property' => $propName, 'type' => $phpDeclaredType],
+                                'CWE-862'
+                            );
+                            continue;
+                        }
+
+                        if ($hasValidateAttr) {
+                            continue;
+                        }
+
                         $findings[] = $this->finding(
                             $target,
                             sprintf(
                                 'Livewire component %s exposes public model property "$%s" (%s) without #[Locked], enabling client-side state tampering and attribute exposure.',
                                 $className,
                                 $propName,
-                                $this->shortTypeName((string) $declaredType)
+                                $this->shortTypeName((string) $phpDeclaredType)
                             ),
                             sprintf('Add #[Locked] to "$%s" or store only safe scalar form fields / use a Livewire Form object with strict server-side authorization.', $propName),
                             $line,
                             $target->lineAt($line),
                             Severity::high(),
                             null,
-                            ['component' => $className, 'property' => $propName, 'type' => $declaredType]
+                            ['component' => $className, 'property' => $propName, 'type' => $phpDeclaredType]
+                        );
+                        continue;
+                    }
+
+                    $untypedModelLabel = null;
+                    if ($hasDocModel) {
+                        $untypedModelLabel = $this->shortTypeName((string) $docDeclaredType);
+                    } elseif ($prop->type === null) {
+                        $untypedModelLabel = $this->detectUntypedPropAssignedModel($propName, $class, $context, $finder);
+                    }
+
+                    if ($untypedModelLabel !== null) {
+                        if ($hasValidateAttr && !$isLivewireV3Plus) {
+                            continue;
+                        }
+                        $findings[] = $this->finding(
+                            $target,
+                            sprintf(
+                                'Livewire component %s exposes untyped public model property "$%s" (%s) without #[Locked], enabling client-side type/state tampering and attribute exposure (CWE-472).',
+                                $className,
+                                $propName,
+                                $untypedModelLabel
+                            ),
+                            sprintf('Add #[Locked] and an explicit Eloquent model typehint to "$%s", or store only safe scalar fields / use a Livewire Form object with strict server-side authorization.', $propName),
+                            $line,
+                            $target->lineAt($line),
+                            Severity::high(),
+                            null,
+                            ['component' => $className, 'property' => $propName, 'type' => $untypedModelLabel],
+                            'CWE-472'
                         );
                     }
                 }
@@ -1151,6 +1359,1105 @@ final class LaravelInertiaLivewireRule extends AbstractRule
                 );
             }
         }
+    }
+
+    private function hasLockedDocblock(Node\Stmt\Property $prop): bool
+    {
+        $doc = $prop->getDocComment();
+        if ($doc === null) {
+            return false;
+        }
+
+        return preg_match('/@locked\b/i', $doc->getText()) === 1;
+    }
+
+    /**
+     * Detects the installed/required `livewire/livewire` major version from `composer.lock`
+     * (preferred) or `composer.json` in `$context->targetsByPath` (or `$context->rootDir`).
+     */
+    private function detectLivewireMajorVersion(ScanContext $context): ?int
+    {
+        $ctxId = spl_object_id($context);
+        if (isset($this->livewireMajorVersionComputed[$ctxId])) {
+            return $this->livewireMajorVersionCache[$ctxId] ?? null;
+        }
+
+        $lockContents = [];
+        $jsonContents = [];
+
+        foreach ($context->targetsByPath as $relPath => $candidate) {
+            if (str_starts_with($relPath, '__composer_audit__:')) {
+                continue;
+            }
+            $base = strtolower(basename(str_replace('\\', '/', $relPath)));
+            if ($base === 'composer.lock' && $candidate->content !== '') {
+                $lockContents[] = $candidate->content;
+            } elseif ($base === 'composer.json' && $candidate->content !== '') {
+                $jsonContents[] = $candidate->content;
+            }
+        }
+
+        if ($lockContents === [] && $jsonContents === [] && $context->rootDir !== null) {
+            $lockFile = rtrim($context->rootDir, '/\\') . DIRECTORY_SEPARATOR . 'composer.lock';
+            if (is_file($lockFile)) {
+                $c = @file_get_contents($lockFile);
+                if (is_string($c) && $c !== '') {
+                    $lockContents[] = $c;
+                }
+            }
+            $jsonFile = rtrim($context->rootDir, '/\\') . DIRECTORY_SEPARATOR . 'composer.json';
+            if (is_file($jsonFile)) {
+                $c = @file_get_contents($jsonFile);
+                if (is_string($c) && $c !== '') {
+                    $jsonContents[] = $c;
+                }
+            }
+        }
+
+        $detected = null;
+
+        foreach ($lockContents as $content) {
+            $decoded = json_decode($content, true);
+            if (!is_array($decoded)) {
+                continue;
+            }
+            foreach (['packages', 'packages-dev'] as $section) {
+                if (!isset($decoded[$section]) || !is_array($decoded[$section])) {
+                    continue;
+                }
+                foreach ($decoded[$section] as $pkg) {
+                    if (!is_array($pkg)) {
+                        continue;
+                    }
+                    if (strtolower((string) ($pkg['name'] ?? '')) !== 'livewire/livewire') {
+                        continue;
+                    }
+                    $ver = ltrim(trim((string) ($pkg['version'] ?? '')), 'vV');
+                    if (preg_match('/^(\d+)\./', $ver, $m) === 1) {
+                        $detected = (int) $m[1];
+                        break 3;
+                    }
+                }
+            }
+        }
+
+        if ($detected === null) {
+            foreach ($jsonContents as $content) {
+                $decoded = json_decode($content, true);
+                if (!is_array($decoded)) {
+                    continue;
+                }
+                $constraint = null;
+                if (isset($decoded['require']['livewire/livewire']) && is_string($decoded['require']['livewire/livewire'])) {
+                    $constraint = $decoded['require']['livewire/livewire'];
+                } elseif (isset($decoded['require-dev']['livewire/livewire']) && is_string($decoded['require-dev']['livewire/livewire'])) {
+                    $constraint = $decoded['require-dev']['livewire/livewire'];
+                }
+                if ($constraint !== null) {
+                    $parsed = $this->parseComposerConstraintMinMajor($constraint);
+                    if ($parsed !== null) {
+                        $detected = $parsed;
+                        break;
+                    }
+                }
+            }
+        }
+
+        $this->livewireMajorVersionComputed[$ctxId] = true;
+        $this->livewireMajorVersionCache[$ctxId] = $detected;
+
+        return $detected;
+    }
+
+    private function parseComposerConstraintMinMajor(string $constraint): ?int
+    {
+        // Strip upper-bound clauses such as `<5.0` or `<=4.0` before reading minimum major versions
+        $cleaned = (string) preg_replace('/<\s*=?\s*v?\d+(?:\.\d+|\.\*)*/i', ' ', $constraint);
+        if (preg_match_all('/(?:^|[\s|,^~>=])v?(\d+)(?:\.\d+|\.\*|\b)/i', $cleaned, $matches) < 1) {
+            return null;
+        }
+
+        $majors = array_map('intval', $matches[1]);
+        if ($majors === []) {
+            return null;
+        }
+
+        return min($majors);
+    }
+
+    /**
+     * Resolves matching Blade template(s) for a Livewire component via explicit `view('...')`
+     * calls in `render()`, inline heredoc Blade returns, and Livewire kebab-case conventions
+     * (`resources/views/livewire/<kebab-name>.blade.php`).
+     *
+     * @return list<array{path: string, content: string}>
+     */
+    private function findMatchingLivewireTemplates(
+        Class_ $class,
+        ScanTarget $target,
+        ScanContext $context,
+        NodeFinder $finder
+    ): array {
+        $templates = [];
+        $seen = [];
+        $explicitSuffixes = [];
+
+        foreach ($class->getMethods() as $method) {
+            if (strtolower($method->name->toString()) !== 'render') {
+                continue;
+            }
+            $stmts = $method->getStmts() ?? [];
+            foreach ($finder->findInstanceOf($stmts, FuncCall::class) as $fc) {
+                if (!$fc->name instanceof Name || strtolower($fc->name->getLast()) !== 'view') {
+                    continue;
+                }
+                if (method_exists($fc, 'isFirstClassCallable') && $fc->isFirstClassCallable()) {
+                    continue;
+                }
+                $args = $fc->getArgs();
+                if (isset($args[0]) && $args[0]->value instanceof String_) {
+                    $viewPath = str_replace('.', '/', trim($args[0]->value->value, " ./\\"));
+                    if ($viewPath !== '') {
+                        $explicitSuffixes[] = '/' . strtolower($viewPath) . '.blade.php';
+                    }
+                }
+            }
+            foreach ($finder->findInstanceOf($stmts, StaticCall::class) as $sc) {
+                if (!$sc->class instanceof Name || !$sc->name instanceof Identifier) {
+                    continue;
+                }
+                if (strtolower($sc->class->getLast()) !== 'view' || strtolower($sc->name->toString()) !== 'make') {
+                    continue;
+                }
+                if (method_exists($sc, 'isFirstClassCallable') && $sc->isFirstClassCallable()) {
+                    continue;
+                }
+                $args = $sc->getArgs();
+                if (isset($args[0]) && $args[0]->value instanceof String_) {
+                    $viewPath = str_replace('.', '/', trim($args[0]->value->value, " ./\\"));
+                    if ($viewPath !== '') {
+                        $explicitSuffixes[] = '/' . strtolower($viewPath) . '.blade.php';
+                    }
+                }
+            }
+            // Livewire inline Blade component returning heredoc/string directly from render()
+            foreach ($finder->findInstanceOf($stmts, Return_::class) as $ret) {
+                if ($ret->expr instanceof String_) {
+                    $inline = $ret->expr->value;
+                    if (str_contains($inline, '{!!') || stripos($inline, '@svg') !== false || stripos($inline, 'href=') !== false || stripos($inline, 'src=') !== false) {
+                        $key = $target->relativePath . '#inline-render';
+                        $seen[$key] = true;
+                        $templates[] = [
+                            'path' => $target->relativePath . ' (inline render)',
+                            'content' => $this->stripBladeComments($inline),
+                        ];
+                    }
+                }
+            }
+        }
+
+        // Compute convention-based kebab-case suffixes (`resources/views/livewire/<subpath>/<kebab-class>.blade.php`)
+        $conventionSuffixes = [];
+        $classShort = $class->name !== null ? $class->name->toString() : '';
+        $normPhpPath = str_replace('\\', '/', $target->relativePath);
+        $fileBase = pathinfo($normPhpPath, PATHINFO_FILENAME);
+        if (
+            ($classShort === '' || strtolower($fileBase) === strtolower($classShort))
+            && preg_match('#(?:^|/)livewire/(.+)\.php$#i', $normPhpPath, $pm) === 1
+        ) {
+            $parts = explode('/', $pm[1]);
+            $kebabParts = array_map([$this, 'toKebabCase'], $parts);
+            $conventionSuffixes[] = '/views/livewire/' . implode('/', $kebabParts) . '.blade.php';
+            $conventionSuffixes[] = '/livewire/' . implode('/', $kebabParts) . '.blade.php';
+        }
+        if ($classShort !== '') {
+            $fqcn = ltrim(PhpSymbolIndex::resolvedNodeName($class, $classShort), '\\');
+            if (preg_match('/(?:^|\\\\)livewire\\\\(.+)$/i', $fqcn, $fm) === 1) {
+                $parts = explode('\\', $fm[1]);
+                $kebabParts = array_map([$this, 'toKebabCase'], $parts);
+                $conventionSuffixes[] = '/views/livewire/' . implode('/', $kebabParts) . '.blade.php';
+                $conventionSuffixes[] = '/livewire/' . implode('/', $kebabParts) . '.blade.php';
+            }
+            $shortKebab = $this->toKebabCase($classShort);
+            $conventionSuffixes[] = '/views/livewire/' . $shortKebab . '.blade.php';
+            $conventionSuffixes[] = '/livewire/' . $shortKebab . '.blade.php';
+        }
+
+        $allSuffixes = array_values(array_unique(array_merge($explicitSuffixes, $conventionSuffixes)));
+
+        foreach ($allSuffixes as $suffix) {
+            foreach ($context->targetsByPath as $relPath => $candidate) {
+                $norm = '/' . ltrim(str_replace('\\', '/', strtolower($relPath)), '/');
+                if (!str_ends_with($norm, '.blade.php')) {
+                    continue;
+                }
+                if (str_ends_with($norm, $suffix) && !isset($seen[$relPath])) {
+                    $seen[$relPath] = true;
+                    $templates[] = [
+                        'path' => $relPath,
+                        'content' => $this->stripBladeComments($candidate->content),
+                    ];
+                }
+            }
+            // Stop once explicit view() matches were found so we don't accidentally match a homonymous view elsewhere
+            if ($explicitSuffixes !== [] && $templates !== [] && in_array($suffix, $explicitSuffixes, true)) {
+                break;
+            }
+        }
+
+        return $templates;
+    }
+
+    private function toKebabCase(string $value): string
+    {
+        $kebab = (string) preg_replace('/([a-z0-9])([A-Z])/', '$1-$2', $value);
+        $kebab = (string) preg_replace('/([A-Z]+)([A-Z][a-z])/', '$1-$2', $kebab);
+
+        return strtolower($kebab);
+    }
+
+    private function stripBladeComments(string $blade): string
+    {
+        return (string) preg_replace('/\{\{--.*?--\}\}/s', '', $blade);
+    }
+
+    /**
+     * Checks matched Blade templates for dangerous sinks rendering an unlocked Livewire property:
+     *  - `{!! $prop !!}` (Severity::high, CWE-79)
+     *  - `@svg($prop)` (Severity::medium, CWE-472)
+     *  - `href="{{ $prop }}"` / `src="{{ $prop }}"` (Severity::medium, CWE-79)
+     *
+     * Uses PHP AST expression inspection so properties used ONLY as boolean conditions in
+     * ternary/match expressions (e.g. `{!! $show ? '<span>New</span>' : '' !!}`) are never flagged.
+     *
+     * @param list<array{path: string, content: string}> $templates
+     * @return array{severity: Severity, template: string, sinkDesc: string, cwe: string}|null
+     */
+    private function findBladeSinkForProperty(string $propName, array $templates, PhpAstParser $phpParser): ?array
+    {
+        $q = preg_quote($propName, '/');
+        $varRef = '\$(?:this->)?' . $q . '(?![A-Za-z0-9_])(?!\s*->)';
+        $mediumCandidate = null;
+
+        foreach ($templates as $tpl) {
+            $content = $tpl['content'];
+
+            // 1. Raw unescaped Blade echo: `{!! $prop !!}` (HIGH) — linear strpos scan avoids PCRE JIT stack exhaustion
+            foreach ($this->extractBladeDelimitedExprs($content, '{!!', '!!}') as $exprText) {
+                if (preg_match('/' . $varRef . '/', $exprText) !== 1) {
+                    continue;
+                }
+
+                $parsed = $this->parseBladePhpExpr($exprText, $phpParser);
+                if ($parsed !== null) {
+                    if (!$this->bladeExprOutputsProperty($parsed, $propName, false)) {
+                        continue;
+                    }
+                } else {
+                    if (
+                        preg_match('/\b(?:e|htmlspecialchars|htmlentities|strip_tags|clean|sanitize|purify|json_encode)\s*\([^)]*' . $varRef . '/i', $exprText) === 1
+                        || preg_match('/\b(?:Purifier|Js)::(?:clean|from)\s*\([^)]*' . $varRef . '/i', $exprText) === 1
+                    ) {
+                        continue;
+                    }
+                }
+
+                return [
+                    'severity' => Severity::high(),
+                    'template' => $tpl['path'],
+                    'sinkDesc' => '{!! $' . $propName . ' !!}',
+                    'cwe' => 'CWE-79',
+                ];
+            }
+
+            if ($mediumCandidate === null) {
+                // 2. `@svg($prop, ...)` (MEDIUM)
+                foreach ($this->extractBladeDirectiveArgs($content, 'svg') as $svgArgList) {
+                    if (preg_match('/' . $varRef . '/', $svgArgList) !== 1) {
+                        continue;
+                    }
+                    $svgCall = $this->parseBladePhpExpr('__svg_call(' . $svgArgList . ')', $phpParser);
+                    if ($svgCall instanceof FuncCall) {
+                        if (
+                            (method_exists($svgCall, 'isFirstClassCallable') && $svgCall->isFirstClassCallable())
+                            || (method_exists($svgCall, 'isPartialFunctionApplication') && $svgCall->isPartialFunctionApplication())
+                        ) {
+                            continue;
+                        }
+                        $svgArgs = $svgCall->getArgs();
+                        if (!isset($svgArgs[0]) || !$svgArgs[0] instanceof Node\Arg || !$this->bladeExprOutputsProperty($svgArgs[0]->value, $propName, false)) {
+                            continue;
+                        }
+                    } elseif (preg_match('/^\s*' . $varRef . '/', $svgArgList) !== 1) {
+                        continue;
+                    }
+
+                    $mediumCandidate = [
+                        'severity' => Severity::medium(),
+                        'template' => $tpl['path'],
+                        'sinkDesc' => '@svg($' . $propName . ')',
+                        'cwe' => 'CWE-472',
+                    ];
+                    break;
+                }
+            }
+
+            if ($mediumCandidate === null) {
+                // 3. `href="{{ $prop }}"` / `src="{{ $prop }}"` (MEDIUM) — linear scan avoids PCRE JIT stack exhaustion
+                foreach ($this->extractBladeAttrEchoExprs($content) as $attrEntry) {
+                    $attrName = $attrEntry['attr'];
+                    $exprText = $attrEntry['expr'];
+                    if (preg_match('/' . $varRef . '/', $exprText) !== 1) {
+                        continue;
+                    }
+                    $parsed = $this->parseBladePhpExpr($exprText, $phpParser);
+                    if ($parsed !== null) {
+                        if (!$this->bladeExprOutputsProperty($parsed, $propName, true)) {
+                            continue;
+                        }
+                    } elseif (preg_match('/^\s*' . $varRef . '\s*$/', $exprText) !== 1) {
+                        continue;
+                    }
+
+                    $mediumCandidate = [
+                        'severity' => Severity::medium(),
+                        'template' => $tpl['path'],
+                        'sinkDesc' => $attrName . '="{{ $' . $propName . ' }}"',
+                        'cwe' => 'CWE-79',
+                    ];
+                    break;
+                }
+            }
+        }
+
+        return $mediumCandidate;
+    }
+
+    /**
+     * Extracts inner expressions between Blade delimiters (e.g. `{!!` and `!!}`) using a linear
+     * `strpos()` scan so large templates or stray unclosed opening tags never exhaust PCRE JIT stack.
+     *
+     * @return list<string>
+     */
+    private function extractBladeDelimitedExprs(string $content, string $open, string $close): array
+    {
+        $results = [];
+        $openLen = strlen($open);
+        $closeLen = strlen($close);
+        $len = strlen($content);
+        $offset = 0;
+
+        while ($offset < $len) {
+            $openPos = strpos($content, $open, $offset);
+            if ($openPos === false) {
+                break;
+            }
+            $exprStart = $openPos + $openLen;
+            $closePos = strpos($content, $close, $exprStart);
+            if ($closePos === false) {
+                break;
+            }
+
+            $nextOpen = strpos($content, $open, $exprStart);
+            if ($nextOpen !== false && $nextOpen < $closePos) {
+                $offset = $nextOpen;
+                continue;
+            }
+
+            $results[] = trim(substr($content, $exprStart, $closePos - $exprStart));
+            $offset = $closePos + $closeLen;
+        }
+
+        return $results;
+    }
+
+    /**
+     * Extracts `href="{{ ... }}"` and `src="{{ ... }}"` Blade echo expressions linearly without
+     * tempered-greedy PCRE backtracking.
+     *
+     * @return list<array{attr: string, expr: string}>
+     */
+    private function extractBladeAttrEchoExprs(string $content): array
+    {
+        $results = [];
+        $len = strlen($content);
+        $offset = 0;
+
+        while ($offset < $len && preg_match('/\b(href|src)\s*=\s*(["\'])\s*\{\{/i', $content, $match, PREG_OFFSET_CAPTURE, $offset) === 1) {
+            $attrName = strtolower($match[1][0]);
+            $quote = $match[2][0];
+            $exprStart = (int) $match[0][1] + strlen($match[0][0]);
+
+            $closePos = strpos($content, '}}', $exprStart);
+            if ($closePos === false) {
+                break;
+            }
+
+            $nextOpen = strpos($content, '{{', $exprStart);
+            if ($nextOpen !== false && $nextOpen < $closePos) {
+                $offset = $exprStart;
+                continue;
+            }
+
+            $afterClose = $closePos + 2;
+            while ($afterClose < $len && ctype_space($content[$afterClose])) {
+                $afterClose++;
+            }
+
+            if ($afterClose < $len && $content[$afterClose] === $quote) {
+                $results[] = [
+                    'attr' => $attrName,
+                    'expr' => trim(substr($content, $exprStart, $closePos - $exprStart)),
+                ];
+                $offset = $afterClose + 1;
+            } else {
+                $offset = $closePos + 2;
+            }
+        }
+
+        return $results;
+    }
+
+    private function parseBladePhpExpr(string $exprText, PhpAstParser $phpParser): ?Expr
+    {
+        $trimmed = rtrim(trim($exprText), ';');
+        if ($trimmed === '') {
+            return null;
+        }
+
+        $stmts = $phpParser->parse("<?php\n" . $trimmed . ";\n", null);
+        if ($stmts === null || !isset($stmts[0]) || !$stmts[0] instanceof Expression) {
+            return null;
+        }
+
+        return $stmts[0]->expr;
+    }
+
+    /**
+     * Extracts balanced parenthesized argument strings from Blade `@<directive>(...)` invocations.
+     *
+     * @return list<string>
+     */
+    private function extractBladeDirectiveArgs(string $content, string $directive): array
+    {
+        $results = [];
+        $len = strlen($content);
+        $pattern = '/@' . preg_quote($directive, '/') . '\s*\(/i';
+        $offset = 0;
+
+        while (preg_match($pattern, $content, $match, PREG_OFFSET_CAPTURE, $offset) === 1) {
+            $openEnd = (int) $match[0][1] + strlen($match[0][0]);
+            $depth = 1;
+            $inSingle = false;
+            $inDouble = false;
+            $i = $openEnd;
+
+            while ($i < $len && $depth > 0) {
+                $ch = $content[$i];
+                if ($inSingle) {
+                    if ($ch === '\\' && $i + 1 < $len) {
+                        $i += 2;
+                        continue;
+                    }
+                    if ($ch === "'") {
+                        $inSingle = false;
+                    }
+                } elseif ($inDouble) {
+                    if ($ch === '\\' && $i + 1 < $len) {
+                        $i += 2;
+                        continue;
+                    }
+                    if ($ch === '"') {
+                        $inDouble = false;
+                    }
+                } else {
+                    if ($ch === "'") {
+                        $inSingle = true;
+                    } elseif ($ch === '"') {
+                        $inDouble = true;
+                    } elseif ($ch === '(') {
+                        $depth++;
+                    } elseif ($ch === ')') {
+                        $depth--;
+                    }
+                }
+                $i++;
+            }
+
+            if ($depth === 0) {
+                $results[] = substr($content, $openEnd, $i - 1 - $openEnd);
+                $offset = $i;
+            } else {
+                $offset = $openEnd;
+            }
+        }
+
+        return $results;
+    }
+
+    /**
+     * Determines whether a parsed Blade PHP expression can actually output the value of `$propName`
+     * (or `$this->$propName`) rather than only testing it in a ternary/match condition or passing
+     * it through an escaping/sanitization/numeric/boolean expression.
+     */
+    private function bladeExprOutputsProperty(Expr $expr, string $propName, bool $isUrlAttr): bool
+    {
+        if ($expr instanceof Variable && is_string($expr->name)) {
+            return $expr->name === $propName;
+        }
+
+        if ($expr instanceof PropertyFetch || $expr instanceof NullsafePropertyFetch) {
+            return $expr->var instanceof Variable
+                && $expr->var->name === 'this'
+                && $expr->name instanceof Identifier
+                && $expr->name->toString() === $propName;
+        }
+
+        if ($expr instanceof Ternary) {
+            if ($expr->if !== null) {
+                // Full ternary `$cond ? $if : $else`: `$cond` is only a boolean condition, not output
+                return $this->bladeExprOutputsProperty($expr->if, $propName, $isUrlAttr)
+                    || $this->bladeExprOutputsProperty($expr->else, $propName, $isUrlAttr);
+            }
+
+            // Short ternary (Elvis) `$cond ?: $else`: `$cond` itself is output when truthy
+            return $this->bladeExprOutputsProperty($expr->cond, $propName, $isUrlAttr)
+                || $this->bladeExprOutputsProperty($expr->else, $propName, $isUrlAttr);
+        }
+
+        if ($expr instanceof Match_) {
+            foreach ($expr->arms as $arm) {
+                if ($this->bladeExprOutputsProperty($arm->body, $propName, $isUrlAttr)) {
+                    return true;
+                }
+            }
+
+            return false;
+        }
+
+        if ($expr instanceof Coalesce) {
+            return $this->bladeExprOutputsProperty($expr->left, $propName, $isUrlAttr)
+                || $this->bladeExprOutputsProperty($expr->right, $propName, $isUrlAttr);
+        }
+
+        if ($expr instanceof Concat) {
+            if ($isUrlAttr && $this->concatHasNonEmptyLiteralPrefix($expr)) {
+                return false;
+            }
+            if ($this->bladeExprOutputsProperty($expr->left, $propName, $isUrlAttr)) {
+                return true;
+            }
+            if ($isUrlAttr && !$this->isEmptyStringLiteral($expr->left)) {
+                return false;
+            }
+
+            return $this->bladeExprOutputsProperty($expr->right, $propName, $isUrlAttr);
+        }
+
+        if ($expr instanceof InterpolatedString) {
+            if (
+                $isUrlAttr
+                && isset($expr->parts[0])
+                && $expr->parts[0] instanceof InterpolatedStringPart
+                && trim($expr->parts[0]->value) !== ''
+            ) {
+                return false;
+            }
+            foreach ($expr->parts as $part) {
+                if ($part instanceof Expr && $this->bladeExprOutputsProperty($part, $propName, $isUrlAttr)) {
+                    return true;
+                }
+                if ($isUrlAttr) {
+                    break;
+                }
+            }
+
+            return false;
+        }
+
+        if ($expr instanceof Cast) {
+            if ($expr instanceof Cast\Int_ || $expr instanceof Cast\Double || $expr instanceof Cast\Bool_) {
+                return false;
+            }
+            if ($expr instanceof Cast\String_) {
+                return $this->bladeExprOutputsProperty($expr->expr, $propName, $isUrlAttr);
+            }
+
+            return false;
+        }
+
+        if ($expr instanceof BinaryOp || $expr instanceof BooleanNot || $expr instanceof Empty_ || $expr instanceof Isset_) {
+            return false;
+        }
+
+        if ($expr instanceof FuncCall) {
+            if ($expr->name instanceof Name) {
+                $fn = strtolower($expr->name->getLast());
+                if (in_array($fn, [
+                    'e', 'htmlspecialchars', 'htmlentities', 'strip_tags', 'clean', 'sanitize',
+                    'purify', 'json_encode', 'urlencode', 'rawurlencode', 'intval', 'floatval',
+                    'boolval', 'count', 'strlen', 'number_format', 'is_null', 'is_string',
+                    'is_int', 'is_bool', 'is_array',
+                ], true)) {
+                    return false;
+                }
+                if ($isUrlAttr && in_array($fn, ['route', 'asset', 'secure_asset', 'mix', 'vite', 'action'], true)) {
+                    return false;
+                }
+            }
+            if (!(method_exists($expr, 'isFirstClassCallable') && $expr->isFirstClassCallable())) {
+                foreach ($expr->getArgs() as $arg) {
+                    if ($this->bladeExprOutputsProperty($arg->value, $propName, false)) {
+                        return true;
+                    }
+                }
+            }
+
+            return false;
+        }
+
+        if ($expr instanceof StaticCall) {
+            if ($expr->class instanceof Name && $expr->name instanceof Identifier) {
+                $cls = strtolower($expr->class->getLast());
+                $m = strtolower($expr->name->toString());
+                if (in_array($cls, ['purifier', 'js'], true) && in_array($m, ['clean', 'from'], true)) {
+                    return false;
+                }
+                if (in_array($m, ['sanitize', 'clean', 'purify', 'escape'], true)) {
+                    return false;
+                }
+                if ($isUrlAttr && $cls === 'url' && in_array($m, ['route', 'signedroute', 'temporarysignedroute', 'asset', 'action'], true)) {
+                    return false;
+                }
+            }
+            if (!(method_exists($expr, 'isFirstClassCallable') && $expr->isFirstClassCallable())) {
+                foreach ($expr->getArgs() as $arg) {
+                    if ($this->bladeExprOutputsProperty($arg->value, $propName, false)) {
+                        return true;
+                    }
+                }
+            }
+
+            return false;
+        }
+
+        if ($expr instanceof MethodCall || $expr instanceof NullsafeMethodCall) {
+            if ($expr->name instanceof Identifier && in_array(strtolower($expr->name->toString()), ['sanitize', 'clean', 'purify', 'escape', 'count'], true)) {
+                return false;
+            }
+            if (!(method_exists($expr, 'isFirstClassCallable') && $expr->isFirstClassCallable())) {
+                foreach ($expr->getArgs() as $arg) {
+                    if ($this->bladeExprOutputsProperty($arg->value, $propName, false)) {
+                        return true;
+                    }
+                }
+            }
+
+            return false;
+        }
+
+        if ($expr instanceof New_) {
+            if (!(method_exists($expr, 'isFirstClassCallable') && $expr->isFirstClassCallable())) {
+                foreach ($expr->getArgs() as $arg) {
+                    if ($this->bladeExprOutputsProperty($arg->value, $propName, false)) {
+                        return true;
+                    }
+                }
+            }
+
+            return false;
+        }
+
+        return false;
+    }
+
+    private function concatHasNonEmptyLiteralPrefix(Concat $concat): bool
+    {
+        $left = $concat->left;
+        while ($left instanceof Concat) {
+            $left = $left->left;
+        }
+
+        if ($left instanceof String_) {
+            return trim($left->value) !== '';
+        }
+
+        if ($left instanceof InterpolatedString && isset($left->parts[0]) && $left->parts[0] instanceof InterpolatedStringPart) {
+            return trim($left->parts[0]->value) !== '';
+        }
+
+        return false;
+    }
+
+    private function isEmptyStringLiteral(Expr $expr): bool
+    {
+        return $expr instanceof String_ && trim($expr->value) === '';
+    }
+
+    /**
+     * Checks whether `$this-><propName>` is used in component methods (beyond simple mount assignment)
+     * or referenced in a matched Blade template.
+     *
+     * @param list<array{path: string, content: string}> $templates
+     */
+    private function isPropUsedInComponentOrTemplate(
+        string $propName,
+        Class_ $class,
+        array $templates,
+        NodeFinder $finder
+    ): bool {
+        foreach ($class->getMethods() as $method) {
+            $stmts = $method->getStmts();
+            if ($stmts === null || $stmts === []) {
+                continue;
+            }
+            $mLower = strtolower($method->name->toString());
+            foreach ($finder->find($stmts, static function (Node $n): bool {
+                return $n instanceof PropertyFetch || $n instanceof NullsafePropertyFetch;
+            }) as $pf) {
+                if (
+                    ($pf instanceof PropertyFetch || $pf instanceof NullsafePropertyFetch)
+                    && $pf->var instanceof Variable
+                    && $pf->var->name === 'this'
+                    && $pf->name instanceof Identifier
+                    && $pf->name->toString() === $propName
+                ) {
+                    if ($mLower !== 'mount') {
+                        return true;
+                    }
+                }
+            }
+        }
+
+        $q = preg_quote($propName, '/');
+        foreach ($templates as $tpl) {
+            if (preg_match('/\$(?:this->)?' . $q . '(?![A-Za-z0-9_])/', $tpl['content']) === 1) {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    /**
+     * Checks whether `$this-><propName>` is mutated (`save`, `update`, `delete`, `fill`, etc.)
+     * in any method of `$class`, and whether every mutating method includes an authorization check
+     * (or, for private/protected helper methods, whether ALL callers in `$class` authorize before calling it).
+     *
+     * @return array{mutated: bool, allAuthorized: bool, sampleMutation: string}
+     */
+    private function analyzePropertyModelMutations(
+        string $propName,
+        Class_ $class,
+        ScanTarget $target,
+        NodeFinder $finder
+    ): array {
+        $mutated = false;
+        $allAuthorized = true;
+        $sampleMutation = '';
+
+        /** @var array<string, ClassMethod> $methodsByLower */
+        $methodsByLower = [];
+        foreach ($class->getMethods() as $m) {
+            $methodsByLower[strtolower($m->name->toString())] = $m;
+        }
+
+        /** @var array<string, list<array{caller: string, callNode: Node}>>|null $callSitesByCallee */
+        $callSitesByCallee = null;
+
+        foreach ($class->getMethods() as $method) {
+            $stmts = $method->getStmts();
+            if ($stmts === null || $stmts === []) {
+                continue;
+            }
+
+            // Track local variable aliases of `$this-><propName>` (e.g. `$u = $this->user;`)
+            $aliasVars = [];
+            foreach ($finder->findInstanceOf($stmts, Assign::class) as $assign) {
+                if (
+                    $assign->var instanceof Variable
+                    && is_string($assign->var->name)
+                    && $this->isThisPropertyExpr($assign->expr, $propName)
+                ) {
+                    $aliasVars[$assign->var->name] = true;
+                }
+            }
+
+            $methodMutatesProp = false;
+            $methodSample = '';
+            foreach ($finder->find($stmts, static function (Node $n): bool {
+                return $n instanceof MethodCall || $n instanceof NullsafeMethodCall;
+            }) as $call) {
+                if (!$call instanceof MethodCall && !$call instanceof NullsafeMethodCall) {
+                    continue;
+                }
+                if (!$call->name instanceof Identifier) {
+                    continue;
+                }
+                $mName = strtolower($call->name->toString());
+                if (!in_array($mName, self::PROPERTY_MODEL_MUTATION_METHODS, true)) {
+                    continue;
+                }
+
+                $chain = $this->flattenMethodChain($call);
+                $root = $chain['root'];
+                $targetsProp = $this->isThisPropertyExpr($root, $propName)
+                    || ($root instanceof Variable && is_string($root->name) && isset($aliasVars[$root->name]));
+
+                if ($targetsProp) {
+                    $methodMutatesProp = true;
+                    $methodSample = '$this->' . $propName . '->' . $call->name->toString() . '()';
+                    break;
+                }
+            }
+
+            if ($methodMutatesProp) {
+                $mutated = true;
+                if ($sampleMutation === '') {
+                    $sampleMutation = $methodSample;
+                }
+                $methodText = $this->stripPhpComments($target->sliceLines($method->getStartLine(), $method->getEndLine()));
+                if (preg_match(self::LIVEWIRE_AUTHZ_REGEX, $methodText) !== 1) {
+                    if ($method->isPublic()) {
+                        $allAuthorized = false;
+                    } else {
+                        if ($callSitesByCallee === null) {
+                            $callSitesByCallee = $this->buildClassCallSitesByCallee($class, $finder);
+                        }
+                        $helperLower = strtolower($method->name->toString());
+                        if (!$this->allCallersAuthorizeHelper($helperLower, $methodsByLower, $callSitesByCallee, $target, [])) {
+                            $allAuthorized = false;
+                        }
+                    }
+                }
+            }
+        }
+
+        return [
+            'mutated' => $mutated,
+            'allAuthorized' => $allAuthorized,
+            'sampleMutation' => $sampleMutation,
+        ];
+    }
+
+    /**
+     * Maps lowercase callee method name => list of call sites (`['caller' => ..., 'callNode' => ...]`)
+     * within the same Livewire class.
+     *
+     * @return array<string, list<array{caller: string, callNode: Node}>>
+     */
+    private function buildClassCallSitesByCallee(Class_ $class, NodeFinder $finder): array
+    {
+        $byCallee = [];
+
+        foreach ($class->getMethods() as $method) {
+            $stmts = $method->getStmts();
+            if ($stmts === null || $stmts === []) {
+                continue;
+            }
+            $callerLower = strtolower($method->name->toString());
+
+            foreach ($finder->find($stmts, static function (Node $n): bool {
+                return $n instanceof MethodCall || $n instanceof NullsafeMethodCall || $n instanceof StaticCall;
+            }) as $call) {
+                if (($call instanceof MethodCall || $call instanceof NullsafeMethodCall)
+                    && $call->var instanceof Variable
+                    && $call->var->name === 'this'
+                    && $call->name instanceof Identifier
+                ) {
+                    $calleeLower = strtolower($call->name->toString());
+                    $byCallee[$calleeLower][] = [
+                        'caller' => $callerLower,
+                        'callNode' => $call,
+                    ];
+                } elseif (
+                    $call instanceof StaticCall
+                    && $call->class instanceof Name
+                    && in_array(strtolower($call->class->toString()), ['self', 'static'], true)
+                    && $call->name instanceof Identifier
+                ) {
+                    $calleeLower = strtolower($call->name->toString());
+                    $byCallee[$calleeLower][] = [
+                        'caller' => $callerLower,
+                        'callNode' => $call,
+                    ];
+                }
+            }
+        }
+
+        return $byCallee;
+    }
+
+    /**
+     * Verifies that a private/protected mutating helper has at least one caller in the class and
+     * that EVERY call path from public callers performs authorization before invoking the helper.
+     *
+     * @param array<string, ClassMethod> $methodsByLower
+     * @param array<string, list<array{caller: string, callNode: Node}>> $callSitesByCallee
+     * @param array<string, bool> $visiting
+     */
+    private function allCallersAuthorizeHelper(
+        string $helperLower,
+        array $methodsByLower,
+        array $callSitesByCallee,
+        ScanTarget $target,
+        array $visiting
+    ): bool {
+        if (isset($visiting[$helperLower])) {
+            return false;
+        }
+        $visiting[$helperLower] = true;
+
+        $rawSites = $callSitesByCallee[$helperLower] ?? [];
+        $sites = [];
+        foreach ($rawSites as $site) {
+            if ($site['caller'] !== $helperLower) {
+                $sites[] = $site;
+            }
+        }
+        if ($sites === []) {
+            return false;
+        }
+
+        foreach ($sites as $site) {
+            $callerLower = $site['caller'];
+            if (!isset($methodsByLower[$callerLower])) {
+                return false;
+            }
+            $callerMethod = $methodsByLower[$callerLower];
+            if ($this->methodAuthorizesBeforeNode($callerMethod, $site['callNode'], $target)) {
+                continue;
+            }
+            if ($callerMethod->isPublic()) {
+                return false;
+            }
+            if (!$this->allCallersAuthorizeHelper($callerLower, $methodsByLower, $callSitesByCallee, $target, $visiting)) {
+                return false;
+            }
+        }
+
+        return true;
+    }
+
+    private function methodAuthorizesBeforeNode(ClassMethod $callerMethod, Node $callNode, ScanTarget $target): bool
+    {
+        $methodStartPos = $callerMethod->getStartFilePos();
+        $callStartPos = $callNode->getStartFilePos();
+        if ($methodStartPos >= 0 && $callStartPos > $methodStartPos && $callStartPos <= strlen($target->content)) {
+            $prefix = substr($target->content, $methodStartPos, $callStartPos - $methodStartPos);
+        } else {
+            $endLine = max($callerMethod->getStartLine(), $callNode->getStartLine() - 1);
+            $prefix = $target->sliceLines($callerMethod->getStartLine(), $endLine);
+        }
+
+        return preg_match(self::LIVEWIRE_AUTHZ_REGEX, $this->stripPhpComments($prefix)) === 1;
+    }
+
+    private function isThisPropertyExpr(Expr $expr, string $propName): bool
+    {
+        return ($expr instanceof PropertyFetch || $expr instanceof NullsafePropertyFetch)
+            && $expr->var instanceof Variable
+            && $expr->var->name === 'this'
+            && $expr->name instanceof Identifier
+            && $expr->name->toString() === $propName;
+    }
+
+    /**
+     * Checks if an untyped public property (`public $reply;` / `public $article;`) is assigned
+     * an Eloquent model inside component methods (e.g. `mount(Reply $reply) { $this->reply = $reply; }`
+     * or `$this->article = Article::findOrFail($id);`).
+     */
+    private function detectUntypedPropAssignedModel(
+        string $propName,
+        Class_ $class,
+        ScanContext $context,
+        NodeFinder $finder
+    ): ?string {
+        foreach ($class->getMethods() as $method) {
+            $stmts = $method->getStmts();
+            if ($stmts === null || $stmts === []) {
+                continue;
+            }
+
+            [$rawVars, $builderVars] = $this->collectRawModelVars($method, $stmts, $context);
+
+            // Also treat typed params resolving to an Eloquent Model subclass in PhpSymbolIndex as models
+            foreach ($method->getParams() as $param) {
+                if (!$param->var instanceof Variable || !is_string($param->var->name)) {
+                    continue;
+                }
+                $paramType = PhpSymbolIndex::extractTypeName($param->type);
+                if ($paramType !== null && !isset($rawVars[$param->var->name]) && $this->isModelTypeNameOrSubclass($paramType, $context)) {
+                    $rawVars[$param->var->name] = $this->shortTypeName($paramType);
+                }
+            }
+
+            foreach ($finder->findInstanceOf($stmts, Assign::class) as $assign) {
+                if (!$this->isThisPropertyExpr($assign->var, $propName)) {
+                    continue;
+                }
+                $desc = $this->describeRawModelExpr($assign->expr, $rawVars, $builderVars, $context);
+                if ($desc !== null) {
+                    return $desc;
+                }
+            }
+        }
+
+        return null;
+    }
+
+    private function isModelTypeNameOrSubclass(string $typeName, ScanContext $context): bool
+    {
+        if ($this->isModelTypeName($typeName)) {
+            return true;
+        }
+
+        $clean = ltrim(trim($typeName), '\\');
+        if ($clean === '') {
+            return false;
+        }
+
+        $lower = strtolower($clean);
+        if (in_array($lower, ['int', 'integer', 'string', 'float', 'double', 'bool', 'boolean', 'array', 'object', 'callable', 'iterable', 'mixed', 'void', 'null', 'self', 'static', 'parent', 'stdclass'], true)) {
+            return false;
+        }
+
+        $short = strtolower($this->shortTypeName($clean));
+        foreach (self::SAFE_TYPE_SUFFIXES as $suffix) {
+            if (str_ends_with($short, $suffix)) {
+                return false;
+            }
+        }
+
+        $symbolIndex = $context->symbolIndex();
+        $queue = [$clean, $this->shortTypeName($clean)];
+        $visited = [];
+        while ($queue !== []) {
+            $curr = array_shift($queue);
+            $lowCurr = strtolower(ltrim($curr, '\\'));
+            if ($lowCurr === '' || isset($visited[$lowCurr])) {
+                continue;
+            }
+            $visited[$lowCurr] = true;
+            $meta = $symbolIndex->findClass($curr);
+            if ($meta === null) {
+                continue;
+            }
+            foreach ($meta['extends'] as $ext) {
+                $lowExt = strtolower(ltrim($ext, '\\'));
+                $extShort = $this->shortTypeName($lowExt);
+                if (
+                    str_contains($lowExt, 'eloquent\\model')
+                    || str_contains($lowExt, 'foundation\\auth\\user')
+                    || in_array($extShort, ['model', 'authenticatable', 'pivot'], true)
+                ) {
+                    return true;
+                }
+                $queue[] = $ext;
+            }
+        }
+
+        return false;
     }
 
     private function isLivewireComponent(Class_ $class, ScanTarget $target): bool
@@ -1425,6 +2732,36 @@ final class LaravelInertiaLivewireRule extends AbstractRule
             }
 
             return $this->isAuthUserScopedMutation($node->var, $varExprs, $depth + 1);
+        }
+
+        return false;
+    }
+
+    private function isNonInjectablePrimitiveType(?Node $type): bool
+    {
+        if ($type instanceof Identifier) {
+            return in_array(strtolower($type->toString()), ['bool', 'int', 'float', 'true', 'false'], true);
+        }
+        if ($type instanceof NullableType && $type->type instanceof Identifier) {
+            return in_array(strtolower($type->type->toString()), ['bool', 'int', 'float', 'true', 'false'], true);
+        }
+        if ($type instanceof UnionType) {
+            $hasPrimitive = false;
+            foreach ($type->types as $member) {
+                if (!$member instanceof Identifier) {
+                    return false;
+                }
+                $name = strtolower($member->toString());
+                if ($name === 'null') {
+                    continue;
+                }
+                if (!in_array($name, ['bool', 'int', 'float', 'true', 'false'], true)) {
+                    return false;
+                }
+                $hasPrimitive = true;
+            }
+
+            return $hasPrimitive;
         }
 
         return false;
