@@ -152,9 +152,15 @@ final class Config
             'check_sensitive_paths' => true,
             'sensitive_paths' => [
                 '/.env',
+                '/.env.example',
+                '/.env.local',
+                '/.env.production',
+                '/.env.backup',
+                '/.env.bak',
                 '/.git/HEAD',
                 '/phpinfo.php',
                 '/composer.json',
+                '/composer.lock',
                 '/storage/logs/laravel.log',
                 '/_ignition/health-check',
                 '/telescope',
@@ -163,6 +169,9 @@ final class Config
             'max_linked_scripts' => 10,
             'check_reflected_xss' => true,
             'check_traversal_probes' => true,
+            'discover_routes' => true,
+            'max_discovered_routes' => 25,
+            'probe_parameterized_routes' => true,
             'rate_limit_ms' => 100,
         ];
     }

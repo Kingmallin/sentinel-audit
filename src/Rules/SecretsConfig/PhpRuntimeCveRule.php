@@ -55,6 +55,11 @@ use SentinelAudit\Parsers\TaintState;
  */
 final class PhpRuntimeCveRule extends AbstractRule
 {
+    private ?ScanContext $lastLiveHeaderContext = null;
+
+    /** @var array<string, bool> Origin+version dedup keys for live HTTP headers within a ScanContext */
+    private array $seenLiveHeaderVersions = [];
+
     /**
      * Minimum patched version per active PHP minor branch (as of the Dec 17, 2026 security release).
      * Users can override or bump these in sentinel.json under rules.PHP_RUNTIME_CVE.options.min_versions
@@ -228,7 +233,7 @@ final class PhpRuntimeCveRule extends AbstractRule
         }
 
         if ($target->isLive()) {
-            return $this->analyzeLiveHeaders($target, $minVersions);
+            return $this->analyzeLiveHeaders($target, $minVersions, $context);
         }
 
         $base = strtolower(basename(str_replace('\\', '/', $target->relativePath)));
@@ -364,11 +369,24 @@ final class PhpRuntimeCveRule extends AbstractRule
      * @param array<string, string> $minVersions
      * @return list<Finding>
      */
-    private function analyzeLiveHeaders(ScanTarget $target, array $minVersions): array
+    private function analyzeLiveHeaders(ScanTarget $target, array $minVersions, ScanContext $context): array
     {
         $headers = $target->metadata['headers'] ?? [];
         if (!is_array($headers)) {
             return [];
+        }
+
+        if ($this->lastLiveHeaderContext !== $context) {
+            $this->lastLiveHeaderContext = $context;
+            $this->seenLiveHeaderVersions = [];
+        }
+
+        $url = (string) ($target->metadata['final_url'] ?? $target->metadata['url'] ?? $target->identifier);
+        $origin = '';
+        $parsedUrl = parse_url($url);
+        if (is_array($parsedUrl) && isset($parsedUrl['scheme'], $parsedUrl['host'])) {
+            $origin = strtolower($parsedUrl['scheme'] . '://' . $parsedUrl['host'])
+                . (isset($parsedUrl['port']) ? ':' . (int) $parsedUrl['port'] : '');
         }
 
         $findings = [];
@@ -380,10 +398,12 @@ final class PhpRuntimeCveRule extends AbstractRule
                 $valStr = (string) $val;
                 if (preg_match('/\bPHP\/(\d+\.\d+(?:\.\d+)?)/i', $valStr, $m) === 1) {
                     $ver = $m[1];
-                    if (isset($checked[$ver])) {
+                    $dedupKey = ($origin !== '' ? $origin : $url) . '|' . $ver;
+                    if (isset($checked[$ver]) || isset($this->seenLiveHeaderVersions[$dedupKey])) {
                         continue;
                     }
                     $checked[$ver] = true;
+                    $this->seenLiveHeaderVersions[$dedupKey] = true;
                     $findings = array_merge($findings, $this->evaluatePhpVersion(
                         $ver,
                         sprintf('Live HTTP %s header', $hdrName),

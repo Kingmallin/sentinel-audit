@@ -1,6 +1,6 @@
 # Vulnerability Reference (`sentinel-audit/sentinel-audit`)
 
-Sentinel Audit ships with **60 built-in rules** across **6 rule packs**, plus a **declarative custom rule engine** (`custom`) so you can codify project-specific policies without writing PHP.
+Sentinel Audit ships with **61 built-in rules** across **6 rule packs**, plus a **declarative custom rule engine** (`custom`) so you can codify project-specific policies without writing PHP.
 
 Each guide below documents every rule in the pack with its **Rule ID**, **default severity**, **CWE / OWASP mapping**, **vulnerable example**, and **safe counterpart**.
 
@@ -15,12 +15,12 @@ Each guide below documents every rule in the pack with its **Rule ID**, **defaul
 | `secrets-config` | 11 | Secret length & Shannon entropy, hardcoded keys/passwords, public frontend env leaks, debug mode, sensitive files, credential logging, **PHP runtime & server CVEs (Dec 2026 / PHP2Shell / phpAfterShell)**, Composer/npm supply-chain & live `composer audit` CVEs, Docker/Nginx/Apache hardening | [Secrets & Configuration](secrets-config.md) |
 | `php-laravel` | 17 | PHP AST & native multi-hop cross-file taint: SQLi (PDO/Eloquent/Doctrine ORM & DBAL + dynamic builder keys), mass assignment, RCE/command exec, deserialization, crypto, Blade/PHP XSS, open redirect, LFI/traversal, uploads, SSRF/redirects/TLS, XXE, SSTI, Inertia/Livewire exposure, S3/cloud storage, unsafe `chmod`/`/tmp` races | [PHP, Laravel, Doctrine & Blade](php-laravel.md) |
 | `vue-frontend` | 9 | Vue SFCs (`v-html`, `:innerHTML`, `:srcdoc`, `v-bind`, `h()`), JS DOM sinks, `import(var)`, token storage, `:href`/redirects, exposed sourcemaps, `postMessage`, prototype pollution, insecure transport, weak randomness | [Vue, JavaScript & Compiled Bundles](vue-frontend.md) |
-| `live-http` | 5 | Live site DAST: HTTP security headers, cookie flags, sensitive path probes (`/.env`, `/.git/HEAD`), verbose error leaks, reflected XSS | [Live Site DAST](live-http.md) |
+| `live-http` | 6 | Live site DAST: HTTP security headers, cookie flags, sensitive path probes (`/.env*`, `/.git/HEAD`, `/composer.lock`), verbose error leaks, reflected XSS, unauthenticated API data exposure | [Live Site DAST](live-http.md) |
 | `custom` | ∞ | Project-specific declarative rules (`regex`, `html_input`, `env_policy`, `http_header`) & custom PHP `RuleInterface` classes | [Custom Rules & Suppressions](../custom-rules.md) |
 
 ---
 
-## Complete Rule Index (60 Built-in Rules)
+## Complete Rule Index (61 Built-in Rules)
 
 ### Pack 1: `forms-db` ([details & examples](forms-db.md))
 | Rule ID | Severity | CWE | OWASP | Summary |
@@ -102,9 +102,10 @@ Each guide below documents every rule in the pack with its **Rule ID**, **defaul
 |---|---|---|---|---|
 | [`LIVE_SECURITY_HEADERS`](live-http.md#live_security_headers) | Medium | CWE-693 | A05:2021 | Missing HSTS, CSP, `X-Content-Type-Options`, `X-Frame-Options`, `Referrer-Policy`, or version headers |
 | [`LIVE_INSECURE_COOKIES`](live-http.md#live_insecure_cookies) | High | CWE-614 | A05:2021 | Live `Set-Cookie` missing `HttpOnly`, `Secure`, or `SameSite` |
-| [`LIVE_EXPOSED_SENSITIVE_PATH`](live-http.md#live_exposed_sensitive_path) | Critical | CWE-538 | A05:2021 | Publicly accessible `/.env`, `/.git/HEAD`, `/phpinfo.php`, `composer.json`, logs, debug panels |
+| [`LIVE_EXPOSED_SENSITIVE_PATH`](live-http.md#live_exposed_sensitive_path) | Critical | CWE-538 | A05:2021 | Publicly accessible `/.env*` variants, `/.git/HEAD`, `/phpinfo.php`, `composer.json`/`composer.lock`, logs, debug panels |
 | [`LIVE_DEBUG_ERROR_LEAK`](live-http.md#live_debug_error_leak) | High | CWE-209 | A05:2021 | Ignition/Whoops stack traces, PHP paths, or raw SQL errors in live responses |
 | [`LIVE_REFLECTED_XSS`](live-http.md#live_reflected_xss) | High | CWE-79 | A03:2021 | Unescaped HTML/quote canary reflected via GET parameters |
+| [`LIVE_UNAUTHENTICATED_API_EXPOSURE`](live-http.md#live_unauthenticated_api_exposure) | High | CWE-306 | A01:2021 | Unauthenticated API endpoint returning live structured JSON/XML data without credentials |
 
 ---
 

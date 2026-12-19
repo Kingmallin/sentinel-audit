@@ -9,6 +9,8 @@ use SentinelAudit\Collectors\ComposerAuditCollector;
 use SentinelAudit\Collectors\FileTargetCollector;
 use SentinelAudit\Collectors\GitDiffResolver;
 use SentinelAudit\Collectors\LiveHttpCollector;
+use SentinelAudit\Collectors\LiveRouteExtractor;
+use SentinelAudit\Config\Config;
 use SentinelAudit\Config\ConfigLoader;
 use SentinelAudit\Core\BaselineManager;
 use SentinelAudit\Core\RuleRegistry;
@@ -35,6 +37,7 @@ final class LaravelScanCommand extends Command
     protected $signature = 'sentinel:scan
         {path?* : Directories, files, or HTTP(S) URLs to scan (defaults to project base path)}
         {--url=* : Live site URL(s) to crawl and audit (DAST)}
+        {--routes-from= : Extract safe GET routes from a local project directory (routes/api.php, routes/web.php, OpenAPI) to seed live URL scans}
         {--authorized : Confirm you own or have explicit written consent to scan live remote URL(s) (see LEGAL.md)}
         {--crawl-depth= : Maximum link crawl depth for live URL scanning}
         {--max-pages= : Maximum pages to crawl for live URL scanning}
@@ -95,6 +98,20 @@ final class LaravelScanCommand extends Command
                 $this->error(sprintf(
                     'Invalid --php-version value "%s". Expected a PHP version such as 7.4.33, 7.2, or 8.1.29.',
                     $cliPhpVersion
+                ));
+
+                return 1;
+            }
+        }
+
+        $routesFromRaw = $this->option('routes-from');
+        $routesFromDir = null;
+        if ($routesFromRaw !== null) {
+            $routesFromDir = is_string($routesFromRaw) ? trim($routesFromRaw) : '';
+            if ($routesFromDir === '' || !is_dir($routesFromDir)) {
+                $this->error(sprintf(
+                    'Invalid --routes-from directory: "%s" does not exist or is not a directory.',
+                    $routesFromDir
                 ));
 
                 return 1;
@@ -316,10 +333,27 @@ final class LaravelScanCommand extends Command
                 $collectorErrors = array_merge($collectorErrors, $auditCollected['errors']);
             }
 
+            $contextAbsFiles = [];
+            $reportedLookup = array_fill_keys($reportOnlyPaths, true);
+            foreach (self::CONTEXT_ONLY_FILES as $relContext) {
+                if (isset($reportedLookup[$relContext])) {
+                    continue;
+                }
+                $absContext = $rootDir . DIRECTORY_SEPARATOR . str_replace('/', DIRECTORY_SEPARATOR, $relContext);
+                if (is_file($absContext)) {
+                    $contextAbsFiles[] = $absContext;
+                }
+            }
+            if ($contextAbsFiles !== []) {
+                $contextCollected = $resolver->collectTargets($rootDir, $contextAbsFiles, $config, false);
+                $targets = array_merge($targets, $contextCollected['targets']);
+            }
+
             if ($urls !== []) {
+                $seedRoutes = $this->collectSeedRoutes($targets, $routesFromDir, $config);
                 $liveCollector = new LiveHttpCollector();
                 foreach (array_unique($urls) as $url) {
-                    $liveCollected = $liveCollector->collect($url, $config);
+                    $liveCollected = $liveCollector->collect($url, $config, $seedRoutes);
                     foreach ($liveCollected['targets'] as $liveTarget) {
                         $targets[] = $liveTarget;
                         $reportOnlyPaths[] = $liveTarget->relativePath;
@@ -351,22 +385,6 @@ final class LaravelScanCommand extends Command
                 $this->emitReport($emptyResult, $format, $registry, $outputFile, $summaryOnly, $groupBy);
 
                 return 0;
-            }
-
-            $contextAbsFiles = [];
-            $reportedLookup = array_fill_keys($reportOnlyPaths, true);
-            foreach (self::CONTEXT_ONLY_FILES as $relContext) {
-                if (isset($reportedLookup[$relContext])) {
-                    continue;
-                }
-                $absContext = $rootDir . DIRECTORY_SEPARATOR . str_replace('/', DIRECTORY_SEPARATOR, $relContext);
-                if (is_file($absContext)) {
-                    $contextAbsFiles[] = $absContext;
-                }
-            }
-            if ($contextAbsFiles !== []) {
-                $contextCollected = $resolver->collectTargets($rootDir, $contextAbsFiles, $config, false);
-                $targets = array_merge($targets, $contextCollected['targets']);
             }
         } else {
             $paths = $explicitPaths;
@@ -410,9 +428,10 @@ final class LaravelScanCommand extends Command
             }
 
             if ($urls !== []) {
+                $seedRoutes = $this->collectSeedRoutes($targets, $routesFromDir, $config);
                 $liveCollector = new LiveHttpCollector();
                 foreach (array_unique($urls) as $url) {
-                    $liveCollected = $liveCollector->collect($url, $config);
+                    $liveCollected = $liveCollector->collect($url, $config, $seedRoutes);
                     $targets = array_merge($targets, $liveCollected['targets']);
                     $collectorErrors = array_merge($collectorErrors, $liveCollected['errors']);
                 }
@@ -455,6 +474,43 @@ final class LaravelScanCommand extends Command
         $this->emitReport($result, $format, $registry, $this->option('output'), $summaryOnly, $groupBy);
 
         return $result->hasBlockingFindings($config->failOn) ? 1 : 0;
+    }
+
+    /**
+     * @param list<ScanTarget> $existingTargets
+     * @return list<array{path: string, source: string, route_source: ?string, route_group: string}>
+     */
+    private function collectSeedRoutes(array $existingTargets, ?string $routesFromDir, Config $config): array
+    {
+        $maxRoutes = max(0, (int) ($config->live['max_discovered_routes'] ?? 25));
+        if ($maxRoutes === 0) {
+            return [];
+        }
+
+        $probeParameterized = (bool) ($config->live['probe_parameterized_routes'] ?? true);
+        $extractor = new LiveRouteExtractor();
+        $merged = [];
+        $seen = [];
+
+        if ($existingTargets !== []) {
+            foreach ($extractor->extractFromTargets($existingTargets, $maxRoutes, $probeParameterized) as $entry) {
+                if (!isset($seen[$entry['path']])) {
+                    $seen[$entry['path']] = true;
+                    $merged[] = $entry;
+                }
+            }
+        }
+
+        if ($routesFromDir !== null) {
+            foreach ($extractor->extractFromDirectory($routesFromDir, $config, $maxRoutes, $probeParameterized) as $entry) {
+                if (!isset($seen[$entry['path']])) {
+                    $seen[$entry['path']] = true;
+                    $merged[] = $entry;
+                }
+            }
+        }
+
+        return array_slice($merged, 0, $maxRoutes);
     }
 
     private function collectLaravelRuntime(bool $noPhpRuntime, ?string $targetPhpVersion = null, bool $fromCli = false): ScanTarget

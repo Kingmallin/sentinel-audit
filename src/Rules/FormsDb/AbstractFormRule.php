@@ -20,7 +20,10 @@ abstract class AbstractFormRule extends AbstractRule
     public function supports(ScanTarget $target): bool
     {
         if ($target->isLive()) {
-            $contentType = strtolower((string) ($target->metadata['content_type'] ?? 'text/html'));
+            $contentType = strtolower(trim((string) ($target->metadata['content_type'] ?? '')));
+            if ($contentType === '') {
+                return $target->language === 'html';
+            }
 
             return str_contains($contentType, 'html');
         }

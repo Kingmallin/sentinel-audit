@@ -20,6 +20,40 @@ final class LiveHttpCollector
     private const MAX_URL_LENGTH = 8192;
     private const MAX_XSS_PROBES = 20;
     private const MAX_STATIC_ALIAS_PREFIXES = 3;
+    private const MAX_ROBOTS_ROUTES = 10;
+    private const MAX_SITEMAP_ROUTES = 10;
+
+    /** @var list<string> */
+    private const AUTH_REQUEST_HEADERS = [
+        'authorization',
+        'cookie',
+        'x-api-key',
+        'x-auth-token',
+        'x-access-token',
+    ];
+
+    /** @var list<string> */
+    private const OPENAPI_DISCOVERY_PATHS = [
+        '/openapi.json',
+        '/swagger.json',
+        '/api/openapi.json',
+        '/docs/api-docs.json',
+        '/v3/api-docs',
+    ];
+
+    /** @var list<string> */
+    private const FALLBACK_API_DISCOVERY_PATHS = [
+        '/api',
+        '/api/v1',
+        '/api/health',
+        '/api/status',
+        '/api/users',
+        '/api/me',
+        '/api/config',
+        '/api/docs',
+        '/web',
+        '/graphql',
+    ];
 
     /**
      * Strictly bounded, read-only dotfile-normalization and proxy-bypass verification probes
@@ -44,6 +78,8 @@ final class LiveHttpCollector
         'cookie',
         'proxy-authorization',
         'x-api-key',
+        'x-auth-token',
+        'x-access-token',
     ];
 
     /** @var list<string> */
@@ -235,9 +271,10 @@ final class LiveHttpCollector
     }
 
     /**
+     * @param list<string|array{path: string, source?: string, route_source?: string, route_group?: string}> $seedRoutes
      * @return array{targets: list<ScanTarget>, errors: list<string>}
      */
-    public function collect(string $seedUrl, Config $config): array
+    public function collect(string $seedUrl, Config $config, array $seedRoutes = []): array
     {
         $parsedSeed = self::parseAndValidateUrl($seedUrl);
         if ($parsedSeed === null) {
@@ -280,27 +317,115 @@ final class LiveHttpCollector
         $scanLinkedScripts = (bool) ($liveCfg['scan_linked_scripts'] ?? true);
         $maxLinkedScripts = max(0, (int) ($liveCfg['max_linked_scripts'] ?? 10));
         $maxXssProbes = max(0, (int) ($liveCfg['max_xss_probes'] ?? self::MAX_XSS_PROBES));
+        $discoverRoutes = (bool) ($liveCfg['discover_routes'] ?? true);
+        $maxDiscoveredRoutes = max(0, (int) ($liveCfg['max_discovered_routes'] ?? 25));
+        $probeParameterized = (bool) ($liveCfg['probe_parameterized_routes'] ?? true);
+        $maxTotalQueueVisits = $maxPages + $maxDiscoveredRoutes;
+
+        $requestHadAuth = $this->hasAuthHeaders((array) ($liveCfg['headers'] ?? []));
+        $rootRequiredAuth = false;
+        $seedStatus = 0;
+        $discoveryRan = false;
 
         $targets = [];
         $errors = [];
         $visited = [];
+        $queuedUrls = [];
         $visitedScripts = [];
         /** @var array<string, string> $staticAssetPrefixes */
         $staticAssetPrefixes = [];
         $xssProbesSent = 0;
+        $pagesVisited = 0;
+        $routesVisited = 0;
 
-        /** @var list<array{url: string, depth: int}> $queue */
-        $queue = [['url' => $seedUrl, 'depth' => 0]];
+        $normSeedUrl = $this->normalizeUrl($seedUrl);
+        $queuedUrls[$normSeedUrl] = true;
+        if ($parsedSeed['path'] === '/' && $parsedSeed['query'] === null) {
+            $queuedUrls[rtrim($origin, '/') . '/'] = true;
+        }
 
-        while ($queue !== [] && count($visited) < $maxPages) {
+        /** @var list<array{url: string, depth: int, probe_kind: string, discovered_from: ?string, route_source: ?string, route_group: ?string, is_seed: bool}> $queue */
+        $queue = [[
+            'url' => $seedUrl,
+            'depth' => 0,
+            'probe_kind' => 'page',
+            'discovered_from' => null,
+            'route_source' => null,
+            'route_group' => null,
+            'is_seed' => true,
+        ]];
+
+        // Enqueue repo/explicit safe GET seed routes right behind the seed URL
+        if ($seedRoutes !== [] && $maxDiscoveredRoutes > 0) {
+            foreach ($seedRoutes as $seedRoute) {
+                $rawPath = '';
+                $source = 'repo_routes';
+                $routeSource = null;
+                $routeGroup = null;
+                if (is_string($seedRoute)) {
+                    $rawPath = $seedRoute;
+                } elseif (is_array($seedRoute) && isset($seedRoute['path']) && is_string($seedRoute['path'])) {
+                    $rawPath = $seedRoute['path'];
+                    if (isset($seedRoute['source']) && is_string($seedRoute['source']) && trim($seedRoute['source']) !== '') {
+                        $source = trim($seedRoute['source']);
+                    }
+                    if (isset($seedRoute['route_source']) && is_string($seedRoute['route_source']) && trim($seedRoute['route_source']) !== '') {
+                        $routeSource = trim($seedRoute['route_source']);
+                    }
+                    if (isset($seedRoute['route_group']) && is_string($seedRoute['route_group']) && trim($seedRoute['route_group']) !== '') {
+                        $routeGroup = strtolower(trim($seedRoute['route_group']));
+                    }
+                } else {
+                    continue;
+                }
+
+                if (!LiveRouteExtractor::isSafeGetProbePath($rawPath)) {
+                    continue;
+                }
+                $probeUrl = $this->buildSameOriginProbeUrl($origin, $rawPath);
+                if ($probeUrl === null || isset($queuedUrls[$probeUrl])) {
+                    continue;
+                }
+                $queuedUrls[$probeUrl] = true;
+                $queue[] = [
+                    'url' => $probeUrl,
+                    'depth' => 1,
+                    'probe_kind' => 'route_probe',
+                    'discovered_from' => $source,
+                    'route_source' => $routeSource,
+                    'route_group' => $routeGroup,
+                    'is_seed' => false,
+                ];
+            }
+        }
+
+        while ($queue !== [] && count($visited) < $maxTotalQueueVisits) {
             $item = array_shift($queue);
             $url = $this->normalizeUrl($item['url']);
             $depth = $item['depth'];
+            $probeKind = $item['probe_kind'];
+            $discoveredFrom = $item['discovered_from'];
+            $routeSource = $item['route_source'] ?? null;
+            $routeGroup = $item['route_group'] ?? null;
+            $isSeedItem = $item['is_seed'];
+            $isPageItem = ($probeKind === 'page');
+
+            if ($isPageItem && $pagesVisited >= $maxPages) {
+                continue;
+            }
+            if (!$isPageItem && $routesVisited >= $maxDiscoveredRoutes) {
+                continue;
+            }
 
             if (isset($visited[$url])) {
                 continue;
             }
             $visited[$url] = true;
+            if ($isPageItem) {
+                $pagesVisited++;
+            } else {
+                $routesVisited++;
+            }
 
             if (count($visited) > 1 && $rateLimitMs > 0) {
                 usleep($rateLimitMs * 1000);
@@ -320,10 +445,76 @@ final class LiveHttpCollector
                 $visited[$normFinalUrl] = true;
             }
 
-            $contentType = strtolower($response['headers']['content-type'] ?? 'text/html');
-            $language = str_contains($contentType, 'javascript')
-                ? 'javascript'
-                : (str_contains($contentType, 'json') ? 'json' : 'html');
+            if ($isSeedItem) {
+                $seedStatus = (int) $response['status'];
+                $seedInitialStatus = (int) ($response['initial_status'] ?? $seedStatus);
+                $parsedFinal = self::parseAndValidateUrl($finalUrl);
+                $finalPath = $parsedFinal !== null ? $parsedFinal['path'] : '';
+                $redirectedToAuth = $normFinalUrl !== $url && $this->isAuthRedirectPath($finalPath);
+
+                if (!$redirectedToAuth && in_array($seedStatus, [301, 302, 303, 307, 308], true)) {
+                    $locHeader = (string) ($response['headers']['location'] ?? '');
+                    if ($locHeader !== '') {
+                        $resolvedLoc = $this->resolveUrl(trim($locHeader), $url);
+                        if ($resolvedLoc !== null) {
+                            $parsedLoc = self::parseAndValidateUrl($resolvedLoc);
+                            if ($parsedLoc !== null && $this->isAuthRedirectPath($parsedLoc['path'])) {
+                                $redirectedToAuth = true;
+                            }
+                        }
+                    }
+                }
+
+                if ($seedStatus === 401 || $seedStatus === 403 || $redirectedToAuth) {
+                    $rootRequiredAuth = true;
+                    if ($seedStatus !== 401 && $seedStatus !== 403 && $seedInitialStatus > 0) {
+                        $seedStatus = $seedInitialStatus;
+                    }
+                }
+            }
+
+            $rawContentType = strtolower(trim((string) ($response['headers']['content-type'] ?? '')));
+            if ($rawContentType !== '') {
+                if (str_contains($rawContentType, 'javascript') || str_contains($rawContentType, 'ecmascript')) {
+                    $language = 'javascript';
+                } elseif (str_contains($rawContentType, 'json')) {
+                    $language = 'json';
+                } elseif (str_contains($rawContentType, 'xml') && !str_contains($rawContentType, 'xhtml')) {
+                    $language = 'xml';
+                } else {
+                    $language = 'html';
+                }
+            } else {
+                $trimmedBody = ltrim($response['body']);
+                if (str_starts_with($trimmedBody, '{') || str_starts_with($trimmedBody, '[')) {
+                    $language = 'json';
+                } elseif (preg_match('/^<\?xml\b/i', $trimmedBody) === 1) {
+                    $language = 'xml';
+                } else {
+                    $language = 'html';
+                }
+            }
+
+            $targetMeta = [
+                'url' => $url,
+                'final_url' => $finalUrl,
+                'status' => $response['status'],
+                'headers' => $response['headers'],
+                'set_cookies' => $response['set_cookies'],
+                'content_type' => $rawContentType,
+                'probe_kind' => $probeKind,
+                'request_had_auth' => $requestHadAuth,
+                'root_required_auth' => $rootRequiredAuth,
+            ];
+            if ($discoveredFrom !== null && $discoveredFrom !== '') {
+                $targetMeta['discovered_from'] = $discoveredFrom;
+            }
+            if ($routeSource !== null && $routeSource !== '') {
+                $targetMeta['route_source'] = $routeSource;
+            }
+            if ($routeGroup !== null && $routeGroup !== '') {
+                $targetMeta['route_group'] = $routeGroup;
+            }
 
             $targets[] = new ScanTarget(
                 $url,
@@ -331,64 +522,133 @@ final class LiveHttpCollector
                 TargetType::livePage(),
                 $language,
                 $response['body'],
-                [
-                    'url' => $url,
-                    'final_url' => $finalUrl,
-                    'status' => $response['status'],
-                    'headers' => $response['headers'],
-                    'set_cookies' => $response['set_cookies'],
-                    'content_type' => $contentType,
-                    'probe_kind' => 'page',
-                ]
+                $targetMeta
             );
 
-            if (!str_contains($contentType, 'html')) {
-                continue;
-            }
+            $sameOriginLinksOnPage = 0;
+            $isHtmlResponse = str_contains($rawContentType, 'html')
+                || ($rawContentType === '' && $language === 'html');
 
-            // Non-destructive reflected XSS canary probe on crawled GET URLs with query parameters (capped per scan)
-            if (
-                (bool) ($liveCfg['check_reflected_xss'] ?? true)
-                && $xssProbesSent < $maxXssProbes
-                && str_contains($contentType, 'html')
-            ) {
-                $parsedCur = self::parseAndValidateUrl($finalUrl);
+            if ($isHtmlResponse) {
+                // Non-destructive reflected XSS canary probe on crawled GET URLs with query parameters (capped per scan)
                 if (
-                    $parsedCur !== null
-                    && $this->originOf($parsedCur) === $origin
-                    && $parsedCur['query'] !== null
-                    && $parsedCur['query'] !== ''
+                    (bool) ($liveCfg['check_reflected_xss'] ?? true)
+                    && $xssProbesSent < $maxXssProbes
                 ) {
-                    parse_str($parsedCur['query'], $qParams);
-                    $marker = 'sntlxss731';
-                    $canary = $marker . '"\'<>';
-                    $baseNoQuery = $this->originOf($parsedCur) . $parsedCur['path'];
-                    foreach (array_keys($qParams) as $paramKey) {
-                        if ($xssProbesSent >= $maxXssProbes) {
+                    $parsedCur = self::parseAndValidateUrl($finalUrl);
+                    if (
+                        $parsedCur !== null
+                        && $this->originOf($parsedCur) === $origin
+                        && $parsedCur['query'] !== null
+                        && $parsedCur['query'] !== ''
+                    ) {
+                        parse_str($parsedCur['query'], $qParams);
+                        $marker = 'sntlxss731';
+                        $canary = $marker . '"\'<>';
+                        $baseNoQuery = $this->originOf($parsedCur) . $parsedCur['path'];
+                        foreach (array_keys($qParams) as $paramKey) {
+                            if ($xssProbesSent >= $maxXssProbes) {
+                                break;
+                            }
+                            $xssProbesSent++;
+                            $probeParams = $qParams;
+                            $probeParams[$paramKey] = $canary;
+                            $probeUrl = $baseNoQuery . '?' . http_build_query($probeParams);
+                            $xssRes = $this->fetch($probeUrl, $liveCfg, $config);
+                            $xssRawContentType = strtolower(trim((string) ($xssRes['headers']['content-type'] ?? '')));
+                            $xssTrimmedBody = ltrim($xssRes['body']);
+                            $xssIsHtml = str_contains($xssRawContentType, 'html')
+                                || ($xssRawContentType === '' && !str_starts_with($xssTrimmedBody, '{') && !str_starts_with($xssTrimmedBody, '[') && preg_match('/^<\?xml\b/i', $xssTrimmedBody) !== 1);
+                            if ($xssRes['error'] === null && $xssIsHtml) {
+                                $targets[] = new ScanTarget(
+                                    $probeUrl,
+                                    $finalUrl,
+                                    TargetType::livePage(),
+                                    'html',
+                                    $xssRes['body'],
+                                    [
+                                        'url' => $finalUrl,
+                                        'status' => $xssRes['status'],
+                                        'headers' => $xssRes['headers'],
+                                        'set_cookies' => $xssRes['set_cookies'],
+                                        'content_type' => $xssRawContentType,
+                                        'probe_kind' => 'xss_probe',
+                                        'probe_param' => (string) $paramKey,
+                                        'canary' => $canary,
+                                        'canary_marker' => $marker,
+                                        'request_had_auth' => $requestHadAuth,
+                                        'root_required_auth' => $rootRequiredAuth,
+                                    ]
+                                );
+                            }
+                        }
+                    }
+                }
+
+                // Discover same-origin links for crawling (resolved against post-redirect final_url)
+                $extractedLinks = $this->extractLinks($response['body'], $finalUrl);
+                foreach ($extractedLinks as $nextUrl) {
+                    $parsedNext = self::parseAndValidateUrl($nextUrl);
+                    if ($parsedNext === null || $this->originOf($parsedNext) !== $origin) {
+                        continue;
+                    }
+                    $normNext = $this->normalizeUrl($nextUrl);
+                    if ($this->isBinaryAssetUrl($normNext)) {
+                        continue;
+                    }
+                    $sameOriginLinksOnPage++;
+                    if ($depth < $maxDepth && !isset($visited[$normNext]) && !isset($queuedUrls[$normNext])) {
+                        $queuedUrls[$normNext] = true;
+                        $queue[] = [
+                            'url' => $normNext,
+                            'depth' => $depth + 1,
+                            'probe_kind' => 'page',
+                            'discovered_from' => 'crawl',
+                            'route_source' => null,
+                            'route_group' => null,
+                            'is_seed' => false,
+                        ];
+                    }
+                }
+
+                // Discover top-level static asset directory prefixes (capped at 3) for Nginx off-by-slash alias checks
+                if (count($staticAssetPrefixes) < self::MAX_STATIC_ALIAS_PREFIXES) {
+                    $this->collectStaticAssetPrefixes($response['body'], $finalUrl, $origin, $staticAssetPrefixes);
+                }
+
+                // Discover and fetch same-origin compiled JS bundles (resolved against post-redirect final_url)
+                if ($scanLinkedScripts && count($visitedScripts) < $maxLinkedScripts) {
+                    foreach ($this->extractScripts($response['body'], $finalUrl) as $scriptUrl) {
+                        if (count($visitedScripts) >= $maxLinkedScripts) {
                             break;
                         }
-                        $xssProbesSent++;
-                        $probeParams = $qParams;
-                        $probeParams[$paramKey] = $canary;
-                        $probeUrl = $baseNoQuery . '?' . http_build_query($probeParams);
-                        $xssRes = $this->fetch($probeUrl, $liveCfg, $config);
-                        if ($xssRes['error'] === null && str_contains(strtolower($xssRes['headers']['content-type'] ?? 'text/html'), 'html')) {
+                        $parsedScript = self::parseAndValidateUrl($scriptUrl);
+                        if ($parsedScript === null || $this->originOf($parsedScript) !== $origin) {
+                            continue;
+                        }
+                        $normScript = $this->normalizeUrl($scriptUrl);
+                        if (isset($visitedScripts[$normScript])) {
+                            continue;
+                        }
+                        $visitedScripts[$normScript] = true;
+
+                        $scriptRes = $this->fetch($normScript, $liveCfg, $config);
+                        if ($scriptRes['error'] === null && $scriptRes['status'] >= 200 && $scriptRes['status'] < 300) {
                             $targets[] = new ScanTarget(
-                                $probeUrl,
-                                $finalUrl,
+                                $normScript,
+                                $normScript,
                                 TargetType::livePage(),
-                                'html',
-                                $xssRes['body'],
+                                'javascript',
+                                $scriptRes['body'],
                                 [
-                                    'url' => $finalUrl,
-                                    'status' => $xssRes['status'],
-                                    'headers' => $xssRes['headers'],
-                                    'set_cookies' => $xssRes['set_cookies'],
-                                    'content_type' => $xssRes['headers']['content-type'] ?? 'text/html',
-                                    'probe_kind' => 'xss_probe',
-                                    'probe_param' => (string) $paramKey,
-                                    'canary' => $canary,
-                                    'canary_marker' => $marker,
+                                    'url' => $normScript,
+                                    'status' => $scriptRes['status'],
+                                    'headers' => $scriptRes['headers'],
+                                    'set_cookies' => $scriptRes['set_cookies'],
+                                    'content_type' => $scriptRes['headers']['content-type'] ?? 'application/javascript',
+                                    'probe_kind' => 'linked_script',
+                                    'request_had_auth' => $requestHadAuth,
+                                    'root_required_auth' => $rootRequiredAuth,
                                 ]
                             );
                         }
@@ -396,59 +656,30 @@ final class LiveHttpCollector
                 }
             }
 
-            // Discover same-origin links for crawling (resolved against post-redirect final_url)
-            if ($depth < $maxDepth) {
-                foreach ($this->extractLinks($response['body'], $finalUrl) as $nextUrl) {
-                    $parsedNext = self::parseAndValidateUrl($nextUrl);
-                    if ($parsedNext === null || $this->originOf($parsedNext) !== $origin) {
-                        continue;
-                    }
-                    $normNext = $this->normalizeUrl($nextUrl);
-                    if (!isset($visited[$normNext]) && !$this->isBinaryAssetUrl($normNext)) {
-                        $queue[] = ['url' => $normNext, 'depth' => $depth + 1];
-                    }
+            // After seed hop 0 succeeds, emit auth notice if needed and run automatic URL-only discovery
+            if ($isSeedItem) {
+                if ($rootRequiredAuth && !$requestHadAuth) {
+                    $errors[] = sprintf(
+                        'Notice: Seed URL %s returned HTTP %d (authentication required). Sentinel continued probing discovered /web, /api, and sensitive paths unauthenticated; pass -H "Authorization: Bearer <token>" to also crawl authenticated UI pages.',
+                        $seedUrl,
+                        $seedStatus
+                    );
                 }
-            }
 
-            // Discover top-level static asset directory prefixes (capped at 3) for Nginx off-by-slash alias checks
-            if (count($staticAssetPrefixes) < self::MAX_STATIC_ALIAS_PREFIXES) {
-                $this->collectStaticAssetPrefixes($response['body'], $finalUrl, $origin, $staticAssetPrefixes);
-            }
-
-            // Discover and fetch same-origin compiled JS bundles (resolved against post-redirect final_url)
-            if ($scanLinkedScripts && count($visitedScripts) < $maxLinkedScripts) {
-                foreach ($this->extractScripts($response['body'], $finalUrl) as $scriptUrl) {
-                    if (count($visitedScripts) >= $maxLinkedScripts) {
-                        break;
-                    }
-                    $parsedScript = self::parseAndValidateUrl($scriptUrl);
-                    if ($parsedScript === null || $this->originOf($parsedScript) !== $origin) {
-                        continue;
-                    }
-                    $normScript = $this->normalizeUrl($scriptUrl);
-                    if (isset($visitedScripts[$normScript])) {
-                        continue;
-                    }
-                    $visitedScripts[$normScript] = true;
-
-                    $scriptRes = $this->fetch($normScript, $liveCfg, $config);
-                    if ($scriptRes['error'] === null && $scriptRes['status'] >= 200 && $scriptRes['status'] < 300) {
-                        $targets[] = new ScanTarget(
-                            $normScript,
-                            $normScript,
-                            TargetType::livePage(),
-                            'javascript',
-                            $scriptRes['body'],
-                            [
-                                'url' => $normScript,
-                                'status' => $scriptRes['status'],
-                                'headers' => $scriptRes['headers'],
-                                'set_cookies' => $scriptRes['set_cookies'],
-                                'content_type' => $scriptRes['headers']['content-type'] ?? 'application/javascript',
-                                'probe_kind' => 'linked_script',
-                            ]
-                        );
-                    }
+                if ($discoverRoutes && !$discoveryRan && $maxDiscoveredRoutes > 0) {
+                    $discoveryRan = true;
+                    $this->enqueueDiscoveredRoutes(
+                        $origin,
+                        $liveCfg,
+                        $config,
+                        $rateLimitMs,
+                        $maxDiscoveredRoutes,
+                        $probeParameterized,
+                        $rootRequiredAuth || $sameOriginLinksOnPage === 0,
+                        $visited,
+                        $queuedUrls,
+                        $queue
+                    );
                 }
             }
         }
@@ -484,6 +715,8 @@ final class LiveHttpCollector
                         'content_type' => $probeRes['headers']['content-type'] ?? 'text/plain',
                         'probe_kind' => 'sensitive_path',
                         'probe_path' => $cleanPath,
+                        'request_had_auth' => $requestHadAuth,
+                        'root_required_auth' => $rootRequiredAuth,
                     ]
                 );
             }
@@ -525,10 +758,18 @@ final class LiveHttpCollector
                             'probe_kind' => 'sensitive_path',
                             'probe_path' => $rawProbePath,
                             'traversal_probe' => true,
+                            'request_had_auth' => $requestHadAuth,
+                            'root_required_auth' => $rootRequiredAuth,
                         ]
                     );
                 }
             }
+        }
+
+        // Backfill auth context flags uniformly across all collected live targets
+        foreach ($targets as $target) {
+            $target->metadata['request_had_auth'] = $requestHadAuth;
+            $target->metadata['root_required_auth'] = $rootRequiredAuth;
         }
 
         return [
@@ -538,34 +779,283 @@ final class LiveHttpCollector
     }
 
     /**
+     * Runs bounded, read-only automatic URL-only route discovery (OpenAPI/Swagger JSON,
+     * /robots.txt, /sitemap.xml, and common API/web entrypoints when root requires auth or has zero links).
+     *
+     * @param array<string, mixed> $liveCfg
+     * @param array<string, bool> $visited
+     * @param array<string, bool> $queuedUrls
+     * @param list<array{url: string, depth: int, probe_kind: string, discovered_from: ?string, route_source: ?string, route_group: ?string, is_seed: bool}> $queue
+     */
+    private function enqueueDiscoveredRoutes(
+        string $origin,
+        array $liveCfg,
+        Config $config,
+        int $rateLimitMs,
+        int $maxDiscoveredRoutes,
+        bool $probeParameterized,
+        bool $includeFallbackApiProbes,
+        array $visited,
+        array &$queuedUrls,
+        array &$queue
+    ): void {
+        $probeOptions = array_merge($liveCfg, ['follow_redirects' => false]);
+
+        // 1. OpenAPI / Swagger JSON discovery endpoints (highest signal)
+        foreach (self::OPENAPI_DISCOVERY_PATHS as $specPath) {
+            $specUrl = $this->buildSameOriginProbeUrl($origin, $specPath);
+            if ($specUrl === null) {
+                continue;
+            }
+            if ($rateLimitMs > 0) {
+                usleep($rateLimitMs * 1000);
+            }
+            $specRes = $this->fetch($specUrl, $probeOptions, $config);
+            if ($specRes['error'] !== null || $specRes['status'] !== 200) {
+                continue;
+            }
+            $trimmedBody = ltrim($specRes['body']);
+            if (!str_starts_with($trimmedBody, '{')) {
+                continue;
+            }
+            if (!str_contains($trimmedBody, '"paths"') || (!str_contains($trimmedBody, '"openapi"') && !str_contains($trimmedBody, '"swagger"'))) {
+                continue;
+            }
+            $decoded = json_decode($trimmedBody, true);
+            if (!is_array($decoded) || (!isset($decoded['openapi']) && !isset($decoded['swagger'])) || !isset($decoded['paths']) || !is_array($decoded['paths'])) {
+                continue;
+            }
+
+            $extracted = LiveRouteExtractor::extractFromOpenApiArray($decoded, $maxDiscoveredRoutes, $probeParameterized, 'openapi', $specPath, 'api');
+            foreach ($extracted as $entry) {
+                $candidateUrl = $this->buildSameOriginProbeUrl($origin, $entry['path']);
+                if ($candidateUrl === null || isset($visited[$candidateUrl]) || isset($queuedUrls[$candidateUrl])) {
+                    continue;
+                }
+                $queuedUrls[$candidateUrl] = true;
+                $queue[] = [
+                    'url' => $candidateUrl,
+                    'depth' => 1,
+                    'probe_kind' => 'route_probe',
+                    'discovered_from' => 'openapi',
+                    'route_source' => $specPath,
+                    'route_group' => 'api',
+                    'is_seed' => false,
+                ];
+            }
+
+            if ($extracted !== []) {
+                break;
+            }
+        }
+
+        // 2. Compact fallback API/web entrypoints when root required auth or yielded zero same-origin links
+        if ($includeFallbackApiProbes) {
+            foreach (self::FALLBACK_API_DISCOVERY_PATHS as $fallbackPath) {
+                $candidateUrl = $this->buildSameOriginProbeUrl($origin, $fallbackPath);
+                if ($candidateUrl === null || isset($visited[$candidateUrl]) || isset($queuedUrls[$candidateUrl])) {
+                    continue;
+                }
+                $isApiFallback = $fallbackPath === '/api'
+                    || str_starts_with($fallbackPath, '/api/')
+                    || $fallbackPath === '/graphql';
+                $queuedUrls[$candidateUrl] = true;
+                $queue[] = [
+                    'url' => $candidateUrl,
+                    'depth' => 1,
+                    'probe_kind' => 'api_discovery',
+                    'discovered_from' => 'fallback_discovery',
+                    'route_source' => null,
+                    'route_group' => $isApiFallback ? 'api' : 'web',
+                    'is_seed' => false,
+                ];
+            }
+        }
+
+        // 3. /robots.txt Allow/Disallow safe path discovery (bounded, GET only, no redirects)
+        $robotsUrl = $this->buildSameOriginProbeUrl($origin, '/robots.txt');
+        if ($robotsUrl !== null) {
+            if ($rateLimitMs > 0) {
+                usleep($rateLimitMs * 1000);
+            }
+            $robotsRes = $this->fetch($robotsUrl, $probeOptions, $config);
+            if ($robotsRes['error'] === null && $robotsRes['status'] >= 200 && $robotsRes['status'] < 300 && !$this->looksLikeHtmlBody($robotsRes['body'])) {
+                $robotsAdded = 0;
+                $lines = preg_split('/\R/', $robotsRes['body']) ?: [];
+                foreach ($lines as $line) {
+                    if ($robotsAdded >= self::MAX_ROBOTS_ROUTES) {
+                        break;
+                    }
+                    if (preg_match('/^\s*(?:Allow|Disallow)\s*:\s*([^\s#]+)/i', $line, $m) !== 1) {
+                        continue;
+                    }
+                    $rawPath = trim($m[1]);
+                    if ($rawPath === '' || $rawPath === '/' || !LiveRouteExtractor::isSafeGetProbePath($rawPath)) {
+                        continue;
+                    }
+                    $candidateUrl = $this->buildSameOriginProbeUrl($origin, $rawPath);
+                    if ($candidateUrl === null || isset($visited[$candidateUrl]) || isset($queuedUrls[$candidateUrl]) || $this->isBinaryAssetUrl($candidateUrl)) {
+                        continue;
+                    }
+                    $queuedUrls[$candidateUrl] = true;
+                    $queue[] = [
+                        'url' => $candidateUrl,
+                        'depth' => 1,
+                        'probe_kind' => 'route_probe',
+                        'discovered_from' => 'robots',
+                        'route_source' => '/robots.txt',
+                        'route_group' => null,
+                        'is_seed' => false,
+                    ];
+                    $robotsAdded++;
+                }
+            }
+        }
+
+        // 4. /sitemap.xml same-origin <loc> discovery (capped at 10, GET only, no redirects)
+        $sitemapUrl = $this->buildSameOriginProbeUrl($origin, '/sitemap.xml');
+        if ($sitemapUrl !== null) {
+            if ($rateLimitMs > 0) {
+                usleep($rateLimitMs * 1000);
+            }
+            $sitemapRes = $this->fetch($sitemapUrl, $probeOptions, $config);
+            if ($sitemapRes['error'] === null && $sitemapRes['status'] >= 200 && $sitemapRes['status'] < 300 && stripos($sitemapRes['body'], '<loc>') !== false) {
+                $sitemapAdded = 0;
+                if (preg_match_all('/<loc>\s*([^<\s]+)\s*<\/loc>/i', $sitemapRes['body'], $locMatches)) {
+                    foreach ($locMatches[1] as $rawLoc) {
+                        if ($sitemapAdded >= self::MAX_SITEMAP_ROUTES) {
+                            break;
+                        }
+                        $decodedLoc = html_entity_decode(trim($rawLoc), ENT_QUOTES | ENT_XML1, 'UTF-8');
+                        $parsedLoc = self::parseAndValidateUrl($decodedLoc);
+                        if ($parsedLoc === null || $this->originOf($parsedLoc) !== $origin) {
+                            continue;
+                        }
+                        $locPathAndQuery = $parsedLoc['path']
+                            . ($parsedLoc['query'] !== null && $parsedLoc['query'] !== '' ? ('?' . $parsedLoc['query']) : '');
+                        if (!LiveRouteExtractor::isSafeGetProbePath($locPathAndQuery)) {
+                            continue;
+                        }
+                        $normLoc = $this->normalizeUrl($decodedLoc);
+                        if (isset($visited[$normLoc]) || isset($queuedUrls[$normLoc]) || $this->isBinaryAssetUrl($normLoc)) {
+                            continue;
+                        }
+                        $queuedUrls[$normLoc] = true;
+                        $queue[] = [
+                            'url' => $normLoc,
+                            'depth' => 1,
+                            'probe_kind' => 'route_probe',
+                            'discovered_from' => 'sitemap',
+                            'route_source' => '/sitemap.xml',
+                            'route_group' => null,
+                            'is_seed' => false,
+                        ];
+                        $sitemapAdded++;
+                    }
+                }
+            }
+        }
+    }
+
+    /**
+     * Validates a candidate relative route path and constructs a strictly same-origin URL.
+     * Rejects schemes (`://`), protocol-relative prefixes (`//`), userinfo (`@`), CRLF/control chars,
+     * backslashes, and any cross-origin authority confusion.
+     */
+    private function buildSameOriginProbeUrl(string $origin, string $rawPath): ?string
+    {
+        if (
+            $rawPath === ''
+            || preg_match('/[\x00-\x20\x7F\\\\]/', $rawPath) === 1
+            || str_contains($rawPath, '://')
+            || str_starts_with($rawPath, '//')
+            || str_contains($rawPath, '@')
+            || str_contains($rawPath, '#')
+        ) {
+            return null;
+        }
+
+        $cleanPath = '/' . ltrim($rawPath, '/');
+        $candidate = rtrim($origin, '/') . $cleanPath;
+        $parsed = self::parseAndValidateUrl($candidate);
+        if ($parsed === null || $this->originOf($parsed) !== $origin) {
+            return null;
+        }
+
+        return $this->normalizeUrl($candidate);
+    }
+
+    /**
+     * @param array<int|string, mixed> $headers
+     */
+    private function hasAuthHeaders(array $headers): bool
+    {
+        foreach ($headers as $k => $v) {
+            $name = '';
+            $value = '';
+            if (is_string($k)) {
+                $name = strtolower(trim($k));
+                $value = trim((string) $v);
+            } else {
+                $raw = (string) $v;
+                $colonPos = strpos($raw, ':');
+                if ($colonPos !== false) {
+                    $name = strtolower(trim(substr($raw, 0, $colonPos)));
+                    $value = trim(substr($raw, $colonPos + 1));
+                }
+            }
+
+            if ($name !== '' && $value !== '' && in_array($name, self::AUTH_REQUEST_HEADERS, true)) {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    private function isAuthRedirectPath(string $path): bool
+    {
+        return preg_match('#/(?:login|signin|sign-in|auth)(?:/|$)#i', '/' . ltrim($path, '/')) === 1;
+    }
+
+    private function looksLikeHtmlBody(string $body): bool
+    {
+        $head = ltrim(substr($body, 0, 2048));
+
+        return preg_match('/<!doctype\s+html\b|<html[\s>]/i', $head) === 1;
+    }
+
+    /**
      * Fetches a URL using a manual redirect loop so every hop (including hop 0) is strictly validated
      * against authorization policy, cloud metadata SSRF targets, protocol restrictions,
      * DNS-rebinding pinning, and cross-origin credential header stripping.
      *
      * @param array<string, mixed> $options
-     * @return array{status: int, headers: array<string, string>, set_cookies: list<string>, body: string, final_url: string, error: ?string}
+     * @return array{status: int, initial_status: int, headers: array<string, string>, set_cookies: list<string>, body: string, final_url: string, error: ?string}
      */
     private function fetch(string $url, array $options, Config $config): array
     {
         $headerCheck = $this->validateRequestOptions($options);
         if ($headerCheck !== null) {
-            return ['status' => 0, 'headers' => [], 'set_cookies' => [], 'body' => '', 'final_url' => $url, 'error' => $headerCheck];
+            return ['status' => 0, 'initial_status' => 0, 'headers' => [], 'set_cookies' => [], 'body' => '', 'final_url' => $url, 'error' => $headerCheck];
         }
 
         $followRedirects = (bool) ($options['follow_redirects'] ?? true);
         $currentUrl = $url;
         $currentOptions = $options;
+        $initialStatus = 0;
 
         for ($hop = 0; $hop <= self::MAX_REDIRECTS; $hop++) {
             $parsed = self::parseAndValidateUrl($currentUrl);
             if ($parsed === null) {
-                return ['status' => 0, 'headers' => [], 'set_cookies' => [], 'body' => '', 'final_url' => $currentUrl, 'error' => sprintf('Invalid or unsupported URL: %s', $currentUrl)];
+                return ['status' => 0, 'initial_status' => $initialStatus, 'headers' => [], 'set_cookies' => [], 'body' => '', 'final_url' => $currentUrl, 'error' => sprintf('Invalid or unsupported URL: %s', $currentUrl)];
             }
 
             // Always block cloud metadata / link-local targets on hop 0 AND every redirect hop
             if ($this->isCloudMetadataTarget($parsed, false)) {
                 return [
                     'status' => 0,
+                    'initial_status' => $initialStatus,
                     'headers' => [],
                     'set_cookies' => [],
                     'body' => '',
@@ -582,13 +1072,17 @@ final class LiveHttpCollector
             // and pin the verified IP for both cURL (CURLOPT_RESOLVE) and PHP stream fallback.
             $resolvePin = $this->resolveAndPinHost($parsed, $config, $hop);
             if ($resolvePin['error'] !== null) {
-                return ['status' => 0, 'headers' => [], 'set_cookies' => [], 'body' => '', 'final_url' => $currentUrl, 'error' => $resolvePin['error']];
+                return ['status' => 0, 'initial_status' => $initialStatus, 'headers' => [], 'set_cookies' => [], 'body' => '', 'final_url' => $currentUrl, 'error' => $resolvePin['error']];
             }
 
             $response = function_exists('curl_init')
                 ? $this->fetchSingleWithCurl($currentUrl, $currentOptions, $resolvePin['entries'])
                 : $this->fetchSingleWithStreams($currentUrl, $currentOptions, $parsed, $resolvePin['pinned_ip'], $config);
+            if ($hop === 0) {
+                $initialStatus = (int) $response['status'];
+            }
             $response['final_url'] = $currentUrl;
+            $response['initial_status'] = $initialStatus;
 
             if ($response['error'] !== null || !$followRedirects) {
                 return $response;
@@ -603,6 +1097,7 @@ final class LiveHttpCollector
             if ($hop >= self::MAX_REDIRECTS) {
                 return [
                     'status' => $response['status'],
+                    'initial_status' => $initialStatus,
                     'headers' => $response['headers'],
                     'set_cookies' => $response['set_cookies'],
                     'body' => '',
@@ -615,6 +1110,7 @@ final class LiveHttpCollector
             if ($nextUrl === null) {
                 return [
                     'status' => 0,
+                    'initial_status' => $initialStatus,
                     'headers' => [],
                     'set_cookies' => [],
                     'body' => '',
@@ -627,6 +1123,7 @@ final class LiveHttpCollector
             if ($parsedNext === null) {
                 return [
                     'status' => 0,
+                    'initial_status' => $initialStatus,
                     'headers' => [],
                     'set_cookies' => [],
                     'body' => '',
@@ -643,7 +1140,7 @@ final class LiveHttpCollector
             $currentUrl = $nextUrl;
         }
 
-        return ['status' => 0, 'headers' => [], 'set_cookies' => [], 'body' => '', 'final_url' => $currentUrl, 'error' => 'Redirect loop terminated unexpectedly.'];
+        return ['status' => 0, 'initial_status' => $initialStatus, 'headers' => [], 'set_cookies' => [], 'body' => '', 'final_url' => $currentUrl, 'error' => 'Redirect loop terminated unexpectedly.'];
     }
 
     /**

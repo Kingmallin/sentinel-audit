@@ -8,6 +8,8 @@ use SentinelAudit\Collectors\ComposerAuditCollector;
 use SentinelAudit\Collectors\FileTargetCollector;
 use SentinelAudit\Collectors\GitDiffResolver;
 use SentinelAudit\Collectors\LiveHttpCollector;
+use SentinelAudit\Collectors\LiveRouteExtractor;
+use SentinelAudit\Config\Config;
 use SentinelAudit\Config\ConfigLoader;
 use SentinelAudit\Core\BaselineManager;
 use SentinelAudit\Core\Finding;
@@ -44,6 +46,7 @@ final class ScanCommand extends Command
             ->setDescription('Scan repositories, compiled static sites, and/or live URLs for security vulnerabilities')
             ->addArgument('targets', InputArgument::IS_ARRAY, 'Paths or HTTP(S) URLs to scan (defaults to configured paths or current directory)')
             ->addOption('url', 'u', InputOption::VALUE_REQUIRED | InputOption::VALUE_IS_ARRAY, 'Live site URL(s) to crawl and audit (DAST)')
+            ->addOption('routes-from', null, InputOption::VALUE_REQUIRED, 'Extract safe GET routes from a local project directory (routes/api.php, routes/web.php, OpenAPI) to seed live URL scans')
             ->addOption('config', 'c', InputOption::VALUE_REQUIRED, 'Path to sentinel.json or sentinel.php configuration file')
             ->addOption('format', 'f', InputOption::VALUE_REQUIRED, 'Output format: cli, json, sarif, or html', 'cli')
             ->addOption('output', 'o', InputOption::VALUE_REQUIRED, 'Write report to file instead of stdout')
@@ -101,6 +104,20 @@ final class ScanCommand extends Command
                 $output->writeln(sprintf(
                     '<error>Invalid --php-version value "%s". Expected a PHP version such as 7.4.33, 7.2, or 8.1.29.</error>',
                     $cliPhpVersion
+                ));
+
+                return 1;
+            }
+        }
+
+        $routesFromRaw = $input->getOption('routes-from');
+        $routesFromDir = null;
+        if ($routesFromRaw !== null) {
+            $routesFromDir = is_string($routesFromRaw) ? trim($routesFromRaw) : '';
+            if ($routesFromDir === '' || !is_dir($routesFromDir)) {
+                $output->writeln(sprintf(
+                    '<error>Invalid --routes-from directory: "%s" does not exist or is not a directory.</error>',
+                    $routesFromDir
                 ));
 
                 return 1;
@@ -338,10 +355,29 @@ final class ScanCommand extends Command
                 $collectorErrors = array_merge($collectorErrors, $auditCollected['errors']);
             }
 
+            // Add lightweight context-only files (not added to $reportOnlyPaths) BEFORE route seeding
+            // so custom apiPrefix in bootstrap/app.php is available when routes/api.php changed in a PR.
+            $contextAbsFiles = [];
+            $reportedLookup = array_fill_keys($reportOnlyPaths, true);
+            foreach (self::CONTEXT_ONLY_FILES as $relContext) {
+                if (isset($reportedLookup[$relContext])) {
+                    continue;
+                }
+                $absContext = $rootDir . DIRECTORY_SEPARATOR . str_replace('/', DIRECTORY_SEPARATOR, $relContext);
+                if (is_file($absContext)) {
+                    $contextAbsFiles[] = $absContext;
+                }
+            }
+            if ($contextAbsFiles !== []) {
+                $contextCollected = $resolver->collectTargets($rootDir, $contextAbsFiles, $config, false);
+                $targets = array_merge($targets, $contextCollected['targets']);
+            }
+
             if ($urls !== []) {
+                $seedRoutes = $this->collectSeedRoutes($targets, $routesFromDir, $config);
                 $liveCollector = new LiveHttpCollector();
                 foreach (array_unique($urls) as $url) {
-                    $liveCollected = $liveCollector->collect($url, $config);
+                    $liveCollected = $liveCollector->collect($url, $config, $seedRoutes);
                     foreach ($liveCollected['targets'] as $liveTarget) {
                         $targets[] = $liveTarget;
                         $reportOnlyPaths[] = $liveTarget->relativePath;
@@ -374,23 +410,6 @@ final class ScanCommand extends Command
 
                 return 0;
             }
-
-            // Add lightweight context-only files (not added to $reportOnlyPaths)
-            $contextAbsFiles = [];
-            $reportedLookup = array_fill_keys($reportOnlyPaths, true);
-            foreach (self::CONTEXT_ONLY_FILES as $relContext) {
-                if (isset($reportedLookup[$relContext])) {
-                    continue;
-                }
-                $absContext = $rootDir . DIRECTORY_SEPARATOR . str_replace('/', DIRECTORY_SEPARATOR, $relContext);
-                if (is_file($absContext)) {
-                    $contextAbsFiles[] = $absContext;
-                }
-            }
-            if ($contextAbsFiles !== []) {
-                $contextCollected = $resolver->collectTargets($rootDir, $contextAbsFiles, $config, false);
-                $targets = array_merge($targets, $contextCollected['targets']);
-            }
         } else {
             if ($filePaths !== []) {
                 $collected = (new FileTargetCollector())->collect($filePaths, $config);
@@ -421,9 +440,10 @@ final class ScanCommand extends Command
             }
 
             if ($urls !== []) {
+                $seedRoutes = $this->collectSeedRoutes($targets, $routesFromDir, $config);
                 $liveCollector = new LiveHttpCollector();
                 foreach (array_unique($urls) as $url) {
-                    $liveCollected = $liveCollector->collect($url, $config);
+                    $liveCollected = $liveCollector->collect($url, $config, $seedRoutes);
                     $targets = array_merge($targets, $liveCollected['targets']);
                     $collectorErrors = array_merge($collectorErrors, $liveCollected['errors']);
                 }
@@ -476,6 +496,43 @@ final class ScanCommand extends Command
         );
 
         return $result->hasBlockingFindings($config->failOn) ? 1 : 0;
+    }
+
+    /**
+     * @param list<ScanTarget> $existingTargets
+     * @return list<array{path: string, source: string, route_source: ?string, route_group: string}>
+     */
+    private function collectSeedRoutes(array $existingTargets, ?string $routesFromDir, Config $config): array
+    {
+        $maxRoutes = max(0, (int) ($config->live['max_discovered_routes'] ?? 25));
+        if ($maxRoutes === 0) {
+            return [];
+        }
+
+        $probeParameterized = (bool) ($config->live['probe_parameterized_routes'] ?? true);
+        $extractor = new LiveRouteExtractor();
+        $merged = [];
+        $seen = [];
+
+        if ($existingTargets !== []) {
+            foreach ($extractor->extractFromTargets($existingTargets, $maxRoutes, $probeParameterized) as $entry) {
+                if (!isset($seen[$entry['path']])) {
+                    $seen[$entry['path']] = true;
+                    $merged[] = $entry;
+                }
+            }
+        }
+
+        if ($routesFromDir !== null) {
+            foreach ($extractor->extractFromDirectory($routesFromDir, $config, $maxRoutes, $probeParameterized) as $entry) {
+                if (!isset($seen[$entry['path']])) {
+                    $seen[$entry['path']] = true;
+                    $merged[] = $entry;
+                }
+            }
+        }
+
+        return array_slice($merged, 0, $maxRoutes);
     }
 
     private function buildPhpRuntimeTarget(?string $targetPhpVersion, bool $fromCli): ScanTarget

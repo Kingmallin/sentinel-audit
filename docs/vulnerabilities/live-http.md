@@ -53,8 +53,10 @@ Set-Cookie: laravel_session=abc123; Path=/; HttpOnly; Secure; SameSite=Lax
 ## `LIVE_EXPOSED_SENSITIVE_PATH`
 - **Severity:** Critical
 - **CWE / OWASP:** CWE-538 · A05:2021
-- **What it catches:** High-risk internal files and debug endpoints publicly readable over HTTP — verified with strict content signatures (so SPA 200 fallback HTML pages never cause false positives):
-  - `/.env`, `/.git/HEAD`, `/phpinfo.php`, `/composer.json`, `/storage/logs/laravel.log`, `/_ignition/health-check`, `/telescope`
+- **What it catches:** High-risk internal files and debug endpoints publicly readable over HTTP — verified with strict content signatures (so SPA 200 fallback HTML pages never cause false positives, and raw secret values are never leaked into snippets):
+  - Live/backup `.env` variants (`/.env`, `/.env.local`, `/.env.production`, `/.env.prod`, `/.env.staging`, `/.env.stage`, `/.env.dev`, `/.env.development`, `/.env.backup`, `/.env.bak`, `/.env.old`, `/.env.save`, `/.env.orig`, `/.env.swp`) including URL-encoded and path-traversal dotfile bypasses (`/%2eenv`, `/..%2f.env`, `/static../.env`) -> **Critical**
+  - Template/example `.env` files (`/.env.example`, `/.env.sample`, `/.env.dist`, `/.env.template`) -> **High** when containing non-placeholder secrets, or **Medium** when exposing project-root layout and variable names
+  - `/.git/HEAD`, `/phpinfo.php`, `/composer.json`, `/composer.lock`, `/storage/logs/laravel.log`, `/_ignition/health-check`, `/telescope`
 
 ### Vulnerable
 ```http
@@ -99,4 +101,33 @@ echo '<input value="' . ($_GET['q'] ?? '') . '">';
 ### Safe
 ```php
 echo '<input value="' . htmlspecialchars($_GET['q'] ?? '', ENT_QUOTES | ENT_SUBSTITUTE, 'UTF-8') . '">';
+```
+
+---
+
+## `LIVE_UNAUTHENTICATED_API_EXPOSURE`
+- **Severity:** High *(Critical for PII/credential/privileged fields or when `/` requires authentication)*
+- **CWE / OWASP:** CWE-306 · A01:2021
+- **What it catches:** Unauthenticated live API endpoints (`/api`, `/api/*`, `/v1/*`, `/v2/*`, `/v3/*`, `*/graphql`, or routes discovered from `routes/api.php`) returning HTTP 200 structured JSON or XML record payloads without credentials, while filtering out intentionally public endpoints (`/api/health`, `/api/status`, `/api/products`, `/api/docs`, `/api/login`, etc.), empty objects/arrays (`{}`, `[]`), HTML fallbacks, and error envelopes (`{"error":"Unauthenticated"}`). Raw values and PII are never included in findings — only field names are summarized.
+
+### Vulnerable
+```http
+GET /api/users HTTP/1.1  →  200 OK
+Content-Type: application/json
+
+[{"id": 1, "email": "admin@example.com", "role": "admin"}]
+```
+
+### Safe
+```php
+// Protect API endpoints with authentication + authorization middleware
+Route::middleware(['auth:sanctum'])->group(function () {
+    Route::get('/users', [UserController::class, 'index']);
+});
+```
+```http
+GET /api/users HTTP/1.1  →  401 Unauthorized
+Content-Type: application/json
+
+{"message": "Unauthenticated."}
 ```

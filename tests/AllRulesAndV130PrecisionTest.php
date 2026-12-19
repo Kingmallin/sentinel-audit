@@ -14,7 +14,7 @@ use SentinelAudit\Rules\DefaultRuleSet;
 
 /**
  * Exhaustive precision validation suite covering:
- *  1. Meta-guard: every built-in rule (all 60) has complete RuleExplainer docs (Vulnerable + Safe)
+ *  1. Meta-guard: every built-in rule (all 61) has complete RuleExplainer docs (Vulnerable + Safe)
  *  2. Paired vulnerable-vs-safe tests for all 8 new v1.3.0 rules
  *  3. Paired vulnerable-vs-safe tests closing all 9 previously untested built-in rules
  */
@@ -26,7 +26,7 @@ final class AllRulesAndV130PrecisionTest extends TestCase
         $registry = DefaultRuleSet::createRegistry($config);
         $rules = $registry->all();
 
-        $this->assertCount(60, $rules, 'Expected 60 built-in rules registered in DefaultRuleSet.');
+        $this->assertCount(61, $rules, 'Expected 61 built-in rules registered in DefaultRuleSet.');
 
         $explainer = new RuleExplainer();
         foreach ($rules as $rule) {

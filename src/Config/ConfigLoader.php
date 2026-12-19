@@ -389,13 +389,22 @@ final class ConfigLoader
                 unset($decoded['live']['sensitive_paths']);
             }
 
-            foreach (['verify_tls', 'check_sensitive_paths', 'check_reflected_xss', 'check_traversal_probes'] as $boolLiveKey) {
+            foreach (['verify_tls', 'check_sensitive_paths', 'check_reflected_xss', 'check_traversal_probes', 'discover_routes', 'probe_parameterized_routes'] as $boolLiveKey) {
                 if (array_key_exists($boolLiveKey, $decoded['live'])) {
                     if (!(bool) $decoded['live'][$boolLiveKey]) {
                         $this->lastStrippedAutoKeys[] = 'live.' . $boolLiveKey;
                     }
                     unset($decoded['live'][$boolLiveKey]);
                 }
+            }
+
+            if (array_key_exists('max_discovered_routes', $decoded['live'])) {
+                $rawMaxRoutes = $decoded['live']['max_discovered_routes'];
+                $isDefaultMaxRoutes = is_int($rawMaxRoutes) && $rawMaxRoutes === 25;
+                if (!$isDefaultMaxRoutes) {
+                    $this->lastStrippedAutoKeys[] = 'live.max_discovered_routes';
+                }
+                unset($decoded['live']['max_discovered_routes']);
             }
         }
 

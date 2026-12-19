@@ -14,7 +14,7 @@ An extensible Composer security scanner for **PHP, Laravel, Vue, compiled static
 - **Repo-Level Static Analysis & Native Multi-Hop Taint:** PHP AST scanning (`nikic/php-parser`), statement-sequential sink-aware bitmask taint (`TaintState`), **native multi-hop inter-procedural taint** (up to 6 hops across services, constructor DI properties, DTOs, helpers, traits/interfaces, Eloquent scopes, and Laravel Jobs — zero Psalm required), Laravel/Inertia/Livewire/Stripe/S3 rules, **Doctrine ORM/DBAL & `laravel-doctrine/orm`**, custom middleware resolution, Blade, HTML, Vue SFCs, JS/TS, `.env`, Dockerfile/Nginx/Apache hardening, and supply-chain / `composer audit` CVE scanning.
 - **Compiled / Static Site Scanning:** Inspects `dist/`, `build/`, and `public/build/` outputs for exposed sourcemaps (`.js.map`), baked-in secrets, insecure forms, and unsafe scripts.
 - **Laravel Runtime Introspection:** Auto-discovered `SentinelServiceProvider` and `php artisan sentinel:scan --runtime` audit live registered routes, middleware stacks, resolved `config()` values, secrets, and Eloquent models.
-- **Live Site DAST Scanning:** Crawls same-origin pages and linked JS bundles to catch client-controlled DB inputs (`<input name="delete" value="users">`), missing CSRF tokens, missing HTTP security headers, insecure cookies, debug stack-trace leaks, reflected XSS, and exposed sensitive paths (`/.env`, `/.git/HEAD`, `/phpinfo.php`, etc.).
+- **Live Site DAST Scanning:** Crawls same-origin pages and linked JS bundles, runs **route-aware live probing** (`--routes-from=.` / hybrid `scan . --url=...`) plus automatic fallback discovery (`robots.txt`, `sitemap.xml`, OpenAPI specs, and `/api` probing when `/` requires authentication), and catches client-controlled DB inputs (`<input name="delete" value="users">`), missing CSRF tokens, missing HTTP security headers, insecure cookies, debug stack-trace leaks, reflected XSS, **unauthenticated API data exposure (`LIVE_UNAUTHENTICATED_API_EXPOSURE`)**, and exposed sensitive paths (`/.env`, `/.env.example`, `/.env.local`, `/.env.production`, `/.env.backup`, URL-encoded/traversal dotfile checks, `/.git/HEAD`, `/composer.lock`, `/phpinfo.php`, etc.).
 - **Full Config & Ignore Controls:** Enable/disable individual rules or entire packs, adjust thresholds (secret length, Shannon entropy, allowed public routes), suppress specific paths/findings, use inline `sentinel-ignore` comments, or generate a baseline JSON file.
 - **Multi-Language Ready:** Pluggable `RuleInterface` + `LanguageDetector` + declarative JSON/PHP custom rules + standard SARIF 2.1.0 reporting.
 
@@ -125,9 +125,14 @@ vendor/bin/sentinel-audit scan https://staging.example.com --authorized --crawl-
 # Authenticated live scan (passing session cookie or bearer token)
 vendor/bin/sentinel-audit scan --url=https://staging.example.com --authorized -H "Authorization: Bearer YOUR_TOKEN"
 
-# Hybrid scan: repo + authorized live staging URL in one run
+# Hybrid route-aware scan: static repo + live URL (automatically extracts repo routes for live probing)
 vendor/bin/sentinel-audit scan . --url=https://staging.example.com --authorized
+
+# Live-only scan enriched with local repo routes (probes discovered endpoints + automatic robots.txt/sitemap.xml/OpenAPI/API fallback when / requires auth)
+vendor/bin/sentinel-audit scan https://staging.example.com --authorized --routes-from=.
 ```
+
+Live DAST scans automatically verify extended `.env*` files (`/.env`, `/.env.example`, `/.env.local`, `/.env.production`, `/.env.backup`, plus URL-encoded & path-traversal dotfile bypass probes), `/composer.lock`, and unauthenticated API endpoints returning live structured data (`LIVE_UNAUTHENTICATED_API_EXPOSURE`).
 
 ### 3. Laravel Artisan Command (with Runtime Introspection)
 
@@ -240,9 +245,9 @@ vendor/bin/sentinel-audit scan . --baseline=sentinel-baseline.json
 
 ---
 
-## Built-in Rule Packs (60 Rules + Declarative Custom Engine)
+## Built-in Rule Packs (61 Rules + Declarative Custom Engine)
 
-Browse the **[Complete Vulnerability Reference (all 60 rules with vulnerable & safe code examples)](docs/vulnerabilities/README.md)** or jump directly to a pack:
+Browse the **[Complete Vulnerability Reference (all 61 rules with vulnerable & safe code examples)](docs/vulnerabilities/README.md)** or jump directly to a pack:
 
 | Pack | Focus | Guide & Examples |
 |---|---|---|
@@ -251,7 +256,7 @@ Browse the **[Complete Vulnerability Reference (all 60 rules with vulnerable & s
 | `secrets-config` *(11 rules)* | Key length, Shannon entropy, hardcoded keys, public frontend env leaks, debug mode, sensitive files, credential logging, **PHP runtime & server CVEs (Dec 2026 / PHP2Shell / phpAfterShell)**, Composer/npm supply-chain & `composer audit` CVEs, Dockerfile/Nginx/Apache hardening | [Secrets & Configuration](docs/vulnerabilities/secrets-config.md) |
 | `php-laravel` *(17 rules)* | PHP AST + native multi-hop taint: SQLi (PDO/Eloquent/Doctrine + dynamic keys), mass assignment, RCE, deserialization, crypto, Blade/PHP XSS, open redirect, LFI, uploads, SSRF/redirects/TLS, XXE, SSTI, Inertia/Livewire, S3/cloud storage, `chmod`/`/tmp` races | [PHP, Laravel, Doctrine & Blade](docs/vulnerabilities/php-laravel.md) |
 | `vue-frontend` *(9 rules)* | Vue SFCs (`v-html`, `:innerHTML`, `:srcdoc`, `v-bind`, `h()`), JS DOM sinks, `import(var)`, token storage, `:href`, sourcemaps, `postMessage`, prototype pollution, insecure transport | [Vue, JavaScript & Compiled Bundles](docs/vulnerabilities/vue-frontend.md) |
-| `live-http` *(5 rules)* | Live site DAST: HTTP security headers, cookie flags, sensitive path probes, verbose error leaks, reflected XSS | [Live Site DAST](docs/vulnerabilities/live-http.md) |
+| `live-http` *(6 rules)* | Live site DAST: HTTP security headers, cookie flags, sensitive path probes (`/.env*`, `/composer.lock`, encoded/traversal checks), verbose error leaks, reflected XSS, unauthenticated API exposure (`LIVE_UNAUTHENTICATED_API_EXPOSURE`) | [Live Site DAST](docs/vulnerabilities/live-http.md) |
 | `custom` *(∞)* | Declarative `regex`, `html_input`, `env_policy`, `http_header` rules & custom PHP `RuleInterface` classes | [Custom Rules & Suppressions](docs/custom-rules.md) |
 
 ---

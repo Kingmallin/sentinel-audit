@@ -8,7 +8,7 @@ use Symfony\Component\Console\Application as SymfonyApplication;
 
 final class Application extends SymfonyApplication
 {
-    public const VERSION = '1.3.2';
+    public const VERSION = '1.3.3';
 
     public function __construct()
     {

@@ -30,6 +30,7 @@ use SentinelAudit\Rules\LiveHttp\LiveExposedSensitivePathRule;
 use SentinelAudit\Rules\LiveHttp\LiveInsecureCookiesRule;
 use SentinelAudit\Rules\LiveHttp\LiveReflectedXssRule;
 use SentinelAudit\Rules\LiveHttp\LiveSecurityHeadersRule;
+use SentinelAudit\Rules\LiveHttp\LiveUnauthenticatedApiRule;
 use SentinelAudit\Rules\PhpLaravel\BladeUnescapedOutputRule;
 use SentinelAudit\Rules\PhpLaravel\CloudStorageSecurityRule;
 use SentinelAudit\Rules\PhpLaravel\LaravelInertiaLivewireRule;
@@ -144,6 +145,7 @@ final class DefaultRuleSet
             new LiveExposedSensitivePathRule(),
             new LiveDebugErrorLeakRule(),
             new LiveReflectedXssRule(),
+            new LiveUnauthenticatedApiRule(),
         ]);
 
         // Pack 7: Declarative custom rules from config
