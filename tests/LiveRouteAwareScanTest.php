@@ -742,6 +742,29 @@ PHP;
 
     public function testExtractorHandlesPhp86PartialFunctionApplicationsWithoutAssertionError(): void
     {
+        $extractor = new LiveRouteExtractor();
+
+        // First-class callables (...) are supported across all nikic/php-parser 5.x releases (including 5.0 prefer-lowest)
+        $routesFirstClass = <<<'PHP'
+<?php
+use Illuminate\Support\Facades\Route;
+
+$fc1 = Route::get(...);
+$fc2 = Route::prefix('v1')->get(...);
+Route::get('/safe-alive', 'SafeController@index');
+PHP;
+        $fcExtracted = $extractor->extractFromTargets([
+            new ScanTarget('routes/api.php', 'routes/api.php', TargetType::sourceFile(), 'php', $routesFirstClass),
+        ], 25, true);
+        $this->assertSame(['/api/safe-alive'], array_map(static fn (array $r): string => $r['path'], $fcExtracted));
+        $this->assertSame('routes/api.php', $fcExtracted[0]['route_source']);
+        $this->assertSame('api', $fcExtracted[0]['route_group']);
+
+        // PHP 8.6 partial function application (?) requires nikic/php-parser >= 5.7
+        if (!method_exists(\PhpParser\Node\Expr\CallLike::class, 'isPartialFunctionApplication')) {
+            return;
+        }
+
         $bootstrapPartial = <<<'PHP'
 <?php
 use Illuminate\Foundation\Application;
@@ -763,7 +786,6 @@ $fc2 = Route::prefix('v1')->get(...);
 Route::get('/safe-alive', 'SafeController@index');
 PHP;
 
-        $extractor = new LiveRouteExtractor();
         $extracted = $extractor->extractFromTargets([
             new ScanTarget('bootstrap/app.php', 'bootstrap/app.php', TargetType::sourceFile(), 'php', $bootstrapPartial),
             new ScanTarget('routes/api.php', 'routes/api.php', TargetType::sourceFile(), 'php', $routesPartial),
